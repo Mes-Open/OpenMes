@@ -118,12 +118,12 @@ class CrossLineRoutingTest extends TestCase
     public function test_routed_bench_creates_a_batch_and_starts_its_own_step(): void
     {
         $this->actingAs($this->glueAccount)
-            ->post('/operator/batch', ['work_order_id' => $this->order->id, 'target_qty' => 1, 'lot_number' => 'T001-GN-U'])
+            ->post('/operator/batch', ['work_order_id' => $this->order->id, 'target_qty' => 1, 'lot_number' => 'LOT-0001'])
             ->assertRedirect(route('operator.work-order.detail', $this->order))
             ->assertSessionHasNoErrors();
 
         $batch = $this->order->batches()->firstOrFail();
-        $this->assertSame('T001-GN-U', $batch->lot_number);
+        $this->assertSame('LOT-0001', $batch->lot_number);
 
         $glue = $this->step($batch, 1);
         $this->actingAs($this->glueAccount)

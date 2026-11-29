@@ -326,7 +326,7 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
 - **A skipped step no longer opens the steps after it too early.** With sequential steps
   on, a step waited only for the step right before it. A step skipped ahead of time (or
   the skipped sibling of a default variant) therefore opened the next step while earlier
-  ones were still to be done: an operator could start "remove winding" before winding.
+  ones were still to be done.
   A step now waits until every earlier step is done or skipped, and a refused start names
   the first step still open.
 - **Skipping a step ahead no longer undoes an order's acceptance.** An order whose batch had
