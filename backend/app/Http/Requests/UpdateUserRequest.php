@@ -2,6 +2,7 @@
 
 namespace App\Http\Requests;
 
+use App\Support\AccountRights;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\Rules\Password;
 
@@ -12,6 +13,19 @@ use Illuminate\Validation\Rules\Password;
  */
 class UpdateUserRequest extends StoreUserRequest
 {
+    /** Setting someone's password or sign-in details is taking over their rights. */
+    public function authorize(): bool
+    {
+        $account = $this->currentUser();
+
+        return $account !== null && AccountRights::mayManage($this->user(), $account);
+    }
+
+    protected function account(): ?\App\Models\User
+    {
+        return $this->currentUser();
+    }
+
     protected function moduleFieldContext(): array
     {
         return ['action' => $this->moduleFieldAction(), 'user' => $this->currentUser()];

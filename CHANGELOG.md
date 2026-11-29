@@ -305,6 +305,13 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Fixed
 
+- **User administration no longer gives more rights than the editor has.** Someone who is
+  not an administrator but can open Admin → Users could give any role or quality
+  permission, and change an account with more rights than their own. They can now give
+  only roles and permissions they hold themselves, and edit, delete or unlink only
+  accounts with no more rights than theirs. Only an administrator can give the Admin
+  role, change an administrator's account or change their own role. The form lists only
+  the roles and permissions that can be given. Administrators see no difference.
 - **Workstation routing works across lines on the operator screens.** With routing on,
   the queue of a workstation listed orders of another line whose steps run there, but
   the execution panel ("Could not load this work order"), the order page, creating a

@@ -8061,5 +8061,8 @@
     "Variant selected.": "Variant selected.",
     "One variant of this group has to be done, so the last one cannot be skipped.": "One variant of this group has to be done, so the last one cannot be skipped.",
     "This shift overlaps another shift on the same lines. Adjust the times and try again.": "This shift overlaps another shift on the same lines. Adjust the times and try again.",
-    "This shift does not run on the work order's line.": "This shift does not run on the work order's line."
+    "This shift does not run on the work order's line.": "This shift does not run on the work order's line.",
+    "You cannot give this role: it has rights you do not have, or the account is your own.": "You cannot give this role: it has rights you do not have, or the account is your own.",
+    "You cannot grant a permission you do not have.": "You cannot grant a permission you do not have.",
+    "This account has rights you do not have. Only an administrator can change it.": "This account has rights you do not have. Only an administrator can change it."
 }
