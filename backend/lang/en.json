@@ -5204,7 +5204,6 @@
     "System fields": "System fields",
     "TOTAL SCRAP:": "TOTAL SCRAP:",
     "The file content does not match its :type extension.": "The file content does not match its :type extension.",
-    "This shift overlaps with an existing shift on this line. Adjust the times and try again.": "This shift overlaps with an existing shift on this line. Adjust the times and try again.",
     "This version is already published.": "This version is already published.",
     "Title (optional)": "Title (optional)",
     "Total rows:": "Total rows:",
@@ -8060,5 +8059,7 @@
     "Checklist item checked.": "Checklist item checked.",
     "This output does not belong to this step.": "This output does not belong to this step.",
     "Variant selected.": "Variant selected.",
-    "One variant of this group has to be done, so the last one cannot be skipped.": "One variant of this group has to be done, so the last one cannot be skipped."
+    "One variant of this group has to be done, so the last one cannot be skipped.": "One variant of this group has to be done, so the last one cannot be skipped.",
+    "This shift overlaps another shift on the same lines. Adjust the times and try again.": "This shift overlaps another shift on the same lines. Adjust the times and try again.",
+    "This shift does not run on the work order's line.": "This shift does not run on the work order's line."
 }
