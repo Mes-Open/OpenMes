@@ -101,7 +101,10 @@ class WorkstationCompletionGuardTest extends TestCase
         $this->batch($order, 10)->update(['status' => Batch::STATUS_IN_PROGRESS]);
 
         $this->actingAsOperator()->post("/operator/workstation/{$order->id}/complete", ['produced_qty' => 10])
-            ->assertSessionHasErrors(['produced_qty' => __('This work order cannot be completed while batch(es) :batches still have process steps or checklists to finish.', ['batches' => '#1'])]);
+            ->assertSessionHasErrors(['produced_qty' => __('This work order cannot be completed while batch(es) :batches still have process steps or checklists to finish.', ['batches' => '#1'])])
+            // Flashed too: the workstation closes its modal before posting, so
+            // only a toast tells the operator the quantity was not recorded.
+            ->assertSessionHas('error', __('This work order cannot be completed while batch(es) :batches still have process steps or checklists to finish.', ['batches' => '#1']));
 
         $this->assertStillOpen($order);
     }

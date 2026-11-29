@@ -151,10 +151,14 @@ export function withoutHidden(nodes, hidden) {
 
     const isLink = (node) => ! node.children?.length;
 
-    return nodes
-        .filter((node) => ! (node.href && isLink(node) && hidden.includes(node.href)))
-        .map((node) => (node.children?.length
-            ? { ...node, children: withoutHidden(node.children, hidden) }
-            : node))
-        .filter((node) => isLink(node) ? (node.href || ! node.children) : node.children.length > 0);
+    return nodes.flatMap((node) => {
+        if (isLink(node)) {
+            return node.href && hidden.includes(node.href) ? [] : [node];
+        }
+        // Judged on the children it had, not on the href it may carry too: a
+        // group whose every child is hidden goes, it does not become a link.
+        const children = withoutHidden(node.children, hidden);
+
+        return children.length > 0 ? [{ ...node, children }] : [];
+    });
 }

@@ -17,11 +17,14 @@ use Illuminate\Validation\Validator;
  */
 class DeleteTemplateStepRequest extends FormRequest
 {
+    /**
+     * Gated like adding, editing and reordering steps: by the route (the admin
+     * production tab on the web, role:Admin on the API), not by the template
+     * policy, which is Admin-only and would lock out a Supervisor granted the tab.
+     */
     public function authorize(): bool
     {
-        $template = $this->step()->processTemplate;
-
-        return $template !== null && (bool) $this->user()?->can('update', $template);
+        return $this->step()->processTemplate !== null;
     }
 
     public function rules(): array

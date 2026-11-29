@@ -23,7 +23,8 @@ use Throwable;
  * the next one. Dispatched only once the edit has
  * committed (ProcessTemplateChangePropagator::markDirty()), so a rolled-back edit
  * queues nothing and holds no unique lock. On the sync queue it runs right after
- * the commit; a refresh that finds nothing new appends no version.
+ * the commit and a failure is only logged; a refresh that finds nothing new
+ * appends no version.
  */
 class RefreshNotStartedOrders implements ShouldBeUniqueUntilProcessing, ShouldQueue
 {
@@ -54,7 +55,18 @@ class RefreshNotStartedOrders implements ShouldBeUniqueUntilProcessing, ShouldQu
             return; // deleted meanwhile: nothing to move orders onto
         }
 
-        $propagator->refreshNotStarted($template, $this->userId ? User::find($this->userId) : null);
+        try {
+            $propagator->refreshNotStarted($template, $this->userId ? User::find($this->userId) : null);
+        } catch (Throwable $e) {
+            // On the sync queue the job runs inside the admin's request, after
+            // the edit has committed: rethrown it would answer a saved edit with
+            // a 500, and nothing would retry it anyway. Logged instead; the
+            // orders left behind are moved by the template's next edit.
+            if (! $this->job instanceof \Illuminate\Queue\Jobs\SyncJob) {
+                throw $e;
+            }
+            $this->failed($e);
+        }
     }
 
     public function failed(Throwable $e): void

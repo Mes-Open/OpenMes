@@ -134,6 +134,26 @@ class TemplateChangeSafetyTest extends TestCase
         Log::shouldHaveReceived('error')->withArgs(fn ($message, $context) => ($context['work_order_id'] ?? null) === $this->notStarted->id)->once();
     }
 
+    public function test_on_the_sync_queue_a_failing_refresh_does_not_fail_the_saved_edit(): void
+    {
+        $this->assertSame('sync', config('queue.default'));
+        WorkOrderSnapshot::creating(function (WorkOrderSnapshot $version) {
+            if ($version->work_order_id === $this->notStarted->id) {
+                throw new \RuntimeException('bad data on this order');
+            }
+        });
+        Log::spy();
+
+        $this->actingAs($this->admin)->post("{$this->base}/checklist-items", [
+            'template_step_id' => $this->mix->id, 'label' => 'Added later', 'is_required' => true,
+        ])->assertRedirect();
+
+        $this->assertDatabaseHas('template_step_checklist_items', ['label' => 'Added later']);
+        $this->assertSame(1, (int) ($this->notStarted->fresh()->snapshot_version ?? 1));
+        Log::shouldHaveReceived('error')->withArgs(fn ($message, $context) => ($context['process_template_id'] ?? null) === $this->template->id
+            && ! isset($context['work_order_id']))->once();
+    }
+
     public function test_api_reorder_reaches_not_started_orders(): void
     {
         Sanctum::actingAs($this->admin);

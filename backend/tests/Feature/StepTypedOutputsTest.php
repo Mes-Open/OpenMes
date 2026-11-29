@@ -14,6 +14,7 @@ use App\Models\User;
 use App\Models\WorkOrder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Spatie\Permission\Models\Role;
 use Tests\TestCase;
@@ -189,6 +190,26 @@ class StepTypedOutputsTest extends TestCase
             ->assertSessionHasErrors(['value' => 'Code does not match.']);
 
         $this->assertSame(['GOOD'], BatchStepOutputValue::where('output_id', $output->id)->pluck('value_text')->all());
+    }
+
+    public function test_a_value_is_judged_by_the_definition_the_order_was_released_with(): void
+    {
+        $output = $this->def(['key' => 'grade', 'label' => 'Grade', 'value_type' => 'select', 'options' => ['A', 'B']]);
+        $this->workOrder->update(['process_snapshot' => [
+            'template_id' => $this->template->id,
+            'steps' => [['step_number' => 1, 'name' => 'Assemble', 'outputs' => [$output->toStepDefinition()]]],
+        ]]);
+        // The template is edited afterwards (written straight to the table, so
+        // no refresh moves this order onto it): new options, then a new type.
+        DB::table('template_step_outputs')->where('id', $output->id)->update(['options' => json_encode(['C', 'D'])]);
+        $url = "/operator/batch-step/{$this->batchStep->id}/outputs/{$output->id}";
+
+        $this->asOperator()->post($url, ['value' => 'A'])->assertSessionHasNoErrors()->assertRedirect();
+        $this->asOperator()->post($url, ['value' => 'C'])->assertSessionHasErrors('value');
+
+        DB::table('template_step_outputs')->where('id', $output->id)->update(['value_type' => 'number']);
+        $this->asOperator()->post($url, ['value' => 'B'])->assertSessionHasNoErrors();
+        $this->assertSame('B', BatchStepOutputValue::firstWhere('output_id', $output->id)->value_text);
     }
 
     public function test_boolean_output_requires_an_explicit_value(): void

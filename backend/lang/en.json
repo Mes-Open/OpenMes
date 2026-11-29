@@ -8194,5 +8194,8 @@
     "Send to rework": "Send to rework",
     "Found at": "Found at",
     "Send back to": "Send back to",
-    "Rework not sent": "Rework not sent"
+    "Rework not sent": "Rework not sent",
+    "Carton :no cannot ship: it is not linked to a produced batch, so its release for sale cannot be checked.": "Carton :no cannot ship: it is not linked to a produced batch, so its release for sale cannot be checked.",
+    "Carton :no cannot ship: batch :lot is not released for sale.": "Carton :no cannot ship: batch :lot is not released for sale.",
+    "Carton :no cannot ship: work order :order is blocked by an open non-conformance.": "Carton :no cannot ship: work order :order is blocked by an open non-conformance."
 }

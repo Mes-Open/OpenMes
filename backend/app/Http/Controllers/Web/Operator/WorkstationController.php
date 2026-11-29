@@ -400,7 +400,9 @@ class WorkstationController extends Controller
         // Auto-complete if produced >= planned — unless the order is routed
         // through process steps that are not finished yet.
         if ($newProduced >= $planned) {
-            $this->assertQuantityMayComplete($workOrder, 'produced_qty');
+            if ($refused = $this->refuseIncompleteCompletion($workOrder, 'produced_qty')) {
+                return $refused;
+            }
             $updates['status'] = WorkOrder::STATUS_DONE;
             $updates['completed_at'] = now();
         }
@@ -483,7 +485,9 @@ class WorkstationController extends Controller
         // Checked before the shift row is written, so a refused entry leaves
         // nothing behind.
         if ($produced + $qty >= (float) $workOrder->planned_qty) {
-            $this->assertQuantityMayComplete($workOrder, 'quantity');
+            if ($refused = $this->refuseIncompleteCompletion($workOrder, 'quantity')) {
+                return $refused;
+            }
         }
 
         // Find or create shift entry for today, then add quantity
@@ -531,12 +535,19 @@ class WorkstationController extends Controller
     /**
      * Whole-batch flow: a quantity that reaches the plan closes the order, which
      * must not skip unfinished process steps, checklists or an open block.
-     * Thrown as a validation error: back with the message on the web, 422 as JSON.
+     * As JSON a 422; on the web back with the field error and an error flash,
+     * so the workstation (whose quantity modal is already closed) shows a toast.
      */
-    private function assertQuantityMayComplete(WorkOrder $workOrder, string $field): void
+    private function refuseIncompleteCompletion(WorkOrder $workOrder, string $field): ?\Illuminate\Http\RedirectResponse
     {
-        if ($message = $workOrder->processCompletionBlocker()) {
+        $message = $workOrder->processCompletionBlocker();
+        if (! $message) {
+            return null;
+        }
+        if (request()->expectsJson()) {
             throw \Illuminate\Validation\ValidationException::withMessages([$field => $message]);
         }
+
+        return back()->withErrors([$field => $message])->with('error', $message);
     }
 }

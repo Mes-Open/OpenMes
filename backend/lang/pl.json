@@ -8194,5 +8194,8 @@
     "Send to rework": "Skieruj do poprawki",
     "Found at": "Wykryto na kroku",
     "Send back to": "Odeślij do kroku",
-    "Rework not sent": "Nie wysłano do poprawki"
+    "Rework not sent": "Nie wysłano do poprawki",
+    "Carton :no cannot ship: it is not linked to a produced batch, so its release for sale cannot be checked.": "Karton :no nie może zostać wysłany: nie jest powiązany z wyprodukowaną partią, więc nie można sprawdzić zwolnienia do sprzedaży.",
+    "Carton :no cannot ship: batch :lot is not released for sale.": "Karton :no nie może zostać wysłany: partia :lot nie jest zwolniona do sprzedaży.",
+    "Carton :no cannot ship: work order :order is blocked by an open non-conformance.": "Karton :no nie może zostać wysłany: zlecenie :order jest zablokowane przez otwartą niezgodność."
 }

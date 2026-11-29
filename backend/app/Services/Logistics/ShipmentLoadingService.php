@@ -608,6 +608,11 @@ class ShipmentLoadingService
             if ($damaged = PalletConditionService::shipBlocker($pallet)) {
                 return $damaged;
             }
+            // "Ship only goods released for sale": refused at the scan, not first
+            // at confirm.
+            if ($unreleased = app(PalletReleaseGate::class)->shipBlocker($pallet)) {
+                return $unreleased;
+            }
             $held = SerialUnit::where('pallet_id', $pallet->id)->where('status', SerialUnit::STATUS_BLOCKED)->count();
             if ($held > 0) {
                 return __('Pallet :code carries :count held unit(s).', ['code' => $pallet->pallet_no, 'count' => $held]);
@@ -638,6 +643,11 @@ class ShipmentLoadingService
             }
             if ($parent && PalletConditionService::shipBlocker($parent) !== null) {
                 return __('Carton :code is on pallet :pallet, which is damaged. Restore the pallet to good condition before shipping.', ['code' => $carton->carton_no, 'pallet' => $parent->pallet_no]);
+            }
+            // A carton shipped on its own never saves its pallet, so the release
+            // gate on Pallet saving would not see it.
+            if ($unreleased = app(PalletReleaseGate::class)->cartonShipBlocker($carton)) {
+                return $unreleased;
             }
             $units = SerialUnit::where('carton_id', $carton->id)->where('status', '!=', SerialUnit::STATUS_SCRAPPED)->get(['id', 'status']);
             $held = $units->where('status', SerialUnit::STATUS_BLOCKED)->count();

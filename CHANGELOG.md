@@ -375,6 +375,27 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Fixed
 
+- **A refused workstation quantity says why.** A quantity that would close an order with
+  unfinished process steps was refused without a word on the workstation screen; it now
+  shows the reason as an error toast.
+
+- **Step outputs follow the order's instructions.** A typed output value is checked against
+  the type and options the order was released with, not the template as edited since, so
+  an edited select no longer blocks orders already running.
+
+- **"Ship only goods released for sale" is checked at the scan.** An unreleased pallet or
+  carton is refused when it is scanned at the dock, not first when the load is confirmed,
+  and a carton loaded on its own is gated too.
+
+- **A supervisor with the Production tab can delete a template step**, like adding, editing
+  and reordering steps; deleting returned 403 to anyone but an Admin.
+
+- **A failed refresh of not-started orders no longer fails the template edit.** On the sync
+  queue it is logged instead of answering the saved edit with a 500.
+
+- **A sidebar group whose every link is hidden disappears** (`nav.hidden`), also when the
+  group carries a link of its own.
+
 - **Printing several labels without choosing a template.** *Print multiple* without a
   template crashed (500); it now uses the type's default template.
 

@@ -12,6 +12,7 @@ use App\Http\Requests\Operator\RecordStepQuantityRequest;
 use App\Http\Requests\Operator\RecordStepTimeRequest;
 use App\Http\Requests\Operator\ReleaseBatchRequest;
 use App\Http\Requests\Operator\StartStepRequest;
+use App\Http\Requests\Operator\StoreBatchRequest;
 use App\Models\Batch;
 use App\Models\BatchStep;
 use App\Models\BatchStepChecklistCompletion;
@@ -359,7 +360,9 @@ class BatchController extends Controller
 
         // Anti-IDOR: the output must be one the order was released with on this
         // step (see toggleChecklistItem()).
-        if (! StepDefinitions::stepHas($batchStep, StepDefinitions::OUTPUTS, $output->id)) {
+        // Its type is the one the order was released with (see RecordStepOutputRequest).
+        $definition = StepDefinitions::findOnStep($batchStep, StepDefinitions::OUTPUTS, $output->id);
+        if (! $definition) {
             return back()->with('error', __('This output does not belong to this step.'));
         }
 
@@ -367,6 +370,7 @@ class BatchController extends Controller
             return $this->stepRecordsLockedResponse($request);
         }
 
+        $valueType = $definition['value_type'];
         $value = $request->validated()['value'];
         $attrs = [
             'batch_step_id' => $batchStep->id,
@@ -375,7 +379,7 @@ class BatchController extends Controller
             'recorded_at' => now(),
         ];
 
-        if ($output->value_type === TemplateStepOutput::TYPE_PICTURE) {
+        if ($valueType === TemplateStepOutput::TYPE_PICTURE) {
             try {
                 $clean = $sanitizer->sanitize($value->getRealPath());
             } catch (\InvalidArgumentException $e) {
@@ -392,7 +396,7 @@ class BatchController extends Controller
                 'file_size' => strlen($clean['bytes']),
             ];
         } else {
-            $attrs += $this->scalarOutputAttrs($output, $value);
+            $attrs += $this->scalarOutputAttrs($valueType, $value);
         }
 
         // Overwrite: soft-delete any live value, then insert the new one (keeps the
@@ -430,9 +434,9 @@ class BatchController extends Controller
      *
      * @return array<string, mixed>
      */
-    private function scalarOutputAttrs(TemplateStepOutput $output, mixed $value): array
+    private function scalarOutputAttrs(string $valueType, mixed $value): array
     {
-        return match ($output->value_type) {
+        return match ($valueType) {
             TemplateStepOutput::TYPE_NUMBER => ['value_number' => $value],
             TemplateStepOutput::TYPE_BOOLEAN => ['value_boolean' => (bool) $value],
             TemplateStepOutput::TYPE_DATE => ['value_date' => $value],
@@ -539,24 +543,13 @@ class BatchController extends Controller
         return $lineId && $batchStep->batch?->workOrder?->line_id == $lineId;
     }
 
-    public function store(Request $request)
+    public function store(StoreBatchRequest $request)
     {
-        $request->validate([
-            'work_order_id' => 'required|exists:work_orders,id',
-            'target_qty' => 'required|numeric|min:0.01',
-            'workstation_id' => 'nullable|exists:workstations,id',
-            'lot_number' => 'nullable|string|max:50',
-            'auto_lot' => 'nullable|boolean',
-        ]);
 
         $workOrder = WorkOrder::find($request->input('work_order_id'));
 
         if ($workOrder->line_id != $request->session()->get('selected_line_id')) {
             return back()->with('error', __('This work order does not belong to the selected line.'));
-        }
-
-        if ($request->filled('lot_number') && ! \App\Services\Lot\BatchLotRules::manualEntryAllowed()) {
-            return back()->withErrors(['lot_number' => __('A LOT cannot be typed by hand: LOT numbers come from the LOT sequence (Settings -> System -> Production Rules).')])->withInput();
         }
 
         // The plan check and the new batch under one work-order lock (the one

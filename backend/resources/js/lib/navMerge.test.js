@@ -196,4 +196,10 @@ describe('withoutHidden', () => {
     it('hides a plain link without children', () => {
         expect(withoutHidden([{ href: '/x' }, { href: '/y' }], ['/x'])).toEqual([{ href: '/y' }]);
     });
+
+    it('drops a group with its own href once all its children are hidden', () => {
+        const groups = [{ key: 'reports', href: '/reports', children: [{ href: '/reports/a' }] }];
+
+        expect(withoutHidden(groups, ['/reports/a'])).toEqual([]);
+    });
 });

@@ -88,7 +88,24 @@ class StepDefinitions
     /** Whether the template row with this id is one of the step's definitions. */
     public static function stepHas(BatchStep $step, string $list, int $id): bool
     {
-        return in_array($id, array_map('intval', array_column(self::forStep($step, $list), 'id')), true);
+        return self::findOnStep($step, $list, $id) !== null;
+    }
+
+    /**
+     * The step's definition of the template row with this id, as the order was
+     * released with it (its type and options may differ from the live row).
+     *
+     * @return array<string, mixed>|null
+     */
+    public static function findOnStep(BatchStep $step, string $list, int $id): ?array
+    {
+        foreach (self::forStep($step, $list) as $definition) {
+            if ((int) ($definition['id'] ?? 0) === $id) {
+                return $definition;
+            }
+        }
+
+        return null;
     }
 
     /**

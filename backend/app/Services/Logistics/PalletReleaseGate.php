@@ -5,6 +5,7 @@ namespace App\Services\Logistics;
 use App\Enums\PalletStatus;
 use App\Models\Batch;
 use App\Models\Pallet;
+use App\Models\UnitCarton;
 use App\Models\WorkOrder;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
@@ -15,7 +16,9 @@ use Illuminate\Validation\ValidationException;
  * for a pallet linked only to a work order, every started batch of that order
  * - must be released for sale, and the order must not be blocked by an open
  * non-conformance. Runs on Pallet saving, so a pallet recorded straight as
- * shipped is covered too.
+ * shipped is covered too. The dock asks shipBlocker() / cartonShipBlocker()
+ * at scan time, so a unit that may not leave is refused when it is scanned,
+ * and a carton loaded on its own (which never saves its pallet) is gated too.
  */
 class PalletReleaseGate
 {
@@ -44,34 +47,63 @@ class PalletReleaseGate
         }
     }
 
+    /** Why this pallet may not ship yet, with the gate on; null when it may. */
+    public function shipBlocker(Pallet $pallet): ?string
+    {
+        return self::enabled() ? $this->problem($pallet) : null;
+    }
+
+    /**
+     * Why this carton may not ship on its own yet, with the gate on. A carton on
+     * a pallet follows that pallet's batch; a loose one its work order's batches.
+     */
+    public function cartonShipBlocker(UnitCarton $carton): ?string
+    {
+        if (! self::enabled()) {
+            return null;
+        }
+        if ($carton->pallet) {
+            return $this->problem($carton->pallet);
+        }
+
+        return $this->check(null, $carton->work_order_id, $carton->carton_no, carton: true);
+    }
+
     private function problem(Pallet $pallet): ?string
     {
-        $batches = $pallet->batch_id
-            ? Batch::whereKey($pallet->batch_id)->get()
-            : Batch::where('work_order_id', $pallet->work_order_id)
+        return $this->check($pallet->batch_id, $pallet->work_order_id, $pallet->pallet_no ?: __('(new)'));
+    }
+
+    private function check(?int $batchId, ?int $workOrderId, string $number, bool $carton = false): ?string
+    {
+        $batches = $batchId
+            ? Batch::whereKey($batchId)->get()
+            : Batch::where('work_order_id', $workOrderId)
                 ->whereNotIn('status', [Batch::STATUS_CANCELLED, Batch::STATUS_PENDING])
                 ->get();
 
-        $number = $pallet->pallet_no ?: __('(new)');
-
         if ($batches->isEmpty()) {
-            return __('Pallet :no cannot ship: it is not linked to a produced batch, so its release for sale cannot be checked.', ['no' => $number]);
+            return $carton
+                ? __('Carton :no cannot ship: it is not linked to a produced batch, so its release for sale cannot be checked.', ['no' => $number])
+                : __('Pallet :no cannot ship: it is not linked to a produced batch, so its release for sale cannot be checked.', ['no' => $number]);
         }
 
         $unreleased = $batches->first(fn (Batch $b) => ! $b->isReleased() || $b->release_type !== Batch::RELEASE_FOR_SALE);
         if ($unreleased) {
-            return __('Pallet :no cannot ship: batch :lot is not released for sale.', [
-                'no' => $number,
-                'lot' => $unreleased->lot_number ?: '#'.$unreleased->batch_number,
-            ]);
+            $params = ['no' => $number, 'lot' => $unreleased->lot_number ?: '#'.$unreleased->batch_number];
+
+            return $carton
+                ? __('Carton :no cannot ship: batch :lot is not released for sale.', $params)
+                : __('Pallet :no cannot ship: batch :lot is not released for sale.', $params);
         }
 
-        $workOrder = WorkOrder::find($pallet->work_order_id ?? $batches->first()->work_order_id);
+        $workOrder = WorkOrder::find($workOrderId ?? $batches->first()->work_order_id);
         if ($workOrder?->isBlocked()) {
-            return __('Pallet :no cannot ship: work order :order is blocked by an open non-conformance.', [
-                'no' => $number,
-                'order' => $workOrder->order_no,
-            ]);
+            $params = ['no' => $number, 'order' => $workOrder->order_no];
+
+            return $carton
+                ? __('Carton :no cannot ship: work order :order is blocked by an open non-conformance.', $params)
+                : __('Pallet :no cannot ship: work order :order is blocked by an open non-conformance.', $params);
         }
 
         return null;
