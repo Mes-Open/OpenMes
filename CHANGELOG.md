@@ -324,6 +324,13 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
   offered one, so operators had to start and finish a step that was not done. Both now
   show *Skip* on such steps, also on one still waiting for an earlier step, and ask for an
   optional reason, which is kept on the step. The skip messages are translated.
+- **Finishing a step just as its machine stops no longer fails.** Completing a step and
+  recording operator or machine time locked the same rows in opposite order, so the
+  database could end one of them with a deadlock: the operator saw an error, or the
+  machine's state change was lost until its next signal. Time tracking now locks the step
+  (or rework) before its time entries everywhere. A machine stop also no longer overwrites
+  the end time that completing the step has just set, and no time opens on a step
+  completed in the meantime, where it would never have been closed.
 - **Skipping a step no longer leaves a batch stuck or half-closed.** The last variant of
   a group cannot be skipped, as the batch could then never finish. Skipping the last open
   step of a whole-batch order now books its quantity and material like finishing it does

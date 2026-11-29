@@ -8,6 +8,7 @@ use App\Models\ReworkOperation;
 use App\Models\User;
 use App\Models\Workstation;
 use App\Models\WorkstationState;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
@@ -52,12 +53,11 @@ class StepTimeService
         $this->assertRunning($step, $rework);
 
         return $this->guardUnique(fn () => DB::transaction(function () use ($step, $operator, $by, $at, $rework) {
-            $this->lockRunningRework($step, $rework);
-            $open = BatchStepTimeEntry::open()
+            $mine = fn () => BatchStepTimeEntry::open()
                 ->where('kind', BatchStepTimeEntry::KIND_LABOR)
-                ->where('user_id', $operator->id)
-                ->lockForUpdate()
-                ->first();
+                ->where('user_id', $operator->id);
+            $this->lockOwnersAndAssertRunning($mine(), $step, $rework);
+            $open = $mine()->lockForUpdate()->first();
 
             if ($open && (int) $open->batch_step_id === (int) $step->id
                 && (int) $open->rework_operation_id === (int) $rework?->id) {
@@ -91,6 +91,7 @@ class StepTimeService
     public function stopLabor(BatchStep $step, User $operator, ?User $by = null, ?Carbon $at = null, ?ReworkOperation $rework = null): BatchStepTimeEntry
     {
         return DB::transaction(function () use ($step, $operator, $by, $at, $rework) {
+            $this->lockOwners([$step->id], [$rework?->id]);
             $open = $this->context($step->timeEntries(), $rework)->open()
                 ->where('kind', BatchStepTimeEntry::KIND_LABOR)
                 ->where('user_id', $operator->id)
@@ -132,6 +133,7 @@ class StepTimeService
     public function stopMachine(BatchStep $step, ?Workstation $workstation, User $by, ?Carbon $at = null, ?ReworkOperation $rework = null): Collection
     {
         return DB::transaction(function () use ($step, $workstation, $by, $at, $rework) {
+            $this->lockOwners([$step->id], [$rework?->id]);
             $open = $this->context($step->timeEntries(), $rework)->open()
                 ->where('kind', BatchStepTimeEntry::KIND_MACHINE)
                 ->when($workstation, fn ($q) => $q->where('workstation_id', $workstation->id))
@@ -165,6 +167,7 @@ class StepTimeService
         $labor = $data['kind'] === BatchStepTimeEntry::KIND_LABOR;
 
         return DB::transaction(function () use ($step, $data, $by, $start, $end, $labor) {
+            $this->lockOwners([$step->id]);
             $ownerColumn = $labor ? 'user_id' : 'workstation_id';
             $ownerId = (int) $data[$ownerColumn];
 
@@ -204,6 +207,7 @@ class StepTimeService
     public function delete(BatchStepTimeEntry $entry): void
     {
         DB::transaction(function () use ($entry) {
+            $this->lockOwners([$entry->batch_step_id], [$entry->rework_operation_id]);
             $entry->delete();
             $this->recalculateFor($entry);
         });
@@ -235,12 +239,17 @@ class StepTimeService
     {
         try {
             if ($from === WorkstationState::RUNNING && $to !== WorkstationState::RUNNING) {
-                BatchStepTimeEntry::open()
-                    ->where('kind', BatchStepTimeEntry::KIND_MACHINE)
-                    ->where('workstation_id', $workstation->id)
-                    ->where('source', BatchStepTimeEntry::SOURCE_MACHINE)
-                    ->get()
-                    ->each(fn (BatchStepTimeEntry $e) => $this->close($e, $at, null));
+                DB::transaction(function () use ($workstation, $at) {
+                    $running = fn () => BatchStepTimeEntry::open()
+                        ->where('kind', BatchStepTimeEntry::KIND_MACHINE)
+                        ->where('workstation_id', $workstation->id)
+                        ->where('source', BatchStepTimeEntry::SOURCE_MACHINE);
+                    $this->lockOwnersOf($running());
+                    // Read again under the lock: completing the step may have
+                    // ended the entry meanwhile, and its end time stands.
+                    $running()->lockForUpdate()->get()
+                        ->each(fn (BatchStepTimeEntry $e) => $this->close($e, $at, null));
+                });
 
                 return;
             }
@@ -434,12 +443,11 @@ class StepTimeService
     private function openMachine(BatchStep $step, Workstation $workstation, string $source, Carbon $at, ?User $by, ?ReworkOperation $rework = null): BatchStepTimeEntry
     {
         return $this->guardUnique(fn () => DB::transaction(function () use ($step, $workstation, $source, $at, $by, $rework) {
-            $this->lockRunningRework($step, $rework);
-            $open = BatchStepTimeEntry::open()
+            $running = fn () => BatchStepTimeEntry::open()
                 ->where('kind', BatchStepTimeEntry::KIND_MACHINE)
-                ->where('workstation_id', $workstation->id)
-                ->lockForUpdate()
-                ->first();
+                ->where('workstation_id', $workstation->id);
+            $this->lockOwnersAndAssertRunning($running(), $step, $rework);
+            $open = $running()->lockForUpdate()->first();
 
             if ($open && (int) $open->batch_step_id === (int) $step->id
                 && (int) $open->rework_operation_id === (int) $rework?->id) {
@@ -496,17 +504,52 @@ class StepTimeService
     }
 
     /**
-     * Re-check the rework under a row lock (taken before any time entry, the
-     * same order ReworkService uses), so it can't be completed or cancelled
-     * while time opens on it — that would leave an entry open on a finished
-     * rework, holding its operator or machine.
+     * Lock what the matching entries belong to, plus the step (or rework) time
+     * is about to open on, and re-check that it is still in progress: it may
+     * have been completed since the caller looked, and time opened on it now
+     * would never be closed, holding its operator or machine.
+     *
+     * @param  Builder<BatchStepTimeEntry>  $entries
      *
      * @throws \DomainException
      */
-    private function lockRunningRework(BatchStep $step, ?ReworkOperation $rework): void
+    private function lockOwnersAndAssertRunning(Builder $entries, BatchStep $step, ?ReworkOperation $rework): void
     {
-        if ($rework) {
-            $this->assertRunning($step, ReworkOperation::whereKey($rework->getKey())->lockForUpdate()->firstOrFail());
+        $this->lockOwnersOf($entries, $step, $rework);
+        $this->assertRunning(
+            BatchStep::whereKey($step->getKey())->firstOrFail(),
+            $rework ? ReworkOperation::whereKey($rework->getKey())->firstOrFail() : null,
+        );
+    }
+
+    /** @param  Builder<BatchStepTimeEntry>  $entries */
+    private function lockOwnersOf(Builder $entries, ?BatchStep $step = null, ?ReworkOperation $rework = null): void
+    {
+        $found = $entries->get(['batch_step_id', 'rework_operation_id']);
+
+        $this->lockOwners(
+            [...$found->pluck('batch_step_id'), $step?->id],
+            [...$found->pluck('rework_operation_id'), $rework?->id],
+        );
+    }
+
+    /**
+     * Every write to a time entry also writes the totals on its step or rework.
+     * Completing a step or a rework locks that row first and the entries after
+     * it, so every other write has to as well: taken the other way round, a
+     * machine that stops just as the operator finishes deadlocks the two.
+     * Reworks come before steps (ReworkService's order), each by id.
+     *
+     * @param  array<int, int|null>  $stepIds
+     * @param  array<int, int|null>  $reworkIds
+     */
+    private function lockOwners(array $stepIds, array $reworkIds = []): void
+    {
+        foreach ([[ReworkOperation::withTrashed(), $reworkIds], [BatchStep::withTrashed(), $stepIds]] as [$query, $ids]) {
+            $ids = array_unique(array_filter($ids));
+            if ($ids !== []) {
+                $query->whereKey($ids)->orderBy('id')->lockForUpdate()->get(['id']);
+            }
         }
     }
 

@@ -424,4 +424,65 @@ class StepTimeTrackingTest extends TestCase
             ->assertSessionHas('error');
         $this->assertSame(0, BatchStepTimeEntry::count());
     }
+
+    /**
+     * Run $other from the $nth time a step is loaded, as if another request had
+     * committed just before this one got the step's row lock. (SQLite has no
+     * row locks, so the tests check what is read again under them.) It runs on
+     * every later load too: it shares this request's connection, so a refused
+     * write rolls it back.
+     */
+    private function beforeStepLoad(int $nth, \Closure $other): void
+    {
+        $loads = 0;
+        BatchStep::retrieved(function () use (&$loads, $nth, $other) {
+            if (++$loads >= $nth) {
+                $other();
+            }
+        });
+    }
+
+    public function test_a_machine_stop_keeps_the_end_time_completing_the_step_has_set(): void
+    {
+        $this->runningStep();
+        $states = app(WorkstationStateMachine::class);
+        $states->transition($this->machine, WorkstationState::RUNNING);
+        $this->travel(10)->minutes();
+        $completedAt = now()->toDateTimeString();
+        $this->travel(1)->minutes();
+
+        $this->beforeStepLoad(1, fn () => BatchStepTimeEntry::query()->toBase()->whereNull('ended_at')->update(['ended_at' => $completedAt]));
+        $states->transition($this->machine, WorkstationState::IDLE);
+
+        $this->assertSame($completedAt, BatchStepTimeEntry::sole()->ended_at->toDateTimeString());
+        $this->assertSame(WorkstationState::IDLE, $states->current($this->machine)->state);
+    }
+
+    public function test_a_machine_start_opens_no_time_on_a_step_completed_meanwhile(): void
+    {
+        $step = $this->runningStep();
+        $states = app(WorkstationStateMachine::class);
+
+        // The first load finds the step running, the second one locks it.
+        $this->beforeStepLoad(2, fn () => BatchStep::query()->toBase()->where('id', $step->id)->update(['status' => BatchStep::STATUS_DONE]));
+        $states->transition($this->machine, WorkstationState::RUNNING);
+
+        $this->assertSame(0, BatchStepTimeEntry::count());
+        $this->assertSame(WorkstationState::RUNNING, $states->current($this->machine)->state);
+    }
+
+    public function test_an_operator_cannot_clock_onto_a_step_completed_meanwhile(): void
+    {
+        $step = $this->runningStep();
+        $this->beforeStepLoad(1, fn () => BatchStep::query()->toBase()->where('id', $step->id)->update(['status' => BatchStep::STATUS_DONE]));
+
+        try {
+            app(StepTimeService::class)->startLabor($step, $this->operator);
+            $this->fail('Time opened on a completed step.');
+        } catch (\DomainException $e) {
+            $this->assertSame('Time can only be recorded on a step in progress.', $e->getMessage());
+        }
+
+        $this->assertSame(0, BatchStepTimeEntry::count());
+    }
 }
