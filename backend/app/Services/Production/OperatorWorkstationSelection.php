@@ -121,6 +121,21 @@ class OperatorWorkstationSelection
         return $stationId !== null && (int) $step->workstation_id === $stationId;
     }
 
+    /**
+     * The line whose live nudges this order's page follows: the selected line
+     * when the order runs on it, else the line of the workstation it is routed
+     * through - which may differ from the selected one. OperatorLineBroadcaster
+     * nudges both, and the operator may join either channel.
+     */
+    public function syncLineId(Request $request, WorkOrder $workOrder): ?int
+    {
+        if (! $this->onSelectedLine($request, $workOrder) && ($stationId = $this->routedStationId($request))) {
+            $lineId = Workstation::whereKey($stationId)->value('line_id');
+        }
+
+        return (int) ($lineId ?? $workOrder->line_id) ?: null;
+    }
+
     private function onSelectedLine(Request $request, WorkOrder $workOrder): bool
     {
         $user = $request->user();
@@ -135,7 +150,9 @@ class OperatorWorkstationSelection
      * the bench this session works at, when the operator may work there - a
      * workstation account's own bench, or one on a line they are assigned to
      * (any bench for Admins and Supervisors). Picking some other line's bench
-     * in the station picker therefore never opens that line's orders.
+     * in the station picker therefore never opens that line's orders. An
+     * operator with an assigned bench reaches across lines only from that one,
+     * the same limit BatchService::guardWorkstationRouting() puts on the work.
      */
     private function routedStationId(Request $request): ?int
     {
@@ -153,6 +170,9 @@ class OperatorWorkstationSelection
         }
         if ($user->hasRole('Admin') || $user->hasRole('Supervisor')) {
             return $stationId;
+        }
+        if ($user->workstation_id && (int) $user->workstation_id !== $stationId) {
+            return null;
         }
 
         $stationLine = Workstation::whereKey($stationId)->value('line_id');

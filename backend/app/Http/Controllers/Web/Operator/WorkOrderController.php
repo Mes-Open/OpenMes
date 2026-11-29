@@ -268,16 +268,23 @@ class WorkOrderController extends Controller
     public function show(Request $request, WorkOrder $workOrder)
     {
         $selection = app(OperatorWorkstationSelection::class);
-        // Live nudges come on the line the operator works on: the order's own,
-        // or - for an order routed through their workstation - their line,
-        // which OperatorLineBroadcaster nudges for such orders too.
-        $syncLineId = $selection->resolveLine($request);
+        $selection->resolveLine($request);
+        // Before the access check: a link may carry the workstation (`?workstation=`)
+        // that the order is routed through. servesWorkOrder() still decides whether
+        // the operator may work there. Also the station whose steps the page
+        // unfolds; the other stations' steps are folded away behind it.
+        $selectedWorkstation = $selection->resolve(
+            $request,
+            (int) $workOrder->line_id,
+            allowOtherLines: \App\Support\ProductionRules::workstationRoutingEnabled(),
+        )?->only(['id', 'name', 'code']);
 
         // On the selected line, or routed through the operator's workstation.
         if (! $selection->servesWorkOrder($request, $workOrder)) {
             return redirect()->route('operator.queue')
                 ->with('error', __('This work order does not belong to the selected line.'));
         }
+        $syncLineId = $selection->syncLineId($request, $workOrder);
 
         $workOrder->load([
             'line',
@@ -374,6 +381,7 @@ class WorkOrderController extends Controller
                 $step->setAttribute('manual_correction_allowed', $workOrder->counting_source === 'operator' && $manualCorrectionsEnabled
                     && ((int) $step->started_by_id === (int) $request->user()->id || $request->user()->hasAnyRole(['Admin', 'Supervisor'])));
                 $step->setAttribute('prerequisites_met', $step->prerequisitesMet());
+                $step->setAttribute('can_skip', $step->canSkip());
                 $step->setAttribute('incoming_qty', $step->incomingQty());
                 $step->setAttribute('available_qty', $step->availableQty());
                 $step->setAttribute('whole_pieces', $wholePieces);
@@ -381,12 +389,6 @@ class WorkOrderController extends Controller
                 $step->unsetRelation('batch');
             }
         }
-
-        // The station the operator picked in the queue (or their workstation
-        // account): the page folds the other stations' steps away behind it.
-        $selectedWorkstation = app(\App\Services\Production\OperatorWorkstationSelection::class)
-            ->resolve($request, (int) $workOrder->line_id, allowOtherLines: (bool) json_decode(\Illuminate\Support\Facades\DB::table('system_settings')->where('key', 'workstation_routing_enabled')->value('value') ?? 'false', true));
-        $selectedWorkstation = $selectedWorkstation?->only(['id', 'name', 'code']);
 
         // Regions an installed module may contribute to: extra sections after the
         // BOM, and a replacement for the operator's number inputs. `{}` when none.

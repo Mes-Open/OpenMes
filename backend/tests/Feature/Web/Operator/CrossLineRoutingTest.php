@@ -261,4 +261,67 @@ class CrossLineRoutingTest extends TestCase
 
         $this->assertNotSame(BatchStep::STATUS_SKIPPED, $glue->fresh()->status);
     }
+
+    // ── review follow-ups ───────────────────────────────────────────────
+
+    public function test_operator_with_an_assigned_bench_reaches_across_lines_only_from_it(): void
+    {
+        $optional = $this->step($this->batch(), 2);
+        $otherBench = Workstation::factory()->create(['line_id' => $this->insulation->id]);
+        $operator = User::factory()->create(['workstation_id' => $otherBench->id]);
+        $operator->assignRole('Operator');
+        $operator->lines()->attach($this->insulation->id);
+        $session = ['selected_line_id' => $this->insulation->id, 'selected_workstation_id' => $this->glueBench->id];
+
+        // Refused up front, not let in and then refused by the routing guard.
+        $this->actingAs($operator)->withSession($session)
+            ->getJson("/operator/work-order/{$this->order->id}/panel")->assertForbidden();
+        $this->actingAs($operator)->withSession($session)
+            ->post("/operator/batch-step/{$optional->id}/skip")
+            ->assertSessionHas('error', __('This step does not belong to the selected line.'));
+
+        $operator->update(['workstation_id' => $this->glueBench->id]);
+        $this->actingAs($operator->fresh())->withSession($session)
+            ->post("/operator/batch-step/{$optional->id}/skip")
+            ->assertSessionHas('success');
+        $this->assertSame(BatchStep::STATUS_SKIPPED, $optional->fresh()->status);
+    }
+
+    public function test_order_page_listens_on_the_line_of_the_bench_it_is_routed_through(): void
+    {
+        $this->withoutVite();
+        $selected = Line::factory()->create();
+        $operator = User::factory()->create();
+        $operator->assignRole('Operator');
+        $operator->lines()->attach([$selected->id, $this->insulation->id]);
+
+        $this->actingAs($operator)
+            ->withSession(['selected_line_id' => $selected->id, 'selected_workstation_id' => $this->glueBench->id])
+            ->get("/operator/work-order/{$this->order->id}")
+            ->assertOk()
+            ->assertInertia(fn ($page) => $page->where('syncLineId', $this->insulation->id));
+    }
+
+    public function test_a_link_naming_the_bench_opens_the_routed_order_only_for_those_who_may_work_there(): void
+    {
+        $this->withoutVite();
+        $url = "/operator/work-order/{$this->order->id}?workstation={$this->glueBench->id}";
+        $elsewhere = Line::factory()->create();
+
+        $allowed = User::factory()->create();
+        $allowed->assignRole('Operator');
+        $allowed->lines()->attach($this->insulation->id);
+        $this->actingAs($allowed)->withSession(['selected_line_id' => $this->insulation->id])
+            ->get($url)
+            ->assertOk()
+            ->assertInertia(fn ($page) => $page->where('selectedWorkstation.id', $this->glueBench->id));
+
+        $this->flushSession();
+        $refused = User::factory()->create();
+        $refused->assignRole('Operator');
+        $refused->lines()->attach($elsewhere->id);
+        $this->actingAs($refused)->withSession(['selected_line_id' => $elsewhere->id])
+            ->get($url)
+            ->assertRedirect(route('operator.queue'));
+    }
 }

@@ -160,4 +160,39 @@ class OperatorLineSyncTest extends TestCase
 
         $this->assertSame([$lineB->id], $this->captureNudges(fn () => $order->update(['priority' => 5])));
     }
+
+    public function test_a_step_change_nudges_every_line_the_order_passes_through(): void
+    {
+        [$lineA, $lineB, , $order] = $this->routedOrder();
+        DB::table('system_settings')->updateOrInsert(['key' => 'workstation_routing_enabled'], ['value' => json_encode(true)]);
+        $step = BatchStep::factory()->create();
+        $step->batch->update(['work_order_id' => $order->id]);
+
+        // The step itself has no workstation on line A.
+        $this->assertSame(
+            [$lineA->id, $lineB->id],
+            $this->captureNudges(fn () => $step->fresh()->update(['passed_qty' => 1])),
+        );
+    }
+
+    public function test_a_workstation_given_to_a_step_later_gets_the_nudges_and_so_does_the_one_it_left(): void
+    {
+        [$lineA, $lineB, , $order] = $this->routedOrder();
+        DB::table('system_settings')->updateOrInsert(['key' => 'workstation_routing_enabled'], ['value' => json_encode(true)]);
+        [$lineC, $lineD] = [Line::factory()->create(), Line::factory()->create()];
+        $onC = Workstation::factory()->create(['line_id' => $lineC->id]);
+        $onD = Workstation::factory()->create(['line_id' => $lineD->id]);
+        $step = BatchStep::factory()->create(['workstation_id' => $onC->id]);
+        $step->batch->update(['work_order_id' => $order->id]);
+
+        $this->assertSame(
+            [$lineA->id, $lineB->id, $lineC->id],
+            $this->captureNudges(fn () => $order->fresh()->update(['priority' => 7])),
+        );
+        Event::forget(OperatorLineChanged::class);
+        $this->assertSame(
+            [$lineA->id, $lineB->id, $lineC->id, $lineD->id],
+            $this->captureNudges(fn () => $step->fresh()->update(['workstation_id' => $onD->id])),
+        );
+    }
 }

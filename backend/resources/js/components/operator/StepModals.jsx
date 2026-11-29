@@ -57,12 +57,11 @@ export function ModalShell({ title, subtitle, onClose, children }) {
 /**
  * May the operator skip this step? An optional step, or one alternative of a
  * variant group, that is not finished yet - the same rule as the server's
- * BatchStep::canSkip(). The panel's payload carries it as `can_skip`; the
- * order page has the step's own fields.
+ * BatchStep::canSkip(), which both operator screens send as `can_skip`. It also
+ * keeps the last variant of a group from being skipped.
  */
 export function canSkipStep(step) {
-    if (step.can_skip !== undefined) return !!step.can_skip;
-    return (!!step.is_optional || !!step.variant_group) && ['PENDING', 'READY', 'IN_PROGRESS'].includes(step.status);
+    return !!step.can_skip;
 }
 
 /**

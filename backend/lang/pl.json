@@ -8059,5 +8059,6 @@
     "Checklist item unchecked.": "Punkt listy kontrolnej odznaczony.",
     "Checklist item checked.": "Punkt listy kontrolnej zaznaczony.",
     "This output does not belong to this step.": "Ten wynik nie należy do tego kroku.",
-    "Variant selected.": "Wariant wybrany."
+    "Variant selected.": "Wariant wybrany.",
+    "One variant of this group has to be done, so the last one cannot be skipped.": "Jeden wariant z tej grupy musi zostać wykonany, więc ostatniego nie można pominąć."
 }

@@ -8059,5 +8059,6 @@
     "Checklist item unchecked.": "Checklist item unchecked.",
     "Checklist item checked.": "Checklist item checked.",
     "This output does not belong to this step.": "This output does not belong to this step.",
-    "Variant selected.": "Variant selected."
+    "Variant selected.": "Variant selected.",
+    "One variant of this group has to be done, so the last one cannot be skipped.": "One variant of this group has to be done, so the last one cannot be skipped."
 }

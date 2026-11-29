@@ -509,7 +509,9 @@ class BatchService
             $this->guardWorkstationRouting($step, $user);
 
             if (! $step->canSkip()) {
-                throw new \Exception(__('This step is required and cannot be skipped.'));
+                throw new \Exception($step->isLastVariant()
+                    ? __('One variant of this group has to be done, so the last one cannot be skipped.')
+                    : __('This step is required and cannot be skipped.'));
             }
 
             // Pieces held here by open rework (#400) must come back first.
@@ -526,11 +528,19 @@ class BatchService
                 'completed_by_id' => $user->id,
             ]);
 
+            // A started step may have operator or machine time running: it ends here.
+            app(\App\Services\Production\StepTimeService::class)->closeOpenForStep($step, $user, $step->completed_at);
+
             $this->updateBatchStatus($step->batch);
             // Skipping a step unblocks the next one (SKIPPED counts like DONE).
             $step->batch->promoteReadySteps();
             if (ProductionFlow::isTransfer()) {
                 $this->rollUpProducedQty($step->batch);
+            }
+            // Skipping the last open step closes the batch just like completing it.
+            // In whole-batch flow one with every step skipped made nothing, so it
+            // must not book its target quantity as produced.
+            if (ProductionFlow::isTransfer() || $step->batch->steps()->where('status', BatchStep::STATUS_DONE)->exists()) {
                 $this->finishBatchIfComplete($step->batch, $step, $user);
             }
             $this->workOrderService->updateWorkOrderStatus($step->batch->workOrder);
@@ -569,6 +579,11 @@ class BatchService
 
             // Activate the chosen variant, skip every sibling not already done.
             $step->update(['status' => BatchStep::STATUS_PENDING, 'skip_reason' => null]);
+
+            // Time still running on a started alternative ends when it is skipped.
+            $time = app(\App\Services\Production\StepTimeService::class);
+            $step->variantSiblings()->where('status', BatchStep::STATUS_IN_PROGRESS)->get()
+                ->each(fn (BatchStep $sibling) => $time->closeOpenForStep($sibling, $user));
 
             $step->variantSiblings()
                 ->where('status', '!=', BatchStep::STATUS_DONE)

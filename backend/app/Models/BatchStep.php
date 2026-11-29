@@ -505,12 +505,22 @@ class BatchStep extends Model
 
     /**
      * Can this step be skipped? Only optional steps or members of a variant
-     * group, and only while still pending/in progress.
+     * group, and only while still pending/in progress. Never the last variant
+     * of its group: one has to be done ({@see Batch::allStepsComplete()}), so
+     * with all of them skipped the batch could not finish.
      */
     public function canSkip(): bool
     {
         return in_array($this->status, [self::STATUS_PENDING, self::STATUS_READY, self::STATUS_IN_PROGRESS], true)
-            && ($this->is_optional || $this->variant_group !== null);
+            && ($this->is_optional || $this->variant_group !== null)
+            && ! $this->isLastVariant();
+    }
+
+    /** In a variant group whose other members are all skipped. */
+    public function isLastVariant(): bool
+    {
+        return $this->variant_group !== null
+            && ! $this->variantSiblings()->where('status', '!=', self::STATUS_SKIPPED)->exists();
     }
 
     /** Other steps in the same variant group within this batch (excludes self). */

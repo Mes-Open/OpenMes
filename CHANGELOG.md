@@ -307,15 +307,22 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
   still cannot act on steps of other workstations. The reach across lines needs routing
   on and a workstation the operator may work at: a workstation account's own, or one on
   a line they are assigned to (any for Admins and Supervisors). Picking another line's
-  workstation in the station picker opens nothing. Such a workstation's queue and the
-  routed order's page also refresh live: a change to the order now nudges the lines of
-  the workstations it routes through as well, and the order page listens on the
-  operator's own line.
+  workstation in the station picker opens nothing, and an operator with an assigned
+  workstation reaches across lines only from that one. A link that names the
+  workstation (`?workstation=`) opens the order too. Such a workstation's queue and the
+  routed order's page also refresh live: a change to the order, its batches or any of
+  its steps now nudges the lines of all the workstations it routes through, including
+  those assigned to a step later, and the order page listens on that workstation's line.
 - **Optional steps can be skipped from the operator screens.** The server accepted a skip
   of an optional or variant step, but neither the execution panel nor the order page
   offered one, so operators had to start and finish a step that was not done. Both now
   show *Skip* on such steps, also on one still waiting for an earlier step, and ask for an
   optional reason, which is kept on the step. The skip messages are translated.
+- **Skipping a step no longer leaves a batch stuck or half-closed.** The last variant of
+  a group cannot be skipped, as the batch could then never finish. Skipping the last open
+  step of a whole-batch order now books its quantity and material like finishing it does
+  (not when every step was skipped). Operator and machine time still running on a skipped
+  step, or on an alternative dropped when choosing a variant, now stops.
 - **A skipped step no longer opens the steps after it too early.** With sequential steps
   on, a step waited only for the step right before it. A step skipped ahead of time (or
   the skipped sibling of a default variant) therefore opened the next step while earlier

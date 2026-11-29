@@ -21,6 +21,9 @@ class OperatorLineBroadcaster
 {
     private static array $queued = [];
 
+    /** Changed orders awaiting the commit: order id => step workstations seen on the way. */
+    private static array $routed = [];
+
     public static function boot(): void
     {
         foreach ([WorkOrder::class, Batch::class, BatchStep::class, Issue::class, ScrapEntry::class, QualityControlTask::class, WorkOrderStop::class] as $model) {
@@ -39,42 +42,69 @@ class OperatorLineBroadcaster
                     if ($row instanceof WorkOrder && $row->wasChanged('line_id')) {
                         self::nudge($row->getOriginal('line_id'));
                     }
-                    foreach (self::routedLines($row, $order) as $lineId) {
-                        self::nudge($lineId);
-                    }
+                    self::nudgeRoutedLines($row, $order);
                 });
             }
         }
-        Event::listen(TransactionRolledBack::class, fn () => self::$queued = []);
+        Event::listen(TransactionRolledBack::class, fn () => self::$queued = self::$routed = []);
     }
 
     /**
      * With workstation routing on, an order is also worked from workstations of
-     * other lines: their queues and pages listen on their own line, so it is
-     * nudged too. A step nudges its workstation's line; the order and its
-     * batches nudge every line its routing passes through.
+     * other lines, whose queues and order pages listen on their own line. Any
+     * change to the order or its steps, issues, scrap... shows on those pages,
+     * so every line the order passes through is nudged: the workstations of its
+     * process snapshot and those its batch steps were actually given (a step
+     * can get one later), plus the one a step has just been moved off.
      *
-     * @return list<int>
+     * Worked out once per order after the commit, not for every changed row.
      */
-    private static function routedLines(object $row, ?WorkOrder $order): array
+    private static function nudgeRoutedLines(object $row, ?WorkOrder $order): void
     {
         if (! $order) {
+            return;
+        }
+
+        $orderId = $order->getKey();
+        $first = ! isset(self::$routed[$orderId]);
+        self::$routed[$orderId] = [
+            ...(self::$routed[$orderId] ?? []),
+            ...($row instanceof BatchStep ? [$row->workstation_id, $row->getOriginal('workstation_id')] : []),
+        ];
+        if (! $first) {
+            return;
+        }
+
+        DB::afterCommit(function () use ($order, $orderId) {
+            $stationIds = self::$routed[$orderId] ?? [];
+            unset(self::$routed[$orderId]);
+            try {
+                foreach (self::routedLines($order, $stationIds) as $lineId) {
+                    self::nudge($lineId);
+                }
+            } catch (\Throwable $e) {
+                report($e);
+            }
+        });
+    }
+
+    /** @return list<int> */
+    private static function routedLines(WorkOrder $order, array $stationIds): array
+    {
+        // Read every time: a memo would outlive a settings change in a
+        // long-running worker.
+        if (! ProductionRules::workstationRoutingEnabled()) {
             return [];
         }
 
-        $stationIds = $row instanceof BatchStep
-            ? [$row->workstation_id]
-            : ($row instanceof WorkOrder || $row instanceof Batch
-                ? array_column($order->process_snapshot['steps'] ?? [], 'workstation_id')
-                : []);
-        $stationIds = array_values(array_unique(array_filter(array_map('intval', $stationIds))));
-        // Read the setting only when a workstation is involved, and every time:
-        // a memo would outlive a settings change in a long-running worker.
-        if ($stationIds === [] || ! ProductionRules::workstationRoutingEnabled()) {
-            return [];
-        }
+        $stationIds = [
+            ...$stationIds,
+            ...array_column($order->process_snapshot['steps'] ?? [], 'workstation_id'),
+            ...BatchStep::whereIn('batch_id', Batch::where('work_order_id', $order->getKey())->select('id'))
+                ->whereNotNull('workstation_id')->distinct()->pluck('workstation_id')->all(),
+        ];
 
-        return Workstation::whereIn('id', $stationIds)
+        return Workstation::whereIn('id', array_values(array_unique(array_filter(array_map('intval', $stationIds)))))
             ->where('line_id', '!=', $order->line_id)
             ->distinct()
             ->pluck('line_id')
