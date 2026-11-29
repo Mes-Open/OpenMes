@@ -9,6 +9,7 @@ use App\Models\ProcessTemplate;
 use App\Models\Shift;
 use App\Support\ShiftWindow;
 use Carbon\Carbon;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 
 class OeeCalculationService
@@ -99,9 +100,11 @@ class OeeCalculationService
     {
         $lines = Line::where('is_active', true)->get();
         $records = [];
+        // Loaded once: each shift's coverage is then worked out once, not per line.
+        $active = Shift::where('is_active', true)->get();
 
         foreach ($lines as $line) {
-            $shifts = $this->shiftsSetFor($line);
+            $shifts = $this->shiftsSetFor($line, $date, $active);
 
             if ($shifts->isEmpty()) {
                 // No shifts defined → calculate whole day (assume 8h default)
@@ -116,6 +119,7 @@ class OeeCalculationService
                         $records[] = $record;
                     }
                 }
+                $this->deleteReplacedRecords($line, $date, $active, $shifts);
             }
         }
 
@@ -132,7 +136,7 @@ class OeeCalculationService
         }
 
         // If no specific shift, check if line has shifts defined
-        $shifts = $this->shiftsSetFor($line);
+        $shifts = $this->shiftsSetFor($line, $date);
 
         if ($shifts->isNotEmpty()) {
             return $shifts->sum(fn ($s) => $this->shiftDurationMinutes($s));
@@ -144,13 +148,53 @@ class OeeCalculationService
 
     /**
      * The active shifts set for this line — its own, or its group's
-     * (Shift::coverage) — leaving out those that run on every line.
+     * (Shift::coverage) — that count on the date, leaving out those that run on
+     * every line. Where the line's own shift overlaps its group's that day,
+     * only the narrower one counts: both would plan the same hours twice.
+     *
+     * A shift also gets a record on its days off, where overtime is booked,
+     * unless its hours are already covered by a shift that counts that day.
      */
-    private function shiftsSetFor(Line $line): \Illuminate\Support\Collection
+    private function shiftsSetFor(Line $line, Carbon $date, ?Collection $active = null): Collection
     {
-        return Shift::where('is_active', true)->get()
-            ->filter(fn (Shift $shift) => $shift->runsOnLine($line->id, plantWide: false))
-            ->values();
+        $active ??= Shift::where('is_active', true)->get();
+        $dow = (int) $date->format('N');
+        $shifts = Shift::effectiveOn($line->id, $active, plantWide: false, isoDow: $dow);
+
+        $active->filter(fn (Shift $s) => $s->runsOnLine($line->id, plantWide: false) && ! $s->runsOnDay($dow))
+            ->sortByDesc(fn (Shift $s) => $s->specificity())
+            ->each(function (Shift $off) use ($shifts) {
+                if (! $shifts->contains(fn (Shift $s) => $s->clockOverlaps($off))) {
+                    $shifts->push($off);
+                }
+            });
+
+        return $shifts;
+    }
+
+    /**
+     * Drop the date's records of shifts that gave way to another one: reports
+     * add up every row, so these would count the same hours again. Only shifts
+     * still set for the line — the record of one since switched off, deleted
+     * or moved elsewhere is that day's history and stays.
+     */
+    private function deleteReplacedRecords(Line $line, Carbon $date, Collection $active, Collection $counted): void
+    {
+        $replaced = $active->filter(fn (Shift $s) => $s->runsOnLine($line->id, plantWide: false))
+            ->pluck('id')
+            ->diff($counted->pluck('id'));
+
+        if ($replaced->isEmpty()) {
+            return;
+        }
+
+        // One by one, so live screens drop the rows too.
+        OeeRecord::where('line_id', $line->id)
+            ->whereNull('workstation_id')
+            ->whereIn('shift_id', $replaced)
+            ->whereDate('record_date', $date->toDateString())
+            ->get()
+            ->each->delete();
     }
 
     private function shiftDurationMinutes(Shift $shift): int
