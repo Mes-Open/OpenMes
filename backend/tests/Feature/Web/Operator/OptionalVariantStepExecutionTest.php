@@ -4,11 +4,13 @@ namespace Tests\Feature\Web\Operator;
 
 use App\Models\Batch;
 use App\Models\BatchStep;
+use App\Models\BatchStepTimeEntry;
 use App\Models\ProcessTemplate;
 use App\Models\ProductType;
 use App\Models\TemplateStep;
 use App\Models\User;
 use App\Models\WorkOrder;
+use App\Services\Production\StepTimeService;
 use App\Services\WorkOrder\BatchService;
 use App\Services\WorkOrder\WorkOrderService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -89,9 +91,43 @@ class OptionalVariantStepExecutionTest extends TestCase
         $batch = $this->makeBatch();
 
         $this->assertSame(BatchStep::STATUS_SKIPPED, $this->step($batch, 3)->status); // matte
-        // Gloss (default variant) is active; its sibling is skipped so it's the
-        // next actionable step → READY.
-        $this->assertSame(BatchStep::STATUS_READY, $this->step($batch, 4)->status);  // gloss (default)
+        // Gloss (default variant) is the active one, but cut (1) and polish (2)
+        // come first: its skipped sibling must not open it ahead of them.
+        $this->assertSame(BatchStep::STATUS_PENDING, $this->step($batch, 4)->status);  // gloss (default)
+
+        $svc = app(BatchService::class);
+        $svc->startStep($this->step($batch, 1), $this->operator);
+        $svc->completeStep($this->step($batch, 1)->fresh(), $this->operator);
+        $this->assertSame(BatchStep::STATUS_PENDING, $this->step($batch, 4)->fresh()->status);
+
+        $svc->skipStep($this->step($batch, 2), $this->operator);
+        $this->assertSame(BatchStep::STATUS_READY, $this->step($batch, 4)->fresh()->status);
+    }
+
+    public function test_skipping_an_optional_step_ahead_does_not_open_the_steps_after_it(): void
+    {
+        $batch = $this->makeBatch();
+        $polish = $this->step($batch, 2);
+
+        // Polish is dropped before cut (1) has even started.
+        $this->actingOperator($batch)
+            ->post("/operator/batch-step/{$polish->id}/skip", ['skip_reason' => 'Not in this design'])
+            ->assertSessionHas('success');
+        $this->assertSame(BatchStep::STATUS_SKIPPED, $polish->fresh()->status);
+
+        // Gloss still waits for cut: not READY, and starting it is refused, naming the step.
+        $gloss = $this->step($batch, 4);
+        $this->assertSame(BatchStep::STATUS_PENDING, $gloss->status);
+        $this->actingOperator($batch)
+            ->post("/operator/batch-step/{$gloss->id}/start")
+            ->assertSessionHas('error', __('Complete step :step before starting this step.', ['step' => 1]));
+        $this->assertSame(BatchStep::STATUS_PENDING, $gloss->fresh()->status);
+
+        // Once cut is done, gloss opens.
+        $svc = app(BatchService::class);
+        $svc->startStep($this->step($batch, 1), $this->operator);
+        $svc->completeStep($this->step($batch, 1)->fresh(), $this->operator);
+        $this->assertSame(BatchStep::STATUS_READY, $gloss->fresh()->status);
     }
 
     public function test_operator_can_switch_variant(): void
@@ -116,7 +152,9 @@ class OptionalVariantStepExecutionTest extends TestCase
         $svc->startStep($this->step($batch, 1), $this->operator);
         $svc->completeStep($this->step($batch, 1)->fresh(), $this->operator);
         $svc->skipStep($this->step($batch, 2), $this->operator);
-        $svc->skipStep($this->step($batch, 4), $this->operator); // skip the default gloss too
+        // A skip of the last variant is refused; a batch left like this earlier
+        // (or by data edited elsewhere) must still not count as complete.
+        $this->step($batch, 4)->update(['status' => BatchStep::STATUS_SKIPPED]);
 
         // Group "finish" now has zero executed steps → batch must NOT be complete.
         $this->assertFalse($batch->fresh()->allStepsComplete());
@@ -127,5 +165,118 @@ class OptionalVariantStepExecutionTest extends TestCase
         $svc->completeStep($this->step($batch, 3)->fresh(), $this->operator);
 
         $this->assertTrue($batch->fresh()->allStepsComplete());
+    }
+
+    public function test_skipping_ahead_keeps_an_accepted_order_accepted(): void
+    {
+        $batch = $this->makeBatch();
+        $batch->workOrder->update(['status' => WorkOrder::STATUS_ACCEPTED]);
+
+        $this->actingOperator($batch)
+            ->post("/operator/batch-step/{$this->step($batch, 2)->id}/skip")
+            ->assertSessionHas('success');
+
+        $this->assertSame(WorkOrder::STATUS_ACCEPTED, $batch->workOrder->fresh()->status);
+    }
+
+    public function test_the_last_variant_of_a_group_cannot_be_skipped(): void
+    {
+        $batch = $this->makeBatch();
+        $gloss = $this->step($batch, 4); // the default; its sibling starts SKIPPED
+
+        $this->assertFalse($gloss->canSkip());
+        $this->actingOperator($batch)
+            ->post("/operator/batch-step/{$gloss->id}/skip")
+            ->assertSessionHas('error', __('One variant of this group has to be done, so the last one cannot be skipped.'));
+        $this->assertNotSame(BatchStep::STATUS_SKIPPED, $gloss->fresh()->status);
+
+        // With another variant open or done there is still one to do, or it is done.
+        foreach ([BatchStep::STATUS_PENDING, BatchStep::STATUS_DONE] as $status) {
+            $this->step($batch, 3)->update(['status' => $status]);
+            $this->assertTrue($gloss->fresh()->canSkip());
+        }
+    }
+
+    public function test_order_page_says_which_steps_can_be_skipped(): void
+    {
+        $this->withoutVite();
+        $batch = $this->makeBatch();
+
+        $this->actingOperator($batch)
+            ->get("/operator/work-order/{$batch->work_order_id}")
+            ->assertInertia(fn ($page) => $page
+                ->where('workOrder.batches.0.steps.0.can_skip', false)
+                ->where('workOrder.batches.0.steps.1.can_skip', true)
+                ->where('workOrder.batches.0.steps.3.can_skip', false));
+    }
+
+    /** A whole-batch order of one required and one trailing optional step. */
+    private function makeBatchEndingOptional(bool $firstOptional = false): Batch
+    {
+        $pt = ProductType::factory()->create();
+        $template = ProcessTemplate::factory()->create(['product_type_id' => $pt->id, 'is_active' => true]);
+        TemplateStep::factory()->create(['process_template_id' => $template->id, 'step_number' => 1, 'name' => 'Cut', 'is_optional' => $firstOptional]);
+        TemplateStep::factory()->create(['process_template_id' => $template->id, 'step_number' => 2, 'name' => 'Polish', 'is_optional' => true]);
+        $wo = WorkOrder::factory()->create(['planned_qty' => 10, 'process_snapshot' => $template->load('steps')->toSnapshot()]);
+
+        return app(WorkOrderService::class)->createBatch($wo, 10);
+    }
+
+    public function test_skipping_the_last_open_step_books_the_batch_like_completing_it(): void
+    {
+        $batch = $this->makeBatchEndingOptional();
+        $svc = app(BatchService::class);
+        $svc->startStep($this->step($batch, 1), $this->operator);
+        $svc->completeStep($this->step($batch, 1), $this->operator);
+
+        $this->mock(\App\Services\Material\MaterialAllocationService::class, function ($mock) {
+            $mock->shouldReceive('allocateForBatchEnd')->once();
+            $mock->shouldReceive('consumeForBatch')->once();
+        });
+        $this->app->forgetInstance(BatchService::class);
+        app(BatchService::class)->skipStep($this->step($batch, 2), $this->operator);
+
+        $batch->refresh();
+        $this->assertSame(Batch::STATUS_DONE, $batch->status);
+        $this->assertEquals(10, $batch->produced_qty);
+        $this->assertEquals(10, $batch->workOrder->fresh()->produced_qty);
+    }
+
+    public function test_a_batch_with_every_step_skipped_produces_nothing(): void
+    {
+        $batch = $this->makeBatchEndingOptional(firstOptional: true);
+        $svc = app(BatchService::class);
+        $svc->skipStep($this->step($batch, 1), $this->operator);
+        $svc->skipStep($this->step($batch, 2), $this->operator);
+
+        $this->assertSame(Batch::STATUS_DONE, $batch->fresh()->status);
+        $this->assertEquals(0, $batch->fresh()->produced_qty);
+        $this->assertEquals(0, $batch->workOrder->fresh()->produced_qty);
+    }
+
+    public function test_skipping_a_started_step_stops_its_running_time(): void
+    {
+        $batch = $this->makeBatch();
+        $optional = $this->step($batch, 2);
+        $optional->update(['status' => BatchStep::STATUS_IN_PROGRESS, 'started_at' => now()]);
+        $entry = app(StepTimeService::class)->startLabor($optional->fresh(), $this->operator);
+        $this->travel(5)->minutes();
+
+        app(BatchService::class)->skipStep($optional, $this->operator);
+
+        $this->assertNotNull($entry->fresh()->ended_at);
+        $this->assertTrue($entry->fresh()->ended_at->equalTo($optional->fresh()->completed_at));
+    }
+
+    public function test_choosing_a_variant_stops_the_time_of_a_started_alternative(): void
+    {
+        $batch = $this->makeBatch();
+        $gloss = $this->step($batch, 4);
+        $gloss->update(['status' => BatchStep::STATUS_IN_PROGRESS, 'started_at' => now()]);
+        app(StepTimeService::class)->startLabor($gloss->fresh(), $this->operator);
+
+        app(BatchService::class)->chooseVariant($this->step($batch, 3), $this->operator);
+
+        $this->assertSame(0, BatchStepTimeEntry::open()->count());
     }
 }

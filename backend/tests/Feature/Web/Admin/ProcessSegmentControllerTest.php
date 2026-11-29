@@ -168,4 +168,81 @@ class ProcessSegmentControllerTest extends TestCase
             ->assertStatus(200)
             ->assertInertia(fn (AssertableInertia $page) => $page->component('admin/process-segments/Index'));
     }
+
+    public function test_update_without_the_active_flag_keeps_it(): void
+    {
+        $payload = $this->validPayload();
+        unset($payload['is_active']);
+
+        foreach ([true, false] as $active) {
+            $segment = ProcessSegment::factory()->create(['is_active' => $active]);
+
+            $this->actingAs($this->admin)
+                ->put(route('admin.process-segments.update', $segment), ['code' => $segment->code] + $payload)
+                ->assertSessionHasNoErrors();
+
+            $this->assertSame($active, $segment->fresh()->is_active);
+        }
+    }
+
+    public function test_update_can_deactivate_a_segment(): void
+    {
+        $segment = ProcessSegment::factory()->create(['is_active' => true]);
+
+        $this->actingAs($this->admin)
+            ->put(route('admin.process-segments.update', $segment), $this->validPayload(['is_active' => false]))
+            ->assertSessionHasNoErrors();
+
+        $this->assertFalse($segment->fresh()->is_active);
+    }
+
+    public function test_drawer_saves_stay_on_the_page_they_came_from(): void
+    {
+        $index = route('admin.process-segments.index', ['page' => 2]);
+        $this->actingAs($this->admin)->from($index)
+            ->post(route('admin.process-segments.store'), $this->validPayload(['stay' => 1]))
+            ->assertRedirect($index)
+            ->assertSessionHas('success');
+
+        $segment = ProcessSegment::where('code', 'PSG-INJ-60')->firstOrFail();
+        $show = route('admin.process-segments.show', $segment);
+        $this->actingAs($this->admin)->from($show)
+            ->put(route('admin.process-segments.update', $segment), $this->validPayload(['stay' => 1, 'parameters_raw' => '{broken']))
+            ->assertRedirect($show)
+            ->assertSessionHasErrors('parameters_raw');
+    }
+
+    public function test_detail_and_edit_pages_send_every_field_the_form_saves(): void
+    {
+        $segment = ProcessSegment::factory()->create([
+            'standard_instruction' => 'Check the gauge first.',
+            'parameters' => ['temperature_c' => 220],
+            'is_active' => true,
+        ]);
+
+        foreach (['show', 'edit'] as $page) {
+            $this->actingAs($this->admin)->get(route("admin.process-segments.{$page}", $segment))
+                ->assertInertia(fn (AssertableInertia $p) => $p
+                    ->where('segment.standard_instruction', 'Check the gauge first.')
+                    ->where('segment.parameters.temperature_c', 220)
+                    ->where('segment.is_active', true)
+                    ->has('segment.workstation_type_id')
+                    ->has('segment.required_skill_ids'));
+        }
+    }
+
+    public function test_drawer_options_load_only_on_request(): void
+    {
+        $segment = ProcessSegment::factory()->create();
+
+        foreach ([route('admin.process-segments.index'), route('admin.process-segments.show', $segment)] as $url) {
+            $this->actingAs($this->admin)->get($url)
+                ->assertInertia(fn (AssertableInertia $p) => $p
+                    ->missing('formOptions')
+                    ->reloadOnly('formOptions', fn (AssertableInertia $r) => $r
+                        ->has('formOptions.workstationTypes')
+                        ->has('formOptions.skills')
+                        ->has('formOptions.segmentTypes', count(ProcessSegment::TYPES))));
+        }
+    }
 }
