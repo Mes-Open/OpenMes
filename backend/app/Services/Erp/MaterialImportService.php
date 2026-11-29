@@ -162,6 +162,9 @@ class MaterialImportService
             if ($existing) {
                 // An update never changes the code — it is what everything else
                 // (lots, BOM lines, ERP references) points at.
+                if (isset($attributes['stock_quantity'])) {
+                    $attributes['stock_quantity'] = $existing->stockFromBalance($attributes['stock_quantity']);
+                }
                 $existing->update($attributes);
 
                 return $this->updated();

@@ -208,11 +208,11 @@ class MaterialAllocationService
                     'available_qty' => round($available, 4),
                     'missing_qty' => round(max(0, $required - $available), 4),
                     'material_exists' => $material !== null,
-                    // Available is on-hand minus what other batches have already
-                    // reserved, so a full store can still read as zero available.
+                    // Available is on-hand minus what running batches have already
+                    // taken, so a full store can still read as zero available.
                     // Carry both halves: without them the shortage looks like the
                     // system losing stock rather than stock being spoken for.
-                    'on_hand_qty' => round((float) ($material?->stock_quantity ?? 0), 4),
+                    'on_hand_qty' => $material?->on_hand_quantity ?? 0.0,
                     'reserved_qty' => round((float) ($material?->reserved_quantity ?? 0), 4),
                 ];
             }
@@ -273,9 +273,9 @@ class MaterialAllocationService
                 'material_code' => $bomItem['material_code'] ?? $material?->code,
                 'unit_of_measure' => $bomItem['unit_of_measure'] ?? $material?->unit_of_measure,
                 'required_qty' => $requiredQty,
-                // Available = on-hand minus what is already reserved by other batches.
+                // Available = on-hand minus what running batches have taken.
                 'available_qty' => $available,
-                'on_hand_qty' => (float) ($material?->stock_quantity ?? 0),
+                'on_hand_qty' => $material?->on_hand_quantity ?? 0.0,
                 'reserved_qty' => (float) ($material?->reserved_quantity ?? 0),
                 'sufficient' => $material ? $available >= $requiredQty : false,
                 'material_exists' => $material !== null,

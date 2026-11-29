@@ -18,6 +18,10 @@ use Illuminate\Support\Facades\DB;
  * issue posted later drives the global quantity negative while the warehouse
  * still shows stock.
  *
+ * A warehouse balance still holds the material running batches have taken (it
+ * goes down when their consumption is booked), while the global quantity does
+ * not, so that material is left out (Material::stockFromBalance).
+ *
  * The difference is booked as an `adjustment` in the stock_movements ledger
  * rather than written silently, so the jump has an audit trail.
  */
@@ -43,7 +47,7 @@ class MaterialStockReconciler
                 ->whereNull('material_lot_id')
                 ->sum('quantity'), 3);
 
-            $delta = round($total - (float) $material->stock_quantity, 3);
+            $delta = round($material->stockFromBalance($total) - (float) $material->stock_quantity, 3);
 
             if (abs($delta) < 0.001) {
                 $material->update(['last_stock_sync_at' => now()]);

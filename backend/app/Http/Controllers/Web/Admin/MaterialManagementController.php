@@ -118,6 +118,7 @@ class MaterialManagementController extends Controller
                 'stock_quantity' => $material->stock_quantity,
                 'reserved_quantity' => $material->reserved_quantity ?? 0,
                 'available_quantity' => $material->available_quantity,
+                'on_hand_quantity' => $material->on_hand_quantity,
                 'min_stock_level' => $material->min_stock_level,
                 'unit_price' => $material->unit_price,
                 'price_currency' => $material->price_currency,

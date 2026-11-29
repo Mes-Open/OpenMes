@@ -6255,7 +6255,7 @@
     "Delivery reference": "Delivery reference",
     "Record receipt": "Record receipt",
     "Stock balance": "Stock balance",
-    "Recorded stock balance": "Recorded stock balance",
+    "On hand, including active batches": "On hand, including active batches",
     "Available for production": "Available for production",
     "Negative balance: production was recorded without enough stock. Check missing receipts; the balance is not a physical quantity.": "Negative balance: production was recorded without enough stock. Check missing receipts; the balance is not a physical quantity.",
     "A lot record alone does not receive stock. Record each delivery once; do not repeat receipts already booked by an integration or warehouse document.": "A lot record alone does not receive stock. Record each delivery once; do not repeat receipts already booked by an integration or warehouse document.",

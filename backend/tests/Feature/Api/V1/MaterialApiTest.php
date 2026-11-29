@@ -52,7 +52,7 @@ class MaterialApiTest extends TestCase
     {
         $material = Material::factory()->create([
             'tenant_id' => $this->user->tenant_id,
-            'stock_quantity' => 100,
+            'stock_quantity' => 70,
             'reserved_quantity' => 30,
         ]);
 

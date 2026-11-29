@@ -69,12 +69,34 @@ class Material extends Model
     }
 
     /**
-     * Material physically present minus what is currently reserved by
-     * active allocations. The truthful "free to allocate" number.
+     * What another batch can still take. Taking material to a batch lowers
+     * stock_quantity straight away (reserved_quantity only records how much the
+     * running batches hold), so the reservation must not come off again.
      */
     public function getAvailableQuantityAttribute(): float
     {
-        return (float) $this->stock_quantity - (float) $this->reserved_quantity;
+        return (float) $this->stock_quantity;
+    }
+
+    /** Everything the plant holds: what is available plus what running batches have taken. */
+    public function getOnHandQuantityAttribute(): float
+    {
+        return round((float) $this->stock_quantity + (float) $this->reserved_quantity, 3);
+    }
+
+    /**
+     * stock_quantity for a balance counted outside allocation: a warehouse total
+     * or a figure from an ERP. Such a balance still includes the material running
+     * batches have taken, as it only goes down when consumption is booked.
+     */
+    public function stockFromBalance(float $balance): float
+    {
+        $taken = (float) MaterialAllocation::where('material_id', $this->id)
+            ->where('status', MaterialAllocation::STATUS_ALLOCATED)
+            ->get(['allocated_qty', 'location_deducted_qty'])
+            ->sum(fn (MaterialAllocation $a) => max(0, (float) $a->allocated_qty - (float) $a->location_deducted_qty));
+
+        return round($balance - $taken, 3);
     }
 
     public function materialType(): BelongsTo

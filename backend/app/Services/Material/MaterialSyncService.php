@@ -42,7 +42,7 @@ class MaterialSyncService
                         'last_stock_sync_at' => now(),
                     ];
                     if (isset($row['stock_quantity'])) {
-                        $updateData['stock_quantity'] = $row['stock_quantity'];
+                        $updateData['stock_quantity'] = $existing->stockFromBalance((float) $row['stock_quantity']);
                     }
                     if (isset($row['min_stock_level'])) {
                         $updateData['min_stock_level'] = $row['min_stock_level'];

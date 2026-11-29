@@ -6262,7 +6262,7 @@
     "Delivery reference": "Numer dostawy",
     "Record receipt": "Zapisz przyjęcie",
     "Stock balance": "Stan magazynowy",
-    "Recorded stock balance": "Saldo ewidencyjne",
+    "On hand, including active batches": "Na stanie razem z aktywnymi partiami",
     "Available for production": "Dostępne do produkcji",
     "Negative balance: production was recorded without enough stock. Check missing receipts; the balance is not a physical quantity.": "Ujemne saldo: zarejestrowano produkcję bez wystarczającego stanu. Sprawdź brakujące przyjęcia — saldo nie oznacza fizycznej ilości materiału.",
     "A lot record alone does not receive stock. Record each delivery once; do not repeat receipts already booked by an integration or warehouse document.": "Samo dodanie partii nie zwiększa stanu magazynowego. Każdą dostawę przyjmij raz; nie powtarzaj przyjęć zapisanych przez integrację lub dokument magazynowy.",
