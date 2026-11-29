@@ -332,6 +332,12 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
 - **Skipping a step ahead no longer undoes an order's acceptance.** An order whose batch had
   not started yet was put back from *Accepted* to *Pending* whenever its status was
   recalculated, which a skip does. An accepted order now stays accepted until it starts.
+- **Process segments use the current design.** The detail page and the create and edit
+  forms were still in the old style. A segment is now added from the list, and edited on
+  its detail page, in a drawer. The list shows the translated segment type, a segment's
+  workstation type can be cleared, and the form has an Active switch.
+- **Editing a process segment no longer deactivates it.** The edit form never sent the
+  Active flag and the server read that as "off". A save without the flag now keeps it.
 
 - **Admin pages no longer scroll the whole window.** Screen-reader-only text in the page
   content (e.g. the severity of a *Needs action* row on the dashboard) escaped the scroll
