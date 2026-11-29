@@ -313,6 +313,17 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
   plant's shift (or a plant's shift the global one), the narrower one replaces the
   broader one instead of adding to it. This applies to OEE planned time, capacity, the
   finite scheduler and the operator station's shift columns.
+- **Which shift replaces which is worked out on the real days.** A night shift is compared
+  with the next morning's shifts, a shift replaced on one weekday still runs on the others,
+  a shift that itself gave way no longer removes a broader one, and a shift of no length
+  replaces nothing. Before, capacity, the scheduler and OEE could lose working hours or
+  count them twice. Recalculating OEE for a day also removes that day's records of
+  replaced shifts, so reports no longer add the same hours twice. Run
+  `php artisan oee:calculate --date=` for an older day to clean it up too.
+- **Smaller shift fixes.** An overlapping shift can be switched off, and clearing
+  `sort_order` over the API keeps the stored value instead of failing.
+- **A failed custom-field upload no longer loses or leaves files.** Files stored before the
+  one that failed are deleted, and the ones being replaced stay.
 - **The operator station only books output under a shift of the order's line.** Any
   other shift id is refused (new `ShiftEntryRequest`).
 - **The shift API checks overlaps and takes module fields like the admin form.**

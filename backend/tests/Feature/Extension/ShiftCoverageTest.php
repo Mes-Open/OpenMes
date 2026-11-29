@@ -52,7 +52,7 @@ class ShiftCoverageTest extends TestCase
 
     private function shift(string $code, string $start, string $end, array $extra = []): Shift
     {
-        return Shift::create(['name' => $code, 'code' => $code, 'start_time' => $start, 'end_time' => $end, 'days_of_week' => [1, 2, 3, 4, 5, 6, 7], 'is_active' => true] + $extra);
+        return Shift::create($extra + ['name' => $code, 'code' => $code, 'start_time' => $start, 'end_time' => $end, 'days_of_week' => [1, 2, 3, 4, 5, 6, 7], 'is_active' => true]);
     }
 
     public function test_without_a_module_a_shift_runs_on_its_line_or_on_every_line(): void
@@ -455,6 +455,161 @@ class ShiftCoverageTest extends TestCase
         $this->actingAs($operator, 'sanctum')->postJson('/api/v1/shifts', ['name' => ''])->assertForbidden();
         $this->actingAs($operator, 'sanctum')->patchJson("/api/v1/shifts/{$shift->id}", ['name' => 'X'])->assertForbidden();
         $this->assertSame('DAY', $shift->fresh()->name);
+    }
+
+    /** @return list<string> */
+    private function codesOn(Line $line, ?int $isoDow = null): array
+    {
+        return Shift::effectiveOn($line->id, isoDow: $isoDow)->pluck('code')->sort()->values()->all();
+    }
+
+    public function test_a_shift_of_no_length_replaces_nothing(): void
+    {
+        $this->shift('G', '06:00', '14:00');
+        $this->shift('ZERO', '10:00', '10:00', ['line_id' => $this->north->id]);
+
+        $this->assertContains('G', $this->codesOn($this->north, 1));
+        $capacity = app(\App\Services\Schedule\CapacityService::class);
+        $index = (new \ReflectionMethod($capacity, 'buildShiftIndex'))->invoke($capacity, Shift::where('is_active', true)->get());
+        $this->assertSame(480, (new \ReflectionMethod($capacity, 'shiftMinutesForLine'))->invoke($capacity, $index, $this->north->id, 1));
+    }
+
+    public function test_only_a_shift_that_stands_replaces_a_broader_one(): void
+    {
+        $this->northShiftsOnNorthLine();
+        $this->shift('G', '06:00', '14:00');
+        $this->shift('N-MID', '12:00', '20:00');
+        $this->shift('OWN', '18:00', '22:00', ['line_id' => $this->north->id]);
+
+        // OWN replaces N-MID, which therefore no longer replaces G.
+        $this->assertSame(['G', 'OWN'], $this->codesOn($this->north, 1));
+        $this->assertSame(['G', 'OWN'], $this->codesOn($this->north));
+    }
+
+    public function test_a_night_shift_is_compared_with_the_next_morning_not_the_same_one(): void
+    {
+        $this->shift('NIGHT', '22:00', '06:00');
+        $this->shift('OWN', '02:00', '04:00', ['line_id' => $this->north->id, 'days_of_week' => [2]]);
+
+        // Tuesday 02-04 falls in Monday's night, not in Tuesday's.
+        $this->assertSame([], $this->codesOn($this->north, 1));
+        $this->assertSame(['NIGHT', 'OWN'], $this->codesOn($this->north, 2));
+
+        // Across the end of the week: Monday 02-04 falls in Sunday's night.
+        Shift::where('code', 'OWN')->first()->update(['days_of_week' => [1]]);
+        $this->assertSame([], $this->codesOn($this->north, 7));
+        $this->assertSame(['NIGHT', 'OWN'], $this->codesOn($this->north, 1));
+
+        // The scheduler never gets the same hour twice.
+        $from = \App\Services\Schedule\Finite\ResourceCalendar::toMinutes(Carbon::parse('2026-11-22 00:00'));
+        $runs = \App\Services\Schedule\Finite\ShiftOccurrences::occurrences(Shift::active()->get(), $this->north->id, $from, $from + 8 * 1440);
+        foreach (array_slice($runs, 1) as $i => $run) {
+            $this->assertGreaterThanOrEqual($runs[$i]['end'], $run['start']);
+        }
+    }
+
+    public function test_a_shift_replaced_on_one_day_still_counts_on_the_others(): void
+    {
+        $this->northShiftsOnNorthLine();
+        $this->shift('N-AM', '06:00', '14:00');
+        $this->shift('OWN', '06:00', '14:00', ['line_id' => $this->north->id, 'days_of_week' => [1]]);
+
+        $this->assertSame(['OWN'], $this->codesOn($this->north, 1));
+        $this->assertSame(['N-AM'], $this->codesOn($this->north, 2));
+        $this->assertSame(['N-AM', 'OWN'], $this->codesOn($this->north), 'the station offers both');
+
+        $oee = app(\App\Services\Production\OeeCalculationService::class);
+        $codes = fn (string $date) => collect($oee->calculateAll(Carbon::parse($date)))
+            ->where('line_id', $this->north->id)->map(fn ($r) => $r->shift?->code)->values()->all();
+        $this->assertSame(['OWN'], $codes('2026-11-23')); // Monday
+        $this->assertSame(['N-AM'], $codes('2026-11-24')); // Tuesday
+    }
+
+    public function test_oee_keeps_a_record_for_a_day_off_so_overtime_counts(): void
+    {
+        $this->shift('WEEKDAYS', '06:00', '14:00', ['line_id' => $this->north->id, 'days_of_week' => [1, 2, 3, 4, 5]]);
+
+        $records = collect(app(\App\Services\Production\OeeCalculationService::class)->calculateAll(Carbon::parse('2026-11-22'))) // Sunday
+            ->where('line_id', $this->north->id)->values();
+
+        $this->assertCount(1, $records);
+        $this->assertSame('WEEKDAYS', $records[0]->shift?->code);
+    }
+
+    public function test_recalculating_oee_drops_the_records_of_replaced_shifts_only(): void
+    {
+        $this->northShiftsOnNorthLine();
+        $group = $this->shift('N-AM', '06:00', '14:00');
+        $retired = $this->shift('OLD', '14:00', '22:00', ['line_id' => $this->north->id, 'is_active' => false]);
+        $record = fn (Shift $shift, string $date) => \App\Models\OeeRecord::create([
+            'line_id' => $this->north->id, 'shift_id' => $shift->id, 'record_date' => $date,
+            'planned_minutes' => 480, 'operating_minutes' => 480, 'downtime_minutes' => 0,
+            'total_produced' => 10, 'good_produced' => 10, 'scrap_qty' => 0,
+        ]);
+        $stale = $record($group, '2026-11-25');
+        $history = $record($retired, '2026-11-25');
+        $otherDay = $record($group, '2026-11-24');
+        $own = $this->shift('OWN', '06:00', '14:00', ['line_id' => $this->north->id]);
+
+        app(\App\Services\Production\OeeCalculationService::class)->calculateAll(Carbon::parse('2026-11-25'));
+
+        $this->assertModelMissing($stale);
+        $this->assertModelExists($history);
+        $this->assertModelExists($otherDay);
+        $this->assertDatabaseHas('oee_records', ['line_id' => $this->north->id, 'shift_id' => $own->id]);
+    }
+
+    public function test_an_overlapping_shift_can_be_switched_off_but_not_back_on(): void
+    {
+        $admin = $this->admin();
+        $this->shift('A', '06:00', '14:00');
+        $b = $this->shift('B', '10:00', '18:00'); // overlaps A, e.g. from before the check existed
+
+        $this->actingAs($admin, 'sanctum')->patchJson("/api/v1/shifts/{$b->id}", ['is_active' => false])->assertOk();
+        $this->assertFalse($b->fresh()->is_active);
+        $this->actingAs($admin, 'sanctum')->patchJson("/api/v1/shifts/{$b->id}", ['is_active' => true])->assertStatus(422);
+        $this->assertFalse($b->fresh()->is_active);
+
+        $b->update(['is_active' => true]);
+        $this->actingAs($admin, 'web')->put("/admin/shifts/{$b->id}", ['code' => 'B', 'name' => 'B', 'start_time' => '10:00', 'end_time' => '18:00', 'is_active' => false])
+            ->assertSessionMissing('error');
+        $this->assertFalse($b->fresh()->is_active);
+    }
+
+    public function test_clearing_the_sort_order_over_the_api_keeps_the_stored_one(): void
+    {
+        $shift = $this->shift('A', '06:00', '14:00', ['sort_order' => 7]);
+
+        $this->actingAs($this->admin(), 'sanctum')->patchJson("/api/v1/shifts/{$shift->id}", ['sort_order' => null])->assertOk();
+
+        $this->assertSame(7, $shift->fresh()->sort_order);
+    }
+
+    public function test_a_failed_upload_deletes_the_new_files_and_keeps_the_old_ones(): void
+    {
+        Storage::fake();
+        foreach (['f_doc' => 'file', 'f_photo' => 'image'] as $key => $type) {
+            CustomFieldDefinition::create(['entity_type' => 'shift', 'key' => $key, 'label' => $key, 'type' => $type, 'required' => false, 'position' => $type === 'file' ? 0 : 1, 'config' => []]);
+        }
+        $dir = 'custom-field-files';
+        $existing = [];
+        foreach (['f_doc' => 'old.pdf', 'f_photo' => 'old.png'] as $key => $name) {
+            Storage::put("{$dir}/{$name}", 'old');
+            $existing[$key] = ['path' => "{$dir}/{$name}", 'name' => $name];
+        }
+        $request = \Illuminate\Http\Request::create('/', 'POST', files: ['custom_field_files' => [
+            'f_doc' => UploadedFile::fake()->create('new.pdf', 5, 'application/pdf'),
+            'f_photo' => UploadedFile::fake()->createWithContent('broken.png', 'not an image'),
+        ]]);
+
+        try {
+            app(\App\Services\CustomFieldService::class)->fromRequest($request, 'shift', $existing);
+            $this->fail('The broken image should be refused.');
+        } catch (\Illuminate\Validation\ValidationException $e) {
+            $this->assertArrayHasKey('custom_field_files.f_photo', $e->errors());
+        }
+
+        $this->assertEqualsCanonicalizing(["{$dir}/old.pdf", "{$dir}/old.png"], Storage::allFiles());
     }
 
     private function admin(): User

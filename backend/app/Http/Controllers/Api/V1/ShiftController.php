@@ -57,7 +57,11 @@ class ShiftController extends Controller
     {
         $this->authorize('update', $shift);
 
-        if ($this->persist($shift, $request->validated(), 'update') === null) {
+        $data = $request->validated();
+        // sort_order is NOT NULL; clearing it keeps the stored value, as in the admin form.
+        $data['sort_order'] ??= $shift->sort_order;
+
+        if ($this->persist($shift, $data, 'update') === null) {
             return $this->overlapping();
         }
 

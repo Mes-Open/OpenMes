@@ -116,10 +116,15 @@ class Shift extends Model
     /**
      * Does another active shift with the same coverage (the same line, every
      * line, or the same group a module defined) overlap this one's times?
-     * Shifts of different coverage may overlap — see effectiveOn().
+     * Shifts of different coverage may overlap — see effectiveOn(). An inactive
+     * shift runs nowhere, so it never does: switching one off always works.
      */
     public function overlapsAnotherActive(): bool
     {
+        if (! $this->is_active) {
+            return false;
+        }
+
         $key = $this->coverage()['key'];
 
         return static::where('is_active', true)->whereKeyNot($this->getKey())->get()
@@ -175,30 +180,16 @@ class Shift extends Model
         return ! is_array($days) || in_array($isoDow, array_map('intval', $days), true);
     }
 
-    /** Is there a weekday both shifts run on? */
-    public function sharesDayWith(self $other): bool
-    {
-        foreach (range(1, 7) as $dow) {
-            if ($this->runsOnDay($dow) && $other->runsOnDay($dow)) {
-                return true;
-            }
-        }
-
-        return false;
-    }
-
     /**
      * Do the two shifts' clock times overlap, overnight shifts included?
-     * Days are not compared — see sharesDayWith().
+     * Days are not compared — see replacedDays() for that.
      */
     public function clockOverlaps(self $other): bool
     {
-        $toMin = fn ($t) => (int) substr((string) $t, 0, 2) * 60 + (int) substr((string) $t, 3, 2);
-
-        $ns = $toMin($this->start_time);
-        $ne = $toMin($this->end_time);
-        $es = $toMin($other->start_time);
-        $ee = $toMin($other->end_time);
+        $ns = self::clockMinutes($this->start_time);
+        $ne = self::clockMinutes($this->end_time);
+        $es = self::clockMinutes($other->start_time);
+        $ee = self::clockMinutes($other->end_time);
 
         // Overnight (22:00–06:00) ends the next day.
         $ne += $ne < $ns ? 1440 : 0;
@@ -212,13 +203,14 @@ class Shift extends Model
 
     /**
      * The shifts that really run on a line: those set for it (its own, its
-     * group's and — with $plantWide — the ones for every line), minus any that
-     * a narrower shift on the line overlaps. Shifts of different coverage may
-     * overlap (Shift::coverage), and where they do the narrower is the line's
-     * shift; counting both would plan the same hours twice.
+     * group's and — with $plantWide — the ones for every line), minus the runs
+     * a narrower shift replaces. Shifts of different coverage may overlap
+     * (Shift::coverage), and where they do the narrower is the line's shift;
+     * counting both would plan the same hours twice.
      *
-     * With $isoDow only shifts running that weekday are considered; without
-     * it a shift gives way only to a narrower one sharing one of its days.
+     * With $isoDow: the shifts whose run starting that weekday stands. Without
+     * it: the shifts that stand on at least one weekday, so one replaced only
+     * on Mondays still counts.
      *
      * @param  \Illuminate\Support\Collection<int, self>|null  $shifts  active shifts, when already loaded
      * @return \Illuminate\Support\Collection<int, self>
@@ -226,14 +218,82 @@ class Shift extends Model
     public static function effectiveOn(int $lineId, ?\Illuminate\Support\Collection $shifts = null, bool $plantWide = true, ?int $isoDow = null): \Illuminate\Support\Collection
     {
         $running = ($shifts ?? static::active()->get())
-            ->filter(fn (self $s) => $s->runsOnLine($lineId, $plantWide) && ($isoDow === null || $s->runsOnDay($isoDow)))
+            ->filter(fn (self $s) => $s->runsOnLine($lineId, $plantWide))
             ->values();
 
-        return $running
-            ->reject(fn (self $s) => $running->contains(fn (self $o) => $o->specificity() > $s->specificity()
-                && $o->clockOverlaps($s)
-                && ($isoDow !== null || $o->sharesDayWith($s))))
-            ->values();
+        // Nothing to replace: every shift is set just as narrowly.
+        if ($running->map(fn (self $s) => $s->specificity())->unique()->count() < 2) {
+            return $isoDow === null ? $running : $running->filter(fn (self $s) => $s->runsOnDay($isoDow))->values();
+        }
+
+        $replaced = self::replacedDays($running);
+
+        return $running->filter(function (self $s, int $i) use ($replaced, $isoDow) {
+            if ($isoDow !== null) {
+                return $s->runsOnDay($isoDow) && ! in_array($isoDow, $replaced[$i], true);
+            }
+
+            return $replaced[$i] === []
+                || collect(range(1, 7))->contains(fn (int $dow) => $s->runsOnDay($dow) && ! in_array($dow, $replaced[$i], true));
+        })->values();
+    }
+
+    /**
+     * For each shift, the weekdays whose run a narrower shift replaces.
+     *
+     * Runs are placed on the minutes of a repeating week, so a night run is
+     * compared with the next morning's shifts — Sunday's with Monday's — and
+     * not with the morning of the day it starts on. The narrowest shifts go
+     * first and only runs that stand replace others: a group's shift that gave
+     * way to the line's own does not take a plant-wide one down with it. A
+     * shift of no length takes no time, so it neither replaces nor gives way.
+     *
+     * @param  \Illuminate\Support\Collection<int, self>  $shifts
+     * @return array<int, list<int>> by the shift's key in $shifts
+     */
+    private static function replacedDays(\Illuminate\Support\Collection $shifts): array
+    {
+        $week = 7 * 1440;
+        $standing = [];
+        $replaced = [];
+
+        foreach ($shifts->sortByDesc(fn (self $s) => $s->specificity()) as $i => $shift) {
+            $replaced[$i] = [];
+            $rank = $shift->specificity();
+            $from = self::clockMinutes($shift->start_time);
+            $length = (self::clockMinutes($shift->end_time) - $from + 1440) % 1440;
+            if ($length === 0) {
+                continue;
+            }
+
+            foreach (range(1, 7) as $dow) {
+                if (! $shift->runsOnDay($dow)) {
+                    continue;
+                }
+                $start = ($dow - 1) * 1440 + $from;
+                $end = $start + $length;
+                foreach ($standing as [$otherRank, $otherStart, $otherEnd]) {
+                    if ($otherRank <= $rank) {
+                        continue;
+                    }
+                    foreach ([-$week, 0, $week] as $offset) {
+                        if ($start < $otherEnd + $offset && $end > $otherStart + $offset) {
+                            $replaced[$i][] = $dow;
+
+                            continue 3;
+                        }
+                    }
+                }
+                $standing[] = [$rank, $start, $end];
+            }
+        }
+
+        return $replaced;
+    }
+
+    private static function clockMinutes($time): int
+    {
+        return (int) substr((string) $time, 0, 2) * 60 + (int) substr((string) $time, 3, 2);
     }
 
     /**
