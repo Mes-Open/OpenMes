@@ -145,7 +145,7 @@ class OperatorLineSyncTest extends TestCase
         [$lineA, $lineB, $glue, $order] = $this->routedOrder();
         DB::table('system_settings')->updateOrInsert(['key' => 'workstation_routing_enabled'], ['value' => json_encode(true)]);
 
-        $lines = $this->captureNudges(fn () => $order->update(['priority' => 5]));
+        $lines = $this->captureNudges(fn () => $order->update(['description' => 'Changed']));
         $this->assertSame([$lineA->id, $lineB->id], $lines);
 
         $step = BatchStep::factory()->create(['workstation_id' => $glue->id]);
@@ -158,7 +158,7 @@ class OperatorLineSyncTest extends TestCase
     {
         [, $lineB, , $order] = $this->routedOrder();
 
-        $this->assertSame([$lineB->id], $this->captureNudges(fn () => $order->update(['priority' => 5])));
+        $this->assertSame([$lineB->id], $this->captureNudges(fn () => $order->update(['description' => 'Changed'])));
     }
 
     public function test_a_step_change_nudges_every_line_the_order_passes_through(): void
@@ -187,7 +187,7 @@ class OperatorLineSyncTest extends TestCase
 
         $this->assertSame(
             [$lineA->id, $lineB->id, $lineC->id],
-            $this->captureNudges(fn () => $order->fresh()->update(['priority' => 7])),
+            $this->captureNudges(fn () => $order->fresh()->update(['description' => 'Changed'])),
         );
         Event::forget(OperatorLineChanged::class);
         $this->assertSame(

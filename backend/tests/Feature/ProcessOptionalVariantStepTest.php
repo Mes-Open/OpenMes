@@ -98,6 +98,9 @@ class ProcessOptionalVariantStepTest extends TestCase
 
         $this->assertFalse($steps[1]->canSkip());            // required, pending
         $this->assertTrue($steps[2]->canSkip());             // optional
-        $this->assertTrue($steps[4]->canSkip());             // variant member
+        $this->assertFalse($steps[4]->canSkip());            // last variant left (its sibling starts skipped)
+
+        $steps[4]->variantSiblings()->update(['status' => BatchStep::STATUS_PENDING]);
+        $this->assertTrue($steps[4]->canSkip());             // another variant is still open
     }
 }
