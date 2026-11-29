@@ -160,6 +160,7 @@ class ProcessTemplateController extends Controller
             ], 422);
         }
 
+        $before = \App\Services\ProcessTemplate\TemplateHistory::stepOrder($processTemplate);
         DB::transaction(function () use ($stepIds) {
             // Use temporary high numbers first to avoid uniqueness collisions
             foreach ($stepIds as $i => $id) {
@@ -169,7 +170,9 @@ class ProcessTemplateController extends Controller
                 TemplateStep::where('id', $id)->update(['step_number' => $i + 1]);
             }
         });
-        // Mass update fires no model events: tell the not-started orders here.
+        // Mass update fires no model events: record the new order and tell the
+        // not-started orders here.
+        \App\Services\ProcessTemplate\TemplateHistory::recordReorder($processTemplate, $before, \App\Services\ProcessTemplate\TemplateHistory::stepOrder($processTemplate));
         app(\App\Services\ProcessTemplate\ProcessTemplateChangePropagator::class)->markDirty($processTemplate->id);
 
         return response()->json([

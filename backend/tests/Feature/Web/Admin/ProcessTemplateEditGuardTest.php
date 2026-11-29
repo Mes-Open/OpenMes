@@ -99,7 +99,7 @@ class ProcessTemplateEditGuardTest extends TestCase
         $this->assertDatabaseHas('audit_logs', [
             'entity_type' => ProcessTemplate::class,
             'entity_id' => $this->template->id,
-            'action' => 'template_step.added',
+            'action' => 'template_step.created',
         ]);
     }
 
@@ -112,8 +112,8 @@ class ProcessTemplateEditGuardTest extends TestCase
 
         $log = AuditLog::where('action', 'template_step.updated')->latest('id')->first();
         $this->assertNotNull($log);
-        $this->assertSame('Original', $log->before_state['name']);
-        $this->assertSame('Renamed', $log->after_state['name']);
+        $this->assertSame('Original', $log->before_state['fields']['name']);
+        $this->assertSame('Renamed', $log->after_state['fields']['name']);
     }
 
     public function test_deleting_a_step_is_recorded_with_the_prior_shape(): void
@@ -125,7 +125,7 @@ class ProcessTemplateEditGuardTest extends TestCase
 
         $log = AuditLog::where('action', 'template_step.deleted')->latest('id')->first();
         $this->assertNotNull($log);
-        $this->assertSame('Doomed', $log->before_state['name']);
+        $this->assertSame('Doomed', $log->before_state['label']);
         $this->assertNull($log->after_state);
     }
 

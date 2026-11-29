@@ -9,6 +9,25 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Added
 
+- **Change history on a process template.** *Change history* on the template page
+  lists every change to the template, newest first. Each entry is a plain sentence
+  with who made the change and when, e.g. *Step 3 "Mixing" deleted*, *Checklist item
+  "Check pH" added* on a step, or *Name: Mixing → Blending*. Recorded changes:
+  - the template itself (name, active flag, ideal cycle);
+  - its steps and the order of the steps;
+  - each step's checklist items, outputs, media and photos;
+  - BOM lines.
+
+  Changes are recorded whether they come from the admin panel, the REST API or the
+  ERP import.
+
+- **New version as a copy.** *New version* (on the template page and in the list of
+  versions) creates the next version of a product's process template as a full copy:
+  steps, checklists, outputs, media and photos with their files, BOM and quality-check
+  templates. The copy starts inactive, so it can be edited before new orders use it;
+  orders keep the version they were released with. The list shows which version each
+  copy was made from. *New template* still starts empty.
+
 - **Modules can hide built-in sidebar links.** Filter `nav.hidden` (list of hrefs) removes
   core entries from the admin and supervisor sidebar, e.g. when a module replaces a core
   screen; the page itself keeps working at its address. See HOOKS.md.

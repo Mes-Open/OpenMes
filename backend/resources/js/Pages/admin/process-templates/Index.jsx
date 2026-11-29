@@ -7,10 +7,11 @@ import Tooltip from '../../../components/Tooltip';
 import { __ } from '../../../lib/i18n';
 
 export default function ProcessTemplatesIndex({ initiallyCreating = false }) {
-    const { productType, templates = [] } = usePage().props;
+    const { productType, templates = [], nextVersion } = usePage().props;
 
     const [creating, setCreating] = useState(initiallyCreating);
     const [toDelete, setToDelete] = useState(null);
+    const [toCopy, setToCopy] = useState(null);
 
     const handleToggleActive = (template) => {
         router.post(
@@ -86,6 +87,11 @@ export default function ProcessTemplatesIndex({ initiallyCreating = false }) {
                                             <span className="px-3 py-1 bg-om-chip text-om-accent rounded-full text-sm font-medium">
                                                 v{template.version}
                                             </span>
+                                            {template.copied_from_version != null && (
+                                                <span className="font-mono text-[11px] text-om-muted">
+                                                    {__('copied from v:version', { version: template.copied_from_version })}
+                                                </span>
+                                            )}
                                         </div>
                                         <div className="flex items-center gap-4 text-sm text-om-muted">
                                             <span className="flex items-center gap-1">
@@ -112,6 +118,10 @@ export default function ProcessTemplatesIndex({ initiallyCreating = false }) {
                                                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z" />
                                             </svg>
                                             {__('View Steps')}
+                                        </Button>
+
+                                        <Button variant="secondary" onClick={() => setToCopy(template)}>
+                                            {__('New version')}
                                         </Button>
 
                                         <Tooltip label={__('Edit')}>
@@ -206,6 +216,21 @@ export default function ProcessTemplatesIndex({ initiallyCreating = false }) {
                 cancelLabel={__('Cancel')}
                 destructive
             />
+            <ConfirmDialog
+                open={toCopy !== null}
+                onClose={() => setToCopy(null)}
+                onConfirm={() => {
+                    const source = toCopy;
+                    setToCopy(null);
+                    router.post(`/admin/product-types/${productType.id}/process-templates/${source.id}/new-version`);
+                }}
+                title={toCopy ? __('Create version :next as a copy of version :version?', { next: nextVersion, version: toCopy.version }) : ''}
+                confirmLabel={__('New version')}
+                cancelLabel={__('Cancel')}
+                destructive={false}
+            >
+                {__('It copies the steps, checklists, outputs, media, photos and BOM, and starts inactive. Orders keep the version they were released with.')}
+            </ConfirmDialog>
         </>
     );
 }

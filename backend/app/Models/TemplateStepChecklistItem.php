@@ -4,6 +4,7 @@ namespace App\Models;
 
 use App\Models\Concerns\KeepsRecordedExecution;
 use App\Models\Concerns\PropagatesTemplateChanges;
+use App\Models\Concerns\RecordsTemplateHistory;
 use App\Models\Concerns\SoftDeletesWithAudit;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
@@ -19,6 +20,7 @@ class TemplateStepChecklistItem extends Model
     use HasFactory;
     use KeepsRecordedExecution;
     use PropagatesTemplateChanges;
+    use RecordsTemplateHistory;
     use SoftDeletesWithAudit;
 
     protected $fillable = [
@@ -71,5 +73,19 @@ class TemplateStepChecklistItem extends Model
     protected function recordedExecutionScope(): array
     {
         return ['checklist' => self::query()->whereKey($this->id), 'outputs' => null];
+    }
+
+    public function historySubject(): string
+    {
+        return 'template_checklist_item';
+    }
+
+    /** The fields whose changes go into the template's change history. */
+    public function historyFields(): array
+    {
+        return [
+            'label',
+            'is_required',
+        ];
     }
 }

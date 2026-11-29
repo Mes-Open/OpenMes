@@ -4,6 +4,7 @@ namespace App\Models;
 
 use App\Models\Concerns\HasTenant;
 use App\Models\Concerns\KeepsRecordedExecution;
+use App\Models\Concerns\RecordsTemplateHistory;
 use App\Models\Concerns\SoftDeletesWithAudit;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
@@ -14,12 +15,14 @@ class ProcessTemplate extends Model
 {
     use HasFactory, HasTenant;
     use KeepsRecordedExecution;
+    use RecordsTemplateHistory;
     use SoftDeletesWithAudit;
 
     protected $fillable = [
         'product_type_id',
         'name',
         'version',
+        'copied_from_id',
         'ideal_cycle_minutes',
         'is_active',
         'tenant_id',
@@ -40,6 +43,12 @@ class ProcessTemplate extends Model
     public function productType(): BelongsTo
     {
         return $this->belongsTo(ProductType::class);
+    }
+
+    /** The version this one was copied from with "New version" (ProcessTemplateVersioner). */
+    public function copiedFrom(): BelongsTo
+    {
+        return $this->belongsTo(self::class, 'copied_from_id')->withTrashed();
     }
 
     /**
@@ -206,5 +215,30 @@ class ProcessTemplate extends Model
             'checklist' => TemplateStepChecklistItem::query()->where('process_template_id', $this->id),
             'outputs' => TemplateStepOutput::query()->where('process_template_id', $this->id),
         ];
+    }
+
+    public function historySubject(): string
+    {
+        return 'process_template';
+    }
+
+    /** The fields whose changes go into the template's change history. */
+    public function historyFields(): array
+    {
+        return [
+            'name',
+            'is_active',
+            'ideal_cycle_minutes',
+        ];
+    }
+
+    public function historyTemplateId(): ?int
+    {
+        return $this->id;
+    }
+
+    public function historyStep(): ?array
+    {
+        return null;
     }
 }

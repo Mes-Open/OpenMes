@@ -757,6 +757,8 @@ Route::middleware('auth')->group(function () {
             Route::put('/{process_template}', [\App\Http\Controllers\Web\Admin\ProcessTemplateManagementController::class, 'update'])->name('update');
             Route::delete('/{process_template}', [\App\Http\Controllers\Web\Admin\ProcessTemplateManagementController::class, 'destroy'])->name('destroy');
             Route::post('/{process_template}/toggle-active', [\App\Http\Controllers\Web\Admin\ProcessTemplateManagementController::class, 'toggleActive'])->name('toggle-active');
+            Route::get('/{process_template}/history', [\App\Http\Controllers\Web\Admin\ProcessTemplateManagementController::class, 'history'])->name('history');
+            Route::post('/{process_template}/new-version', [\App\Http\Controllers\Web\Admin\ProcessTemplateManagementController::class, 'newVersion'])->name('new-version');
 
             // Template steps management
             Route::post('/{process_template}/steps', [\App\Http\Controllers\Web\Admin\ProcessTemplateManagementController::class, 'addStep'])->name('add-step');

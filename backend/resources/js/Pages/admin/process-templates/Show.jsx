@@ -12,6 +12,7 @@ import RoutingGraph from '../../../components/flow/RoutingGraph';
 import { __ } from '../../../lib/i18n';
 import Tooltip from '../../../components/Tooltip';
 import useConfirm from '../../../components/useConfirm';
+import TemplateHistoryPanel from '../../../components/admin/TemplateHistoryPanel';
 
 /* ------------------------------------------------------------------ */
 /* Small SVG helper                                                      */
@@ -1197,6 +1198,7 @@ export default function ProcessTemplatesShow() {
     const photosBaseUrl = `/admin/product-types/${productType.id}/process-templates/${processTemplate.id}/photos`;
     const [showAddForm, setShowAddForm] = useState(false);
     const [editingTemplate, setEditingTemplate] = useState(false);
+    const [showHistory, setShowHistory] = useState(false);
     // Bumped only after a *successful* save, to remount the form empty. Closing
     // the drawer — the ×, the scrim, Cancel — deliberately leaves it alone, so
     // what you typed is still there when you open it again.
@@ -1237,6 +1239,15 @@ export default function ProcessTemplatesShow() {
             onConfirm();
         }
     };
+
+    // The next version as a full, inactive copy of this one; the server lands
+    // the admin on it.
+    const handleNewVersion = () => confirm({
+        title: __('Create a new version as a copy of this one?'),
+        body: __('It copies the steps, checklists, outputs, media, photos and BOM, and starts inactive. Orders keep the version they were released with.'),
+        confirmLabel: __('New version'),
+        destructive: false,
+    }, () => router.post(`/admin/product-types/${productType.id}/process-templates/${processTemplate.id}/new-version`));
 
     const handleMoveUp = (step) => {
         confirmIfInUse(() => router.post(
@@ -1398,6 +1409,20 @@ export default function ProcessTemplatesShow() {
                         </a>
                         <button
                             type="button"
+                            onClick={handleNewVersion}
+                            className="text-[12.5px] font-medium text-om-ink border border-om-line2 rounded-om-sm px-3 py-2 hover:bg-om-chip"
+                        >
+                            {__("New version")}
+                        </button>
+                        <button
+                            type="button"
+                            onClick={() => setShowHistory(true)}
+                            className="text-[12.5px] font-medium text-om-ink border border-om-line2 rounded-om-sm px-3 py-2 hover:bg-om-chip"
+                        >
+                            {__("Change history")}
+                        </button>
+                        <button
+                            type="button"
                             onClick={() => setShowAddForm(true)}
                             className="text-[12.5px] font-semibold text-white bg-om-ink rounded-om-sm px-3.5 py-2 hover:opacity-90"
                         >
@@ -1532,6 +1557,12 @@ export default function ProcessTemplatesShow() {
                 </div>
 
             </div>
+
+            <TemplateHistoryPanel
+                open={showHistory}
+                onClose={() => setShowHistory(false)}
+                url={`/admin/product-types/${productType.id}/process-templates/${processTemplate.id}/history`}
+            />
 
             {/* Both writes happen in a right-edge drawer, the same shape the
                 work-orders list uses for "New Work Order": the template stays on

@@ -2583,6 +2583,13 @@
             "Operator": "deny",
             "no-role": "deny"
         },
+        "GET admin/product-types/{product_type}/process-templates/{process_template}/history": {
+            "guest": "login",
+            "Admin": "allow",
+            "Supervisor": "deny",
+            "Operator": "deny",
+            "no-role": "deny"
+        },
         "GET admin/quality-control-triggers": {
             "guest": "login",
             "Admin": "allow",
@@ -6478,6 +6485,13 @@
             "payload": true,
             "guest": "login",
             "Admin": "allow-422",
+            "Supervisor": "deny",
+            "Operator": "deny",
+            "no-role": "deny"
+        },
+        "POST admin/product-types/{product_type}/process-templates/{process_template}/new-version": {
+            "guest": "login",
+            "Admin": "allow",
             "Supervisor": "deny",
             "Operator": "deny",
             "no-role": "deny"

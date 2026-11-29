@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use App\Models\Concerns\PropagatesTemplateChanges;
+use App\Models\Concerns\RecordsTemplateHistory;
 use App\Models\Concerns\SoftDeletesWithAudit;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
@@ -14,6 +15,7 @@ class BomItem extends Model
 
     // A BOM edit reaches the orders not started yet, like a step edit.
     use PropagatesTemplateChanges;
+    use RecordsTemplateHistory;
     use SoftDeletesWithAudit;
 
     /** What `quantity_per_unit` is counted per: a finished unit, or a carton / pallet of a packing step. */
@@ -138,5 +140,34 @@ class BomItem extends Model
         $scrap = $base * ($this->scrap_percentage / 100);
 
         return round($base + $scrap, 4);
+    }
+
+    public function historySubject(): string
+    {
+        return 'bom_item';
+    }
+
+    /** The fields whose changes go into the template's change history. */
+    public function historyFields(): array
+    {
+        return [
+            'material_id',
+            'product_type_id',
+            'quantity_per_unit',
+            'per',
+            'scrap_percentage',
+            'template_step_id',
+        ];
+    }
+
+    /** A BOM line is called by what it consumes. */
+    public function historyLabel(bool $original = false): string
+    {
+        $materialId = $original ? $this->getOriginal('material_id') : $this->material_id;
+        $productTypeId = $original ? $this->getOriginal('product_type_id') : $this->product_type_id;
+
+        return (string) ($materialId
+            ? Material::withTrashed()->find($materialId)?->name
+            : ProductType::withTrashed()->find($productTypeId)?->name);
     }
 }

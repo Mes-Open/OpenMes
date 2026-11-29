@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use App\Models\Concerns\PropagatesTemplateChanges;
+use App\Models\Concerns\RecordsTemplateHistory;
 use App\Models\Concerns\SoftDeletesWithAudit;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
@@ -21,6 +22,7 @@ class TemplateStepMedia extends Model
 {
     use HasFactory;
     use PropagatesTemplateChanges;
+    use RecordsTemplateHistory;
     use SoftDeletesWithAudit;
 
     protected $table = 'template_step_media';
@@ -94,5 +96,20 @@ class TemplateStepMedia extends Model
     public function uploadedBy(): BelongsTo
     {
         return $this->belongsTo(User::class, 'uploaded_by_id');
+    }
+
+    public function historySubject(): string
+    {
+        return 'template_media';
+    }
+
+    /** The fields whose changes go into the template's change history. */
+    public function historyFields(): array
+    {
+        return [
+            'title',
+            'media_type',
+            'original_name',
+        ];
     }
 }
