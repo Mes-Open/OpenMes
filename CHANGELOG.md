@@ -7,6 +7,8 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+## [0.30.0] - 2026-11-30
+
 ### Added
 
 - **A module can set a shift for a group of lines (one plant's shifts).** A shift with a
