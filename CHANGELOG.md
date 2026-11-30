@@ -77,7 +77,7 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
   - A cancelled or rejected order has to be reopened before it can be finished. In transfer
     flow, what a cancelled batch has passed on no longer counts as produced, also in the
     receipt of a semi-finished part, and an order that waited only for that batch is
-    finished.
+    finished. Usage beyond what was picked is traced to the lot it was booked to.
   - A step that a machine message finishes passes its pieces on. No machine message
     finishes a step of a cancelled or rejected order.
   - Usage can no longer be recorded on material that has just been settled.

@@ -692,7 +692,7 @@ class CalledOffOrderMaterialTest extends TestCase
         $this->assertEqualsWithDelta(4, $next->fresh()->incomingQty(), 0.0001);
 
         // Also one finished before that was recorded.
-        $this->step->update(['passed_qty' => 0]);
+        $this->step->update(['passed_qty' => 0, 'completed_by_id' => null]);
         $this->send('cancel');
         $this->assertStock(available: 6, reserved: 0);
 
@@ -718,6 +718,83 @@ class CalledOffOrderMaterialTest extends TestCase
         $this->assertEqualsWithDelta(3, (float) $this->allocation()->consumed_qty, 0.0001);
     }
 
+    /** Another batch of four that took its 4 kg, running unless said otherwise. */
+    private function secondBatch(string $status = Batch::STATUS_IN_PROGRESS): Batch
+    {
+        $batch = Batch::factory()->create(['work_order_id' => $this->order->id, 'batch_number' => 2, 'target_qty' => 4, 'produced_qty' => 0, 'status' => $status]);
+        if ($status === Batch::STATUS_IN_PROGRESS) {
+            $step = BatchStep::factory()->create(['batch_id' => $batch->id, 'step_number' => 1, 'status' => BatchStep::STATUS_IN_PROGRESS, 'workstation_id' => null, 'passed_qty' => 0, 'scrap_qty' => 0]);
+            $this->allocations->allocateForBatch($batch, $this->admin, [], $step->id);
+        }
+
+        return $batch;
+    }
+
+    /** Used by all of the order's batches together. */
+    private function used(): float
+    {
+        return (float) MaterialAllocation::sum('consumed_qty');
+    }
+
+    public function test_pieces_reported_on_the_order_are_not_shared_with_a_batch_that_took_nothing(): void
+    {
+        $this->allocate();
+        $this->secondBatch(Batch::STATUS_PENDING);
+        $this->order->update(['planned_qty' => 8, 'produced_qty' => 4]);
+
+        $this->send('cancel');
+
+        $this->assertEqualsWithDelta(4, $this->used(), 0.0001);
+    }
+
+    public function test_pieces_reported_on_the_order_are_those_on_the_steps_first(): void
+    {
+        $this->allocate();
+        $this->step->update(['passed_qty' => 3]);
+        $this->secondBatch();
+        // Three of the four are already on the first batch's step.
+        $this->order->update(['planned_qty' => 8, 'produced_qty' => 4]);
+
+        $this->send('cancel');
+
+        $this->assertEqualsWithDelta(4, $this->used(), 0.0001);
+        $this->assertStock(available: 6, reserved: 0);
+    }
+
+    public function test_pieces_reported_on_the_order_are_charged_once_when_batches_are_cancelled_one_by_one(): void
+    {
+        $this->allocate();
+        $second = $this->secondBatch();
+        $this->order->update(['planned_qty' => 8, 'produced_qty' => 4]);
+
+        $this->cancelBatch();
+        $this->assertEqualsWithDelta(2, $this->used(), 0.0001);
+        $this->batch = $second;
+        $this->cancelBatch();
+        $this->assertEqualsWithDelta(4, $this->used(), 0.0001);
+    }
+
+    public function test_more_pieces_than_the_batches_can_make_use_all_their_material(): void
+    {
+        $this->allocate();
+        $this->secondBatch();
+        $this->order->update(['planned_qty' => 20, 'produced_qty' => 12]);
+
+        $this->send('cancel');
+
+        $this->assertStock(available: 2, reserved: 0);
+    }
+
+    public function test_a_step_someone_finished_with_no_pieces_used_nothing(): void
+    {
+        $this->allocate();
+        $this->step->update(['status' => BatchStep::STATUS_DONE, 'completed_by_id' => $this->admin->id]);
+
+        $this->send('cancel');
+
+        $this->assertStock(available: 10, reserved: 0);
+    }
+
     public function test_pieces_held_for_rework_have_used_their_material(): void
     {
         $this->allocate();
@@ -741,26 +818,43 @@ class CalledOffOrderMaterialTest extends TestCase
         $this->assertStock(available: 6, reserved: 0);
     }
 
-    public function test_a_lot_returned_in_full_is_not_recorded_as_used_and_later_usage_is_still_booked(): void
+    /** Charged 2 by a cancel, then reopened, returned in full, and recorded again. */
+    private function lotReturnedInFullAndUsed(): MaterialLot
     {
         $this->setting('lot_tracking_enabled', true);
         $lot = $this->lot('A', 4, '2027-01-01');
         $store = $this->storeWithLot('WH1', $lot);
-        $total = fn () => (float) WarehouseStock::where('warehouse_id', $store->id)->whereNull('material_lot_id')->sole()->quantity;
         $this->allocate();
         $this->step->update(['passed_qty' => 2]);
-        $this->send('cancel'); // charges 2
+        $this->send('cancel');
         $this->send('reopen');
         $this->allocations->returnQuantity($this->allocation(), 4, $this->admin);
         $this->assertSame(['A' => 0.0], $this->picks());
 
         $this->allocations->recordConsumption($this->allocation(), 3);
-        $this->assertEqualsWithDelta(1, $total(), 0.0001);
+        $this->assertEqualsWithDelta(1, (float) WarehouseStock::where('warehouse_id', $store->id)->whereNull('material_lot_id')->sole()->quantity, 0.0001);
         $this->assertEqualsWithDelta(1, $this->lotBalance($lot), 0.0001);
 
-        $this->allocations->recordConsumption($this->allocation(), 0);
-        $this->assertEqualsWithDelta(4, $total(), 0.0001);
+        return $lot;
+    }
+
+    public function test_usage_after_a_lot_was_returned_in_full_is_booked_and_traced(): void
+    {
+        $this->lotReturnedInFullAndUsed();
+
         $this->allocations->consumeForBatch($this->batch);
+
+        $this->assertEqualsWithDelta(3, (float) BatchStepLotConsumption::sole()->quantity_consumed, 0.0001);
+    }
+
+    public function test_a_lot_returned_in_full_and_corrected_to_unused_is_not_traced(): void
+    {
+        $lot = $this->lotReturnedInFullAndUsed();
+
+        $this->allocations->recordConsumption($this->allocation(), 0);
+        $this->allocations->consumeForBatch($this->batch);
+
+        $this->assertEqualsWithDelta(4, $this->lotBalance($lot), 0.0001);
         $this->assertSame(0, BatchStepLotConsumption::count());
     }
 
@@ -803,6 +897,25 @@ class CalledOffOrderMaterialTest extends TestCase
         $this->cancelBatch();
 
         $this->assertSame(WorkOrder::STATUS_DONE, $this->order->fresh()->status);
+    }
+
+    public function test_a_reopened_order_goes_on_when_a_batch_it_does_not_wait_for_is_cancelled(): void
+    {
+        foreach (['whole_batch' => Batch::STATUS_IN_PROGRESS, 'transfer' => Batch::STATUS_PENDING] as $flow => $status) {
+            $this->setting('production_flow_mode', $flow);
+            ProductionFlow::forget();
+            $order = WorkOrder::factory()->create(['planned_qty' => 4, 'produced_qty' => 4, 'status' => WorkOrder::STATUS_IN_PROGRESS, 'planned_start_at' => null]);
+            $batch = fn (int $number, string $status, float $produced = 0) => Batch::factory()->create([
+                'work_order_id' => $order->id, 'batch_number' => $number, 'target_qty' => 4, 'produced_qty' => $produced, 'status' => $status,
+            ]);
+            $batch(1, Batch::STATUS_DONE, 4);
+            $batch(2, Batch::STATUS_PENDING);
+            $this->batch = $batch(3, $status);
+
+            $this->cancelBatch();
+
+            $this->assertSame(WorkOrder::STATUS_IN_PROGRESS, $order->fresh()->status, $flow);
+        }
     }
 
     public function test_cancelling_the_only_batch_leaves_its_order_in_progress(): void

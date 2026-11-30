@@ -674,6 +674,7 @@ class BatchService
                 return false;
             }
 
+            $wasRunning = $locked->status === Batch::STATUS_IN_PROGRESS;
             $this->allocationService->returnForBatch($locked);
             $locked->update(['status' => Batch::STATUS_CANCELLED]);
 
@@ -683,9 +684,11 @@ class BatchService
                 $order->update(['produced_qty' => $order->producedByLiveBatches()]);
             }
 
-            // It may have been all a fully produced order was waiting for.
-            if ($order->status === WorkOrder::STATUS_IN_PROGRESS && $order->isComplete()
-                && $order->batches()->where('status', Batch::STATUS_DONE)->exists()) {
+            // In transfer flow, it may have been all a fully produced order was
+            // waiting for. Not while others are still to come.
+            if ($wasRunning && ProductionFlow::isTransfer()
+                && $order->status === WorkOrder::STATUS_IN_PROGRESS && $order->isComplete()
+                && ! $order->batches()->whereNotIn('status', [Batch::STATUS_DONE, Batch::STATUS_CANCELLED])->exists()) {
                 $this->workOrderService->updateWorkOrderStatus($order);
             }
 
