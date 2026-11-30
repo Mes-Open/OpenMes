@@ -18,6 +18,7 @@ use App\Services\Connectivity\ActionExecutor;
 use App\Services\Machine\WorkstationStateMachine;
 use App\Services\Production\StepTimeService;
 use App\Services\WorkOrder\WorkOrderService;
+use App\Support\ProductionFlow;
 use Illuminate\Database\Events\TransactionRolledBack;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
@@ -711,6 +712,56 @@ class StepTimeTrackingTest extends TestCase
         app(WorkstationStateMachine::class)->transition($this->machine, WorkstationState::RUNNING);
 
         $this->assertSame([$next->id], BatchStepTimeEntry::open()->pluck('batch_step_id')->all());
+    }
+
+    public function test_a_step_left_running_on_a_finished_order_does_not_stop_machine_time_at_its_workstation(): void
+    {
+        $leftover = $this->runningStep();
+        $this->workOrder->update(['status' => WorkOrder::STATUS_DONE]);
+        $next = $this->runningStep(app(WorkOrderService::class)->createBatch(
+            WorkOrder::factory()->create(['line_id' => $this->workOrder->line_id]), 5,
+        ));
+        $states = app(WorkstationStateMachine::class);
+
+        $states->transition($this->machine, WorkstationState::RUNNING);
+        $this->assertSame([$next->id], BatchStepTimeEntry::open()->pluck('batch_step_id')->all());
+        $states->transition($this->machine, WorkstationState::IDLE);
+
+        // On its own it may be a batch still running after its order reached
+        // the plan, so its time is kept.
+        $next->update(['status' => BatchStep::STATUS_DONE]);
+        $states->transition($this->machine, WorkstationState::RUNNING);
+        $this->assertSame([$leftover->id], BatchStepTimeEntry::open()->pluck('batch_step_id')->all());
+    }
+
+    public function test_machine_time_still_needs_a_single_step_among_open_or_among_finished_orders(): void
+    {
+        $order = fn (string $status) => WorkOrder::factory()->create(['line_id' => $this->workOrder->line_id, 'status' => $status]);
+        $batches = app(WorkOrderService::class);
+        $first = $order(WorkOrder::STATUS_IN_PROGRESS);
+        $second = $order(WorkOrder::STATUS_IN_PROGRESS);
+        $this->runningStep($batches->createBatch($first, 5));
+        $this->runningStep($batches->createBatch($second, 5));
+        $states = app(WorkstationStateMachine::class);
+
+        $states->transition($this->machine, WorkstationState::RUNNING);
+        $states->transition($this->machine, WorkstationState::IDLE);
+
+        WorkOrder::whereKey([$first->id, $second->id])->update(['status' => WorkOrder::STATUS_DONE]);
+        $states->transition($this->machine, WorkstationState::RUNNING);
+
+        $this->assertSame(0, BatchStepTimeEntry::count());
+    }
+
+    public function test_in_the_transfer_flow_a_finished_order_gets_no_machine_time(): void
+    {
+        $this->runningStep();
+        $this->workOrder->update(['status' => WorkOrder::STATUS_DONE]);
+        ProductionFlow::set(ProductionFlow::TRANSFER);
+
+        app(WorkstationStateMachine::class)->transition($this->machine, WorkstationState::RUNNING);
+
+        $this->assertSame(0, BatchStepTimeEntry::count());
     }
 
     public function test_a_step_completed_by_a_machine_message_ends_its_time(): void

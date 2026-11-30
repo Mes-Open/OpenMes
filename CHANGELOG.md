@@ -13,6 +13,14 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Fixed
 
+- **A step left running on a finished order no longer stops machine time.** It counted as a
+  second running step at its workstation, so a machine signal could not tell which step it
+  was for and recorded nothing. A signal now goes to the one step of an open order. A
+  finished order's step gets machine time only when no open order has a step running there,
+  as a batch can still be running after its order reached the plan. In the transfer flow it
+  never does. Also, two people entering time for the same operator or machine at the same
+  moment, on different steps, can no longer record the same period twice.
+
 ## [0.30.0] - 2026-11-30
 
 ### Added
