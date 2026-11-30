@@ -130,6 +130,18 @@ class ManagedIssueReportTest extends TestCase
         $this->assertSame(WorkOrder::STATUS_BLOCKED, $this->order->fresh()->status);
     }
 
+    public function test_resolving_a_line_block_also_releases_its_order_when_that_has_moved(): void
+    {
+        $this->actingAs($this->admin)->post('/admin/issues', $this->blockPayload());
+        $issue = Issue::sole();
+        $this->order->update(['line_id' => Line::factory()->create()->id]);
+        $this->assertSame(WorkOrder::STATUS_BLOCKED, $this->order->fresh()->status);
+
+        $this->post("/admin/issues/{$issue->id}/resolve")->assertSessionHas('success');
+
+        $this->assertSame(WorkOrder::STATUS_IN_PROGRESS, $this->order->fresh()->status);
+    }
+
     public function test_resolving_a_line_block_ends_the_stop_and_releases_the_line(): void
     {
         $sibling = WorkOrder::factory()->create(['line_id' => $this->order->line_id, 'status' => WorkOrder::STATUS_PENDING]);

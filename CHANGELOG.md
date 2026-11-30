@@ -45,6 +45,8 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
   now says so.
 - **Every way of finishing an order records when it was finished.** The API and machine
   messages didn't.
+- **Resolving an issue that stopped a line also releases its own order when that has moved
+  to another line.** The order stayed blocked with no issue left open.
 - **The user list no longer offers Edit and Delete on accounts the server would refuse.**
 - **Sign-ins and sign-outs are logged once.** Laravel registered the listeners in
   `app/Listeners` a second time, so each one ran twice and every sign-in, sign-out and

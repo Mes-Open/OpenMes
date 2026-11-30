@@ -160,10 +160,9 @@ class IssueService
                 ->where('status', WorkOrder::STATUS_BLOCKED)
                 ->pluck('id')
                 ->each(fn (int $id) => $this->checkAndUnblockWorkOrder($id));
-
-            return;
         }
 
+        // Its own order too, which may have moved to another line since.
         if ($issue->blocks_work_order && $issue->work_order_id) {
             $this->checkAndUnblockWorkOrder($issue->work_order_id);
         }
