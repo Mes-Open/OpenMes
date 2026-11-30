@@ -9,7 +9,25 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Added
 
+- **How much can we make?** When creating an order, the form now shows under *Planned Qty*
+  how much of the product there is material for, after the planned orders have taken
+  theirs, and which component runs out first. It uses the BOMs chosen in the form, and turns
+  amber when the order asks for more. It never blocks saving. Products counted in pieces
+  get a whole number.
+
 ### Changed
+
+- **The planner checks material in the order the plan runs.** Each order was checked on its
+  own, so the same stock could cover several of them. Planned orders now take material one
+  after another: orders in progress first, then by start. Orders in other weeks and on
+  other lines count too, as do paused ones. An order that is short takes nothing, so it
+  doesn't hold up the ones behind it. The shortage tooltip shows what orders ahead take.
+  Backlog orders now show shortages as well, each checked against what the plan leaves.
+  Starting a batch is still checked against current stock only.
+- **Automatic scheduling leaves planned orders their material.** A run now also leaves out
+  the material of orders it doesn't schedule that are in progress or have a planned start.
+  It used to count only the orders in the run, so new orders could be planned with material
+  that was already spoken for.
 
 ### Fixed
 

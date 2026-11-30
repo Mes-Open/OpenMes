@@ -113,45 +113,98 @@ class MaterialAllocationService
      * order that is short consumes nothing: it will not run, so it does not
      * take stock from the orders behind it.
      *
+     * `$claimed` is stock spoken for before the first of these orders, as
+     * returned by {@see claimsOf()}. It is left out of what is available.
+     *
      * @param  Collection<int, WorkOrder>  $workOrders
+     * @param  array<int, float>  $claimed  material id => quantity
      * @return array<int, list<array<string, mixed>>> short lines keyed by work
      *                                                order id; covered orders are absent
      */
-    public function shortagesForWorkOrders(Collection $workOrders, bool $netted = false): array
+    public function shortagesForWorkOrders(Collection $workOrders, bool $netted = false, array $claimed = []): array
     {
-        $consumed = []; // material id => quantity taken by earlier covered orders (netted mode)
-        $workOrders = $workOrders->reject(fn ($order) => in_array($order->status, ['DONE', 'CANCELLED', 'REJECTED'], true));
-        $boms = [];
-        $ids = [];
-        $codes = [];
+        return $this->measure($workOrders, $netted, $claimed)['short'];
+    }
 
-        foreach ($workOrders as $workOrder) {
-            $bom = $workOrder->process_snapshot['bom'] ?? [];
-            if (empty($bom)) {
+    /**
+     * What these orders, taken in the given sequence, still have to take from
+     * stock. Read together with the shortages it was worked out from, so the
+     * two can never disagree.
+     *
+     * @param  Collection<int, WorkOrder>  $workOrders  in the order they take stock
+     * @return array{short: array<int, list<array<string, mixed>>>, claimed: array<int, float>}
+     */
+    public function claimsOf(Collection $workOrders): array
+    {
+        return $this->measure($workOrders, true);
+    }
+
+    /**
+     * How much of a product this BOM can be made from the stock left after
+     * `$claimed`, and which component runs out first. Null when no line of the
+     * BOM uses anything, so nothing limits the quantity.
+     *
+     * @param  array<int, array<string, mixed>>  $bom
+     * @param  array<int, float>  $claimed  material id => quantity
+     * @return array{quantity: float, limited_by: array<string, mixed>}|null
+     */
+    public function producible(array $bom, array $claimed = [], int $decimals = 2): ?array
+    {
+        [$byId, $byCode] = $this->materialsOf([$bom]);
+        $lowest = null;
+
+        // Measured per 10 000 units: one unit's requirement is rounded to four
+        // decimals, which would blur a component used in tiny amounts.
+        foreach ($this->requirements($bom, 10000, $byId, $byCode) as ['material' => $material, 'item' => $item, 'quantity' => $quantity]) {
+            $perUnit = $quantity / 10000;
+            if ($perUnit <= 0) {
                 continue;
             }
 
-            $boms[$workOrder->id] = $bom;
+            $available = $this->usable($material, $claimed);
+            // The epsilon keeps 0.3 / 0.1 from rounding down to 2.
+            $possible = floor(($available / $perUnit + 1e-9) * 10 ** $decimals) / 10 ** $decimals;
 
-            foreach ($bom as $bomItem) {
-                if (! empty($bomItem['material_id'])) {
-                    $ids[] = $bomItem['material_id'];
-                } elseif (! empty($bomItem['material_code'])) {
-                    $codes[] = $bomItem['material_code'];
-                }
+            if ($lowest === null || $possible < $lowest['quantity']) {
+                $lowest = [
+                    'quantity' => $possible,
+                    'limited_by' => [
+                        'material_code' => $item['material_code'] ?? $material?->code,
+                        'material_name' => $item['material_name'] ?? $material?->name,
+                        'unit_of_measure' => $item['unit_of_measure'] ?? $material?->unit_of_measure,
+                        'available_qty' => round($available, 4),
+                        'per_unit_qty' => round($perUnit, 4),
+                        'material_exists' => $material !== null,
+                    ],
+                ];
+            }
+        }
+
+        return $lowest;
+    }
+
+    /**
+     * @param  Collection<int, WorkOrder>  $workOrders
+     * @param  array<int, float>  $consumed  material id => quantity already spoken for
+     * @return array{short: array<int, list<array<string, mixed>>>, claimed: array<int, float>}
+     */
+    private function measure(Collection $workOrders, bool $netted, array $consumed = []): array
+    {
+        $workOrders = $workOrders->reject(fn ($order) => in_array($order->status, ['DONE', 'CANCELLED', 'REJECTED'], true));
+        $boms = [];
+
+        foreach ($workOrders as $workOrder) {
+            $bom = $workOrder->process_snapshot['bom'] ?? [];
+            if (! empty($bom)) {
+                $boms[$workOrder->id] = $bom;
             }
         }
 
         if ($boms === []) {
-            return [];
+            return ['short' => [], 'claimed' => $consumed];
         }
 
-        $byId = $ids !== []
-            ? Material::whereIn('id', array_unique($ids))->get()->keyBy('id')
-            : collect();
-        $byCode = $codes !== []
-            ? Material::whereIn('code', array_unique($codes))->get()->keyBy('code')
-            : collect();
+        [$byId, $byCode] = $this->materialsOf($boms);
 
         $covered = MaterialAllocation::whereIn('work_order_id', $workOrders->pluck('id'))
             ->where('status', '!=', MaterialAllocation::STATUS_RETURNED)
@@ -170,29 +223,14 @@ class MaterialAllocationService
             $takes = [];
             $remainingCovered = ($covered->get($workOrder->id) ?? collect())->all();
 
-            $requirements = [];
-            foreach ($bom as $bomItem) {
-                $material = ! empty($bomItem['material_id'])
-                    ? $byId->get($bomItem['material_id'])
-                    : null;
-                if (! $material && ! empty($bomItem['material_code'])) {
-                    $material = $byCode->get($bomItem['material_code']);
-                }
-
-                $key = $material ? 'id:'.$material->id : 'missing:'.($bomItem['material_id'] ?? $bomItem['material_code'] ?? json_encode($bomItem));
-                $requirements[$key] ??= ['material' => $material, 'item' => $bomItem, 'quantity' => 0.0];
-                $requirements[$key]['quantity'] += $this->calculateRequiredQty($bomItem, (float) $workOrder->planned_qty);
-            }
-
-            foreach ($requirements as $requirement) {
+            foreach ($this->requirements($bom, (float) $workOrder->planned_qty, $byId, $byCode) as $requirement) {
                 $material = $requirement['material'];
                 $bomItem = $requirement['item'];
                 $required = max(0, $requirement['quantity'] - ($remainingCovered[$material?->id] ?? 0));
                 if ($required <= 0) {
                     continue;
                 }
-                // Keep the signed accounting balance; operators need usable stock.
-                $available = max(0, (float) ($material?->available_quantity ?? 0) - ($material ? ($consumed[$material->id] ?? 0) : 0));
+                $available = $this->usable($material, $consumed);
 
                 if ($material && $available >= $required) {
                     $takes[$material->id] = ($takes[$material->id] ?? 0) + $required;
@@ -214,6 +252,9 @@ class MaterialAllocationService
                     // system losing stock rather than stock being spoken for.
                     'on_hand_qty' => $material?->on_hand_quantity ?? 0.0,
                     'reserved_qty' => round((float) ($material?->reserved_quantity ?? 0), 4),
+                    // Spoken for by orders ahead of this one. It is still on the
+                    // shelf, so it is in none of the figures above.
+                    'claimed_qty' => round($material ? ($consumed[$material->id] ?? 0) : 0, 4),
                 ];
             }
 
@@ -226,7 +267,66 @@ class MaterialAllocationService
             }
         }
 
-        return $out;
+        return ['short' => $out, 'claimed' => $consumed];
+    }
+
+    /**
+     * Stock an order can use: what is available less what orders ahead of it
+     * take. Never negative — the ledger keeps the signed balance.
+     *
+     * @param  array<int, float>  $claimed
+     */
+    private function usable(?Material $material, array $claimed): float
+    {
+        return $material
+            ? max(0, (float) $material->available_quantity - ($claimed[$material->id] ?? 0))
+            : 0.0;
+    }
+
+    /**
+     * Every material the BOMs name, in one pass.
+     *
+     * @param  array<int, array<int, array<string, mixed>>>  $boms
+     * @return array{0: Collection<int, Material>, 1: Collection<string, Material>} by id, by code
+     */
+    private function materialsOf(array $boms): array
+    {
+        $items = collect($boms)->flatten(1);
+        $ids = $items->pluck('material_id')->filter()->unique();
+        $codes = $items->filter(fn ($item) => empty($item['material_id']))->pluck('material_code')->filter()->unique();
+
+        return [
+            $ids->isNotEmpty() ? Material::whereIn('id', $ids)->get()->keyBy('id') : collect(),
+            $codes->isNotEmpty() ? Material::whereIn('code', $codes)->get()->keyBy('code') : collect(),
+        ];
+    }
+
+    /**
+     * What a quantity needs, summed per material: the same component can be on
+     * several lines, and they share its stock.
+     *
+     * @param  array<int, array<string, mixed>>  $bom
+     * @param  Collection<int, Material>  $byId
+     * @param  Collection<string, Material>  $byCode
+     * @return array<string, array{material: Material|null, item: array<string, mixed>, quantity: float}>
+     */
+    private function requirements(array $bom, float $quantity, Collection $byId, Collection $byCode): array
+    {
+        $requirements = [];
+        foreach ($bom as $bomItem) {
+            $material = ! empty($bomItem['material_id'])
+                ? $byId->get($bomItem['material_id'])
+                : null;
+            if (! $material && ! empty($bomItem['material_code'])) {
+                $material = $byCode->get($bomItem['material_code']);
+            }
+
+            $key = $material ? 'id:'.$material->id : 'missing:'.($bomItem['material_id'] ?? $bomItem['material_code'] ?? json_encode($bomItem));
+            $requirements[$key] ??= ['material' => $material, 'item' => $bomItem, 'quantity' => 0.0];
+            $requirements[$key]['quantity'] += $this->calculateRequiredQty($bomItem, $quantity);
+        }
+
+        return $requirements;
     }
 
     /**

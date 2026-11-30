@@ -8066,5 +8066,12 @@
     "You cannot grant a permission you do not have.": "Nie możesz nadać uprawnienia, którego nie masz.",
     "This account has rights you do not have. Only an administrator can change it.": "To konto ma uprawnienia, których nie masz. Może je zmienić tylko administrator.",
     "You cannot change the type of your own account.": "Nie możesz zmienić typu własnego konta.",
-    "You cannot choose a workstation on a line you are not assigned to.": "Nie możesz wybrać stanowiska na linii, do której nie masz przypisania."
+    "You cannot choose a workstation on a line you are not assigned to.": "Nie możesz wybrać stanowiska na linii, do której nie masz przypisania.",
+    "Checking material…": "Sprawdzanie materiału…",
+    "Material could not be checked.": "Nie udało się sprawdzić materiału.",
+    "This product has no bill of materials, so material is not checked.": "Ten produkt nie ma zestawienia materiałów, więc materiał nie jest sprawdzany.",
+    "No material: :material is not in the stock list.": "Brak materiału: :material nie ma w kartotece materiałów.",
+    "Material for up to :qty :unit after planned orders; :material runs out first (:available :left_unit left).": "Po zaplanowanych zleceniach materiału wystarczy na maksymalnie :qty :unit; najpierw skończy się :material (zostało :available :left_unit).",
+    "planned orders ahead take :qty": "wcześniejsze zlecenia z planu zużyją :qty",
+    ":material: :missing :unit missing (needs :required, :available left after other orders)": ":material: brakuje :missing :unit (potrzeba :required, po innych zleceniach zostaje :available)"
 }

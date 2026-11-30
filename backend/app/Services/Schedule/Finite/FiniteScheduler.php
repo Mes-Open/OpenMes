@@ -14,6 +14,7 @@ use App\Models\WorkOrder;
 use App\Models\Workstation;
 use App\Services\Material\MaterialAllocationService;
 use App\Services\Schedule\BoardCells;
+use App\Services\Schedule\PlannedMaterialService;
 use App\Services\Schedule\QualityHolds;
 use Carbon\CarbonInterface;
 use Illuminate\Support\Collection;
@@ -31,7 +32,8 @@ use Illuminate\Support\Collection;
  *  2. An order whose material the stock cannot cover is not placed at all; its
  *     operations are reported material-constrained. Stock is netted across the
  *     run in scheduling order, so two orders cannot both count on the same
- *     pallet. No readiness date is invented — OpenMES does not know one.
+ *     pallet; what orders outside the run have planned is left to them. No
+ *     readiness date is invented — OpenMES does not know one.
  *     An order on quality hold — an open blocking quality control or a
  *     blocking issue ({@see QualityHolds}) — keeps a step already running,
  *     but nothing after it is placed until the hold is lifted.
@@ -104,6 +106,7 @@ class FiniteScheduler
         private readonly MaterialAllocationService $materials,
         private readonly ChangeoverResolver $changeovers,
         private readonly WorkforceProvider $people,
+        private readonly PlannedMaterialService $planned,
         private readonly QualityHolds $quality = new QualityHolds,
     ) {}
 
@@ -143,8 +146,9 @@ class FiniteScheduler
         $orders = $this->ordersToSchedule($request);
         $this->bookCommitments($orders->pluck('id')->all(), $request);
 
+        // Orders outside this run keep their material, as they keep their slots.
         $shortages = $request->respectMaterial
-            ? $this->materials->shortagesForWorkOrders($orders, netted: true)
+            ? $this->materials->shortagesForWorkOrders($orders, netted: true, claimed: $this->planned->claimsOutside($orders->modelKeys()))
             : [];
         $holds = $request->respectQuality
             ? $this->quality->forOrders($orders->pluck('id')->all())

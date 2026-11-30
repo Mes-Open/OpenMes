@@ -27,7 +27,7 @@ class SchedulePlannerService
     public const VIEW_MODES = ['weekly', 'daily', 'hourly', 'monthly'];
 
     public function __construct(
-        private readonly \App\Services\Material\MaterialAllocationService $allocation,
+        private readonly PlannedMaterialService $plannedMaterial,
     ) {}
 
     /**
@@ -123,6 +123,10 @@ class SchedulePlannerService
             ->orderBy('due_date')
             ->get();
 
+        // Component cover for everything on the board, in one pass, so a planner
+        // can see an order is unbuildable before scheduling around it.
+        $shortages = $this->plannedMaterial->shortages($backlogOrders);
+
         // High-value orders past due — powers the planner's overdue banner.
         $importantOverdue = WorkOrder::query()
             ->whereIn('status', WorkOrder::ACTIVE_STATUSES)
@@ -146,16 +150,10 @@ class SchedulePlannerService
         $realtimeMode = trim($settings['realtime_mode'] ?? 'polling', '"\'');
 
         return [
-            // Component cover for everything on the board, in one pass, so a
-            // planner can see an order is unbuildable before scheduling around it.
-            'workOrders' => (function () use ($workOrders) {
-                $shortages = $this->allocation->shortagesForWorkOrders($workOrders);
-
-                return $workOrders
-                    ->map(fn ($wo) => $this->flattenOrder($wo, $shortages[$wo->id] ?? []))
-                    ->values()
-                    ->all();
-            })(),
+            'workOrders' => $workOrders
+                ->map(fn ($wo) => $this->flattenOrder($wo, $shortages[$wo->id] ?? []))
+                ->values()
+                ->all(),
             'lines' => $this->flattenLines($lines),
             'allLines' => $this->flattenLines($allLines),
             'shifts' => $shifts->map(fn ($s) => [
@@ -186,6 +184,9 @@ class SchedulePlannerService
                 'status' => $wo->status,
                 'priority' => $wo->priority,
                 'priority_score' => $wo->priority_score,
+                // Against what the planned orders leave.
+                'has_material_shortage' => isset($shortages[$wo->id]),
+                'material_shortages' => $shortages[$wo->id] ?? [],
             ])->values()->all(),
             'maintenanceEvents' => $maintenanceEvents->map(fn ($m) => [
                 'id' => $m->id,
@@ -623,8 +624,8 @@ class SchedulePlannerService
         $produced = (float) $wo->produced_qty;
 
         return [
-            // Cannot be built from stock as it stands. Carries the offending
-            // lines so the tile can say what is missing without another call.
+            // Cannot be built from the stock earlier orders leave. Carries the
+            // offending lines so the tile can say what is missing without another call.
             'has_material_shortage' => $shortages !== [],
             'material_shortages' => $shortages,
             'id' => $wo->id,

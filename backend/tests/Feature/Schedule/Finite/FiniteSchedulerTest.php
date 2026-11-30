@@ -243,9 +243,39 @@ class FiniteSchedulerTest extends TestCase
         $this->assertSame(ScheduledOperationStatus::InfeasibleMaterial, $second['status']);
         $this->assertEquals(5, $second['reasons'][0]['shortages'][0]['missing_qty']);
 
-        // Each order on its own is still covered — the planner board's question.
+        // Each order on its own is still covered — the question asked when one starts.
         $this->assertSame([], app(\App\Services\Material\MaterialAllocationService::class)
             ->shortagesForWorkOrders(\App\Models\WorkOrder::whereKey([$first->id])->get()));
+    }
+
+    public function test_material_of_orders_planned_outside_the_run_is_left_to_them(): void
+    {
+        $line = $this->line();
+        $material = Material::factory()->create(['stock_quantity' => 15, 'reserved_quantity' => 0]);
+        $bom = [['material_id' => $material->id, 'material_code' => $material->code, 'quantity_per_unit' => 1, 'scrap_percentage' => 0]];
+        $other = $this->order($line, [['estimated_duration_minutes' => 60]]);
+        $order = $this->order($line, [['estimated_duration_minutes' => 60]]);
+        foreach ([$other, $order] as $o) {
+            $o->update(['process_snapshot' => array_merge($o->process_snapshot, ['bom' => $bom])]);
+        }
+
+        // A due date alone is a deadline: it takes nothing from the run.
+        $other->update(['due_date' => $this->monday->copy()->addDays(2)]);
+        $this->assertSame(ScheduledOperationStatus::Scheduled, $this->opsFor($this->schedule(['workOrderIds' => [$order->id]]), $order)[0]['status']);
+
+        $other->update(['planned_start_at' => $this->monday->copy()->addDays(2)]);
+        $op = $this->opsFor($this->schedule(['workOrderIds' => [$order->id]]), $order)[0];
+
+        $this->assertSame(ScheduledOperationStatus::InfeasibleMaterial, $op['status']);
+        $this->assertEquals(5, $op['reasons'][0]['shortages'][0]['missing_qty']);
+        $this->assertEquals(10, $op['reasons'][0]['shortages'][0]['claimed_qty']);
+
+        // In the run itself it claims nothing twice.
+        $both = $this->schedule(['scope' => \App\Services\Schedule\Finite\SchedulingRequest::SCOPE_ALL, 'workOrderIds' => [$order->id, $other->id]]);
+        $this->assertCount(1, array_filter(
+            [$this->opsFor($both, $order)[0], $this->opsFor($both, $other)[0]],
+            fn ($result) => $result['status'] === ScheduledOperationStatus::InfeasibleMaterial,
+        ));
     }
 
     public function test_operators_constrain_parallel_work(): void
