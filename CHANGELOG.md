@@ -340,6 +340,26 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
   offered one, so operators had to start and finish a step that was not done. Both now
   show *Skip* on such steps, also on one still waiting for an earlier step, and ask for an
   optional reason, which is kept on the step. The skip messages are translated.
+- **Finishing a step just as its machine stops no longer fails.** Completing a step and
+  recording operator or machine time locked the same rows in opposite order, so the
+  database could end one of them with a deadlock: the operator saw an error, or the
+  machine's state change was lost until its next signal. Time tracking now locks the step
+  (or rework) before its time entries everywhere, also when an operator's open time has
+  just moved to another step. Choosing a variant locks all of the group's variants first.
+  Related fixes:
+  - a machine stop no longer overwrites the end time that completing the step has just set;
+  - no time opens on a step completed in the meantime, where it would never have been closed;
+  - machine time is recorded only after the machine's state change is saved, so an error in
+    time tracking can't undo that change;
+  - deleting time while its step is being completed no longer leaves the deleted minutes in
+    the step's total.
+- **Time tracking ends when its batch or order is called off.** Operator and machine time
+  kept running after a batch was cancelled, after an order was cancelled or rejected, and
+  after a machine message (`update_batch_step`) completed a step. It now ends at that
+  moment, rework time too, and none opens on a cancelled batch, or on a cancelled or
+  rejected order. An order that reaches its plan while another batch is running keeps that
+  batch's time running. A step left in progress on a cancelled batch also no longer stops
+  machine signals from recording time on later steps at its workstation.
 - **Skipping a step no longer leaves a batch stuck or half-closed.** The last variant of
   a group cannot be skipped, as the batch could then never finish. Skipping the last open
   step of a whole-batch order now books its quantity and material like finishing it does
