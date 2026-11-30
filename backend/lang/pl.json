@@ -8061,5 +8061,8 @@
     "Variant selected.": "Wariant wybrany.",
     "One variant of this group has to be done, so the last one cannot be skipped.": "Jeden wariant z tej grupy musi zostać wykonany, więc ostatniego nie można pominąć.",
     "This shift overlaps another shift on the same lines. Adjust the times and try again.": "Ta zmiana nakłada się na inną zmianę na tych samych liniach. Popraw godziny i spróbuj ponownie.",
-    "This shift does not run on the work order's line.": "Ta zmiana nie obejmuje linii tego zlecenia."
+    "This shift does not run on the work order's line.": "Ta zmiana nie obejmuje linii tego zlecenia.",
+    "You cannot give this role: it has rights you do not have, or the account is your own.": "Nie możesz nadać tej roli: ma uprawnienia, których nie masz, albo to Twoje własne konto.",
+    "You cannot grant a permission you do not have.": "Nie możesz nadać uprawnienia, którego nie masz.",
+    "This account has rights you do not have. Only an administrator can change it.": "To konto ma uprawnienia, których nie masz. Może je zmienić tylko administrator."
 }
