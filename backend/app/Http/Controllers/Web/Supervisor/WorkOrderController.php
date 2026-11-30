@@ -17,6 +17,7 @@ use App\Services\CustomFieldService;
 use App\Services\WorkOrder\WorkOrderService;
 use App\Services\WorkOrder\WorkOrderStopService;
 use Illuminate\Http\Request;
+use Illuminate\Support\Arr;
 use Inertia\Inertia;
 
 class WorkOrderController extends Controller
@@ -304,9 +305,15 @@ class WorkOrderController extends Controller
     {
         $validated = $request->validated();
 
-        \Illuminate\Support\Facades\DB::transaction(function () use ($workOrder, $validated) {
-            WorkOrder::whereKey($workOrder->id)->lockForUpdate()->firstOrFail()->update($validated);
-        });
+        try {
+            \Illuminate\Support\Facades\DB::transaction(function () use ($workOrder, $validated) {
+                $locked = WorkOrder::whereKey($workOrder->id)->lockForUpdate()->firstOrFail();
+                // The status takes the order's material with it.
+                WorkOrderService::changeStatus($locked, $validated['status'] ?? $locked->status, Arr::except($validated, 'status'));
+            });
+        } catch (\DomainException|\App\Exceptions\InsufficientStockException $e) {
+            return redirect()->back()->withInput()->with('error', $e->getMessage());
+        }
 
         return redirect()->route('supervisor.work-orders.show', $workOrder)
             ->with('success', "Work order {$workOrder->order_no} updated.");

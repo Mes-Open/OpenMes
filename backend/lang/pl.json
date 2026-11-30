@@ -6363,6 +6363,7 @@
     "Batch #:batch cancelled — return to stock": "Partia #:batch anulowana — zwrot do magazynu",
     "Batch #:batch — order called off, unused material returned to stock": "Partia #:batch — zlecenie anulowane lub odrzucone, niezużyty materiał zwrócono do magazynu",
     "Batch #:batch — order reopened, material taken again": "Partia #:batch — zlecenie otwarte ponownie, materiał pobrano jeszcze raz",
+    "Material :material has been deleted. Restore it before reopening this order.": "Materiał :material został usunięty. Przywróć go, zanim otworzysz to zlecenie ponownie.",
     "Adjustment on batch #:batch": "Korekta partii #:batch",
     "Batch #:batch — unused material returned to stock": "Partia #:batch — niewykorzystany materiał zwrócono do magazynu",
     "Back to the list": "Wróć do listy",

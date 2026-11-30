@@ -618,6 +618,199 @@ class CalledOffOrderMaterialTest extends TestCase
         $this->assertStock(available: 6, reserved: 4);
     }
 
+    /** @return array{0: User, 1: string} who edits it, and where */
+    private function editor(string $section): array
+    {
+        if ($section === 'admin') {
+            return [$this->admin, route('admin.work-orders.update', $this->order)];
+        }
+        $supervisor = User::factory()->create(['force_password_change' => false]);
+        $supervisor->assignRole('Supervisor');
+        $supervisor->lines()->attach($this->order->line_id);
+
+        return [$supervisor, route('supervisor.work-orders.update', $this->order)];
+    }
+
+    #[DataProvider('sections')]
+    public function test_the_status_in_the_edit_form_takes_the_material_with_it(string $section): void
+    {
+        [$editor, $url] = $this->editor($section);
+        $save = fn (string $status, array $changes = []) => $this->actingAs($editor, 'web')->put($url, $changes + [
+            ...$this->order->fresh()->only('order_no', 'line_id', 'product_type_id', 'planned_qty', 'priority'), 'status' => $status,
+        ]);
+        $this->allocations->recordConsumption($this->allocate(), 3);
+
+        $save('CANCELLED', ['description' => 'Not needed'])->assertSessionHasNoErrors()->assertSessionHas('success');
+        $this->assertSame('Not needed', $this->order->fresh()->description);
+        $this->assertStock(available: 7, reserved: 0);
+
+        // It has to be reopened before it can be finished.
+        $this->order->update(['produced_qty' => 1]);
+        $save('DONE')->assertSessionHas('error', __('Production is stopped for this work order.'));
+        $this->assertSame(WorkOrder::STATUS_CANCELLED, $this->order->fresh()->status);
+
+        $save('IN_PROGRESS')->assertSessionHas('success');
+        $this->assertStock(available: 6, reserved: 4);
+
+        $save('CANCELLED');
+        $this->steel->update(['stock_quantity' => 0]);
+        $this->setting('block_negative_stock', true);
+        $this->assertStringContainsString($this->steel->name, $save('IN_PROGRESS')->getSession()->get('error'));
+        $this->assertSame(WorkOrder::STATUS_CANCELLED, $this->order->fresh()->status);
+    }
+
+    public static function sections(): array
+    {
+        return [['admin'], ['supervisor']];
+    }
+
+    public function test_editing_an_order_cancelled_before_moves_nothing(): void
+    {
+        $this->allocate();
+        WorkOrder::whereKey($this->order->id)->update(['status' => WorkOrder::STATUS_CANCELLED]);
+
+        DB::transaction(fn () => WorkOrderService::changeStatus($this->order->fresh(), WorkOrder::STATUS_CANCELLED, ['description' => 'Old']));
+
+        $this->assertSame('Old', $this->order->fresh()->description);
+        $this->assertStock(available: 6, reserved: 4);
+    }
+
+    private function machineFinishes(BatchStep $step): void
+    {
+        (new \ReflectionMethod(ActionExecutor::class, 'updateBatchStep'))
+            ->invoke(app(ActionExecutor::class), ['step_id_path' => '$.step'], ['step' => $step->id], null);
+    }
+
+    public function test_a_step_finished_by_a_machine_has_used_its_material(): void
+    {
+        $this->allocate();
+        $next = BatchStep::factory()->create(['batch_id' => $this->batch->id, 'step_number' => 2, 'status' => BatchStep::STATUS_READY, 'workstation_id' => null, 'passed_qty' => 0]);
+
+        $this->machineFinishes($this->step);
+
+        $this->assertEqualsWithDelta(4, (float) $this->step->fresh()->passed_qty, 0.0001);
+        $this->assertEqualsWithDelta(4, $next->fresh()->incomingQty(), 0.0001);
+
+        // Also one finished before that was recorded.
+        $this->step->update(['passed_qty' => 0]);
+        $this->send('cancel');
+        $this->assertStock(available: 6, reserved: 0);
+
+        // And none is finished while the order is called off.
+        try {
+            $this->machineFinishes($next);
+            $this->fail('A machine finished a step of a cancelled order.');
+        } catch (\DomainException $e) {
+            $this->assertSame(BatchStep::STATUS_READY, $next->fresh()->status);
+        }
+    }
+
+    public function test_pieces_reported_on_the_order_have_used_their_material(): void
+    {
+        Batch::factory()->create(['work_order_id' => $this->order->id, 'batch_number' => 2, 'target_qty' => 2, 'produced_qty' => 2, 'status' => Batch::STATUS_DONE]);
+        $this->allocate();
+        // Two by the finished batch, three more on the order itself.
+        $this->order->update(['planned_qty' => 10, 'produced_qty' => 5]);
+
+        $this->send('cancel');
+
+        $this->assertStock(available: 7, reserved: 0);
+        $this->assertEqualsWithDelta(3, (float) $this->allocation()->consumed_qty, 0.0001);
+    }
+
+    public function test_pieces_held_for_rework_have_used_their_material(): void
+    {
+        $this->allocate();
+        $this->step->update(['passed_qty' => 2, 'rework_held_qty' => 1]);
+
+        $this->send('cancel');
+
+        $this->assertStock(available: 7, reserved: 0);
+    }
+
+    public function test_a_step_nobody_worked_on_does_not_stand_in_for_a_skipped_one(): void
+    {
+        $this->step->update(['step_number' => 2]);
+        $this->allocate();
+        $this->step->update(['status' => BatchStep::STATUS_SKIPPED]);
+        BatchStep::factory()->create(['batch_id' => $this->batch->id, 'step_number' => 1, 'status' => BatchStep::STATUS_READY, 'workstation_id' => null, 'passed_qty' => 0]);
+        BatchStep::factory()->create(['batch_id' => $this->batch->id, 'step_number' => 3, 'status' => BatchStep::STATUS_DONE, 'workstation_id' => null, 'passed_qty' => 4]);
+
+        $this->send('cancel');
+
+        $this->assertStock(available: 6, reserved: 0);
+    }
+
+    public function test_a_lot_returned_in_full_is_not_recorded_as_used_and_later_usage_is_still_booked(): void
+    {
+        $this->setting('lot_tracking_enabled', true);
+        $lot = $this->lot('A', 4, '2027-01-01');
+        $store = $this->storeWithLot('WH1', $lot);
+        $total = fn () => (float) WarehouseStock::where('warehouse_id', $store->id)->whereNull('material_lot_id')->sole()->quantity;
+        $this->allocate();
+        $this->step->update(['passed_qty' => 2]);
+        $this->send('cancel'); // charges 2
+        $this->send('reopen');
+        $this->allocations->returnQuantity($this->allocation(), 4, $this->admin);
+        $this->assertSame(['A' => 0.0], $this->picks());
+
+        $this->allocations->recordConsumption($this->allocation(), 3);
+        $this->assertEqualsWithDelta(1, $total(), 0.0001);
+        $this->assertEqualsWithDelta(1, $this->lotBalance($lot), 0.0001);
+
+        $this->allocations->recordConsumption($this->allocation(), 0);
+        $this->assertEqualsWithDelta(4, $total(), 0.0001);
+        $this->allocations->consumeForBatch($this->batch);
+        $this->assertSame(0, BatchStepLotConsumption::count());
+    }
+
+    public function test_an_order_is_not_reopened_without_material_that_was_deleted(): void
+    {
+        $this->allocate();
+        $this->send('cancel');
+        $this->steel->delete();
+
+        $this->assertStringContainsString($this->steel->name, $this->send('reopen', 422)->json('message'));
+        $this->assertNotNull($this->allocation()->released_qty);
+
+        $this->steel->restore();
+        $this->send('reopen');
+        $this->assertStock(available: 6, reserved: 4);
+    }
+
+    public function test_reopening_leaves_out_what_batches_cancelled_meanwhile_made(): void
+    {
+        $this->setting('production_flow_mode', 'transfer');
+        ProductionFlow::forget();
+        $this->batch->update(['produced_qty' => 2]);
+        $this->order->update(['produced_qty' => 2]);
+        $this->send('cancel');
+        $this->cancelBatch();
+        $this->assertEquals(2, (float) $this->order->fresh()->produced_qty);
+
+        $this->send('reopen');
+        $this->assertEquals(0, (float) $this->order->fresh()->produced_qty);
+    }
+
+    public function test_an_order_is_finished_when_the_batch_it_waited_for_is_cancelled(): void
+    {
+        $this->setting('production_flow_mode', 'transfer');
+        ProductionFlow::forget();
+        Batch::factory()->create(['work_order_id' => $this->order->id, 'batch_number' => 2, 'target_qty' => 4, 'produced_qty' => 4, 'status' => Batch::STATUS_DONE]);
+        $this->order->update(['produced_qty' => 4]);
+        $this->assertSame(WorkOrder::STATUS_IN_PROGRESS, $this->order->fresh()->status);
+
+        $this->cancelBatch();
+
+        $this->assertSame(WorkOrder::STATUS_DONE, $this->order->fresh()->status);
+    }
+
+    public function test_cancelling_the_only_batch_leaves_its_order_in_progress(): void
+    {
+        $this->cancelBatch();
+        $this->assertSame(WorkOrder::STATUS_IN_PROGRESS, $this->order->fresh()->status);
+    }
+
     public function test_in_transfer_flow_a_cancelled_batch_no_longer_counts_as_produced(): void
     {
         $this->setting('production_flow_mode', 'transfer');

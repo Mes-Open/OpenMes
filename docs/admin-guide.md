@@ -225,15 +225,16 @@ A supervisor must accept the order before operators can work on it.
 ### Cancelling and reopening
 
 Cancelling or rejecting an order keeps what its unfinished batches have used and returns
-the rest to stock and to its lots. It works the same from the order page, the bulk
-actions, the API, the ERP and machine messages. Finished batches do not change.
+the rest to stock and to its lots. It works the same from the order page, the status in
+the edit form, the bulk actions, the API, the ERP and machine messages. Finished batches do not change.
 
 - **Recorded usage** (**Materials → Record consumption**) is kept as it is, including
   scrap. Record it before you cancel the order: it cannot be changed afterwards.
 - **Without a record,** material counts as used for the pieces that its step has passed
-  on or scrapped. Material issued at the start of a batch belongs to the first step
+  on, scrapped or holds for rework, and for pieces reported on the order itself. Material issued at the start of a batch belongs to the first step
   started, so once that step is finished, all of it counts as used.
-- **Lots:** each picked lot keeps its share of what was used, so it stays traceable.
+- **Lots:** each picked lot keeps what its warehouse was charged for it or, if nothing
+  was charged, its share of what was used. It stays traceable.
 
 No step of a cancelled or rejected order can be started, finished or skipped.
 
@@ -243,7 +244,7 @@ document.
 
 Reopening the order takes the returned material again, from the same lots where they
 still have it. It is refused when there is not enough material and negative stock is
-blocked, or when the released lots cannot cover it.
+blocked, when the released lots cannot cover it, or when the material has been deleted.
 
 Orders and batches cancelled before this version are not changed. Any material those
 orders still hold stays reserved.

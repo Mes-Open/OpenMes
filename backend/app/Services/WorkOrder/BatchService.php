@@ -680,17 +680,17 @@ class BatchService
             // A closed order keeps the quantity it was closed with.
             if (ProductionFlow::isTransfer() && (float) $locked->produced_qty > 0
                 && ! in_array($order->status, WorkOrder::TERMINAL_STATUSES, true)) {
-                $order->update(['produced_qty' => $this->producedByBatches($order)]);
+                $order->update(['produced_qty' => $order->producedByLiveBatches()]);
+            }
+
+            // It may have been all a fully produced order was waiting for.
+            if ($order->status === WorkOrder::STATUS_IN_PROGRESS && $order->isComplete()
+                && $order->batches()->where('status', Batch::STATUS_DONE)->exists()) {
+                $this->workOrderService->updateWorkOrderStatus($order);
             }
 
             return true;
         });
-    }
-
-    /** Transfer flow: what the order's batches have made, without cancelled ones. */
-    private function producedByBatches(WorkOrder $order): float
-    {
-        return (float) $order->batches()->where('status', '!=', Batch::STATUS_CANCELLED)->sum('produced_qty');
     }
 
     private function finishBatchIfComplete(Batch $batch, BatchStep $step, User $user, array $data = []): void
@@ -781,7 +781,7 @@ class BatchService
         ]);
 
         $workOrder = $batch->workOrder;
-        $workOrder->update(['produced_qty' => $this->producedByBatches($workOrder)]);
+        $workOrder->update(['produced_qty' => $workOrder->producedByLiveBatches()]);
     }
 
     /** Serialize transfer transitions across batches before reading the order rollup. */
@@ -805,7 +805,7 @@ class BatchService
      * either flow: its material has gone back, and working on it would put the
      * order back into production without any. Reopening the order takes it again.
      */
-    private function guardCalledOff(BatchStep $step): void
+    public function guardCalledOff(BatchStep $step): void
     {
         if ($step->batch->status === Batch::STATUS_CANCELLED
             || in_array($step->batch->workOrder->status, WorkOrder::CALLED_OFF_STATUSES, true)) {

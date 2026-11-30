@@ -24,6 +24,7 @@ use App\Services\Material\MaterialReclassificationService;
 use App\Services\WorkOrder\WorkOrderService;
 use App\Services\WorkOrder\WorkOrderStopService;
 use Illuminate\Http\Request;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\DB;
 use Inertia\Inertia;
 
@@ -534,13 +535,16 @@ class WorkOrderManagementController extends Controller
         try {
             DB::transaction(function () use ($workOrder, $validated, $requested) {
                 $workOrder->setRawAttributes(WorkOrder::whereKey($workOrder->id)->lockForUpdate()->firstOrFail()->getAttributes(), true);
-                $workOrder->update($validated);
+                // The status takes the order's material with it.
+                WorkOrderService::changeStatus($workOrder, $validated['status'] ?? $workOrder->status, Arr::except($validated, 'status'));
                 if ($requested !== null) {
                     $this->workOrderService->updateBomSelection($workOrder, $requested);
                 }
             });
         } catch (\Illuminate\Validation\ValidationException $e) {
             throw $e;
+        } catch (\DomainException|\App\Exceptions\InsufficientStockException $e) {
+            return redirect()->back()->withInput()->with('error', $e->getMessage());
         } catch (\Throwable $e) {
             report($e);
 

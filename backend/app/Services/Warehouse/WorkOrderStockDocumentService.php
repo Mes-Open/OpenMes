@@ -167,7 +167,8 @@ class WorkOrderStockDocumentService
             return null;
         }
 
-        $batches = $workOrder->batches()->where('produced_qty', '>', 0)->orderBy('batch_number')->get();
+        $batches = $workOrder->batches()->where('status', '!=', Batch::STATUS_CANCELLED)
+            ->where('produced_qty', '>', 0)->orderBy('batch_number')->get();
         $trackLots = $this->lots->isLotTrackingEnabled() && $batches->isNotEmpty();
 
         if (! $trackLots) {
@@ -307,6 +308,7 @@ class WorkOrderStockDocumentService
         $rows = BatchStepLotConsumption::query()
             ->whereHas('batchStep.batch', fn ($q) => $q->where('work_order_id', $workOrder->id)
                 ->where('status', $cancelled ? '=' : '!=', Batch::STATUS_CANCELLED))
+            ->where('quantity_consumed', '>', 0)
             ->with('materialLot.material')
             ->get();
 

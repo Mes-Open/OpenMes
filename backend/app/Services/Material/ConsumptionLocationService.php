@@ -249,8 +249,10 @@ class ConsumptionLocationService
             return [$fallback->id => ['total' => $delta, 'lots' => []]];
         }
 
-        $picked = $picks->map(fn ($pick) => (float) $pick->picked_qty)->all();
         $charged = $picks->map(fn ($pick) => (float) $pick->location_deducted_qty)->all();
+        // All of them returned: what was charged is all there is to go by.
+        $picked = $picks->map(fn ($pick) => (float) $pick->picked_qty)->all();
+        $picked = array_sum($picked) > 0 ? $picked : $charged;
 
         if ($delta > 0) {
             $room = $picks->map(fn ($pick) => max(0.0, round((float) $pick->picked_qty - (float) $pick->location_deducted_qty, 3)))->all();

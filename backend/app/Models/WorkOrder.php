@@ -709,6 +709,12 @@ class WorkOrder extends Model
     /**
      * Check if this work order is complete.
      */
+    /** Transfer flow: what its batches have made, without cancelled ones. */
+    public function producedByLiveBatches(): float
+    {
+        return (float) $this->batches()->where('status', '!=', Batch::STATUS_CANCELLED)->sum('produced_qty');
+    }
+
     public function isComplete(): bool
     {
         $allowOverproduction = \App\Support\ProductionRules::allowOverproduction();

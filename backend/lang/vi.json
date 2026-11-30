@@ -6522,6 +6522,7 @@
     "Batch #:batch cancelled — return to stock": "Lô #:batch đã hủy — hoàn lại kho",
     "Batch #:batch — order called off, unused material returned to stock": "Lô #:batch — lệnh đã bị hủy hoặc từ chối, vật liệu chưa dùng được nhập lại kho",
     "Batch #:batch — order reopened, material taken again": "Lô #:batch — lệnh được mở lại, vật liệu được lấy lại",
+    "Material :material has been deleted. Restore it before reopening this order.": "Vật liệu :material đã bị xóa. Hãy khôi phục trước khi mở lại lệnh này.",
     "Adjustment on batch #:batch": "Điều chỉnh trên lô #:batch",
     "Batch #:batch — unused material returned to stock": "Lô #:batch — vật liệu chưa sử dụng đã nhập lại kho",
     "Unit completed": "Đơn vị sản phẩm đã hoàn thành",

@@ -13,6 +13,7 @@ use App\Models\WorkOrder;
 use App\Services\IssueService;
 use App\Services\Machine\MachineCounterService;
 use App\Services\Production\StepTimeService;
+use App\Services\WorkOrder\BatchService;
 use App\Services\WorkOrder\WorkOrderService;
 use App\Support\MachineTime;
 use Illuminate\Support\Facades\DB;
@@ -134,8 +135,12 @@ class ActionExecutor
             WorkOrder::whereKey($step->batch?->work_order_id)->lockForUpdate()->first();
             $step = BatchStep::whereKey($step->id)->lockForUpdate()->firstOrFail();
 
+            app(BatchService::class)->guardCalledOff($step);
+
             $step->update([
                 'status' => $newStatus,
+                // Whatever was not scrapped goes on, as when an operator finishes it.
+                'passed_qty' => (float) $step->passed_qty + $step->availableQty(),
                 'completed_at' => now(),
             ]);
 

@@ -11,6 +11,7 @@ use App\Models\MaterialAllocation;
 use App\Models\StockMovement;
 use App\Models\User;
 use App\Models\WorkOrder;
+use App\Support\ProductionFlow;
 use App\Support\StockMovementReason;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
@@ -451,6 +452,12 @@ class MaterialAllocationService
                 // Locked before it is checked, so two orders cannot both take the last of it.
                 $material = Material::whereKey($allocation->material_id)->lockForUpdate()->first();
 
+                if ($material === null && $released > 0) {
+                    throw new \DomainException(__('Material :material has been deleted. Restore it before reopening this order.', [
+                        'material' => Material::withTrashed()->whereKey($allocation->material_id)->value('name') ?? '#'.$allocation->material_id,
+                    ]));
+                }
+
                 if ($material) {
                     // To three decimals, as stock is stored. Nothing to take is never too much.
                     if ($blockNegative && $released > 0 && round($material->available_quantity - $released, 3) < 0) {
@@ -699,14 +706,15 @@ class MaterialAllocationService
         $blockNegative = $this->blockNegativeStockEnabled();
         $genealogyStepId = $stepId ?? $attributeStepId;
 
-        return DB::transaction(function () use ($batch, $user, $bom, $filter, $stepId, $genealogyStepId, $picksByMaterial, $blockNegative) {
+        // By material, as settling and reopening lock them, so that batches
+        // starting and ending at the same time cannot deadlock.
+        $items = collect($bom)->filter($filter)
+            ->sortBy(fn (array $item) => $item['material_id'] ?? $this->resolveMaterialReadonly($item)?->id);
+
+        return DB::transaction(function () use ($batch, $user, $items, $stepId, $genealogyStepId, $picksByMaterial, $blockNegative) {
             $allocations = collect();
 
-            foreach ($bom as $bomItem) {
-                if (! $filter($bomItem)) {
-                    continue;
-                }
-
+            foreach ($items as $bomItem) {
                 $existing = MaterialAllocation::where('batch_id', $batch->id)
                     ->where('material_id', $bomItem['material_id'] ?? null)
                     ->first();
@@ -789,7 +797,8 @@ class MaterialAllocationService
             return;
         }
 
-        foreach ($allocation->lotPicks as $pick) {
+        // A pick that was charged stays when all of it is returned: not used.
+        foreach ($allocation->lotPicks->where('picked_qty', '>', 0) as $pick) {
             BatchStepLotConsumption::create([
                 'batch_step_id' => $allocation->batch_step_id,
                 'material_lot_id' => $pick->material_lot_id,
@@ -871,12 +880,13 @@ class MaterialAllocationService
 
     /**
      * What an unfinished batch has consumed of an allocation: what was recorded.
-     * If nothing was, the pieces its step has passed on or scrapped have used
-     * their share (the pieces the batch made, when it has no step).
+     * If nothing was, the pieces its step has dealt with have used their share:
+     * passed on, scrapped or held for rework (the pieces the batch made, when it
+     * has no step). So have pieces reported on the order itself.
      *
      * Material taken at the start is for the whole batch, though it is linked to
      * the step started first. If that one was skipped after all, or another
-     * variant was chosen, the first step that is worked on counts instead.
+     * variant was chosen, the first step that has been worked on counts instead.
      */
     private function consumedSoFar(MaterialAllocation $allocation): float
     {
@@ -888,17 +898,42 @@ class MaterialAllocationService
         $target = (float) $allocation->batch->target_qty;
         $step = $allocation->batchStep;
         if ($step?->status === BatchStep::STATUS_SKIPPED && $this->takenAtStart($allocation)) {
-            $step = $allocation->batch->steps()->where('status', '!=', BatchStep::STATUS_SKIPPED)->reorder('step_number')->first();
+            $step = $allocation->batch->steps()
+                ->where(fn ($query) => $query->whereIn('status', [BatchStep::STATUS_IN_PROGRESS, BatchStep::STATUS_DONE])
+                    ->orWhere(fn ($left) => $left->where('status', '!=', BatchStep::STATUS_SKIPPED)
+                        ->where(fn ($pieces) => $pieces->where('passed_qty', '>', 0)->orWhere('scrap_qty', '>', 0))))
+                ->reorder('step_number')->first();
         }
         $pieces = $step
-            ? (float) $step->passed_qty + (float) $step->scrap_qty
+            ? (float) $step->passed_qty + (float) $step->scrap_qty + (float) $step->rework_held_qty
             : (float) $allocation->batch->produced_qty;
+        if ($step?->status === BatchStep::STATUS_DONE && $pieces <= 0) {
+            $pieces = $target; // finished by a machine before that recorded its pieces
+        }
+        $pieces = max($pieces, $this->reportedOnOrder($allocation->batch));
 
         // Material handed back meanwhile was not used, so the share is of what
         // the whole batch needed, up to what is still here.
         return $target > 0
             ? round(min($allocated, max($allocated, (float) $allocation->expected_qty) * $pieces / $target), 4)
             : 0.0;
+    }
+
+    /**
+     * This batch's share of the pieces reported on its order and by none of its
+     * finished batches. In transfer flow all of them are on the steps.
+     */
+    private function reportedOnOrder(Batch $batch): float
+    {
+        $order = $batch->workOrder;
+        if ($order === null || ProductionFlow::isTransfer()) {
+            return 0.0;
+        }
+
+        $reported = (float) $order->produced_qty - (float) $order->batches()->where('status', Batch::STATUS_DONE)->sum('produced_qty');
+        $open = (float) $order->batches()->whereNotIn('status', [Batch::STATUS_DONE, Batch::STATUS_CANCELLED])->sum('target_qty');
+
+        return $reported > 0 && $open > 0 ? $reported * (float) $batch->target_qty / $open : 0.0;
     }
 
     private function takenAtStart(MaterialAllocation $allocation): bool

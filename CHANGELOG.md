@@ -59,9 +59,11 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
 - **Cancelling or rejecting an order returns its unused material.** Only its status
   changed before, so the material its unfinished batches had taken stayed off stock and
   reserved. Now what they have used is kept, and the rest goes back to stock and its lots.
-  It works the same from the panel, bulk actions, the API, the ERP and machine messages.
+  It works the same from the panel (also the status in the edit form), bulk actions, the
+  API, the ERP and machine messages.
   - Recorded usage is kept as it is. Without a record, material counts as used for the
-    pieces that its step has passed on or scrapped.
+    pieces that its step has passed on, scrapped or holds for rework, and for pieces
+    reported on the order itself.
   - Reopening the order takes the returned material again, from the same lots where
     possible. It is refused when there is not enough material and negative stock is
     blocked, or when the released lots cannot cover it.
@@ -73,7 +75,11 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
     for finished ones. When the release document is based on the BOM, it lists that usage
     on separate lines, which do not take it off stock again.
   - A cancelled or rejected order has to be reopened before it can be finished. In transfer
-    flow, what a cancelled batch has passed on no longer counts as produced.
+    flow, what a cancelled batch has passed on no longer counts as produced, also in the
+    receipt of a semi-finished part, and an order that waited only for that batch is
+    finished.
+  - A step that a machine message finishes passes its pieces on. No machine message
+    finishes a step of a cancelled or rejected order.
   - Usage can no longer be recorded on material that has just been settled.
   - Orders and batches cancelled before this version are not changed.
 - **Usage is booked off the lots it came from.** How much of each picked lot had been

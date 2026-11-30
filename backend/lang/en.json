@@ -6372,6 +6372,7 @@
     "Batch #:batch cancelled — return to stock": "Batch #:batch cancelled — return to stock",
     "Batch #:batch — order called off, unused material returned to stock": "Batch #:batch — order called off, unused material returned to stock",
     "Batch #:batch — order reopened, material taken again": "Batch #:batch — order reopened, material taken again",
+    "Material :material has been deleted. Restore it before reopening this order.": "Material :material has been deleted. Restore it before reopening this order.",
     "Adjustment on batch #:batch": "Adjustment on batch #:batch",
     "Batch #:batch — unused material returned to stock": "Batch #:batch — unused material returned to stock",
     "Unit completed": "Unit completed",
