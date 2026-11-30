@@ -10,15 +10,16 @@ use App\Services\Material\MaterialAllocationService;
 use App\Services\Schedule\Finite\ResourceCalendar;
 use Carbon\Carbon;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\DB;
 
 /**
  * Which planned orders stock covers, taken in the order they run.
  *
  * Every planned order counts, whatever week or line is on screen: an order on
  * Monday takes its material before one on Friday, also when only Friday is
- * shown. Orders in progress come first, then the rest by when they start. As
- * in the automatic scheduler, an order that is short takes nothing: it cannot
- * run, so it does not hold up the orders behind it.
+ * shown. Orders in progress come first, then the rest by when they start. An
+ * order that is short takes nothing: it cannot run, so it does not hold up the
+ * orders behind it. One in progress runs anyway, so it keeps what there is.
  */
 class PlannedMaterialService
 {
@@ -63,19 +64,62 @@ class PlannedMaterialService
     }
 
     /**
-     * Stock taken by orders an automatic scheduling run works around: those
-     * running or with a planned start, other than the ones it schedules. To the
-     * scheduler a due date alone is a deadline, not a place in the plan.
+     * Shortages of the orders an automatic scheduling run places, taken in the
+     * given sequence after the orders it works around. Those in progress come
+     * first here too, so no order that has not started, in the run or outside
+     * it, takes material from one that has.
+     *
+     * @param  Collection<int, WorkOrder>  $run
+     * @return array<int, list<array<string, mixed>>> short lines keyed by work order id
+     */
+    public function shortagesOfRun(Collection $run): array
+    {
+        $running = fn (WorkOrder $order) => $order->status === WorkOrder::STATUS_IN_PROGRESS;
+        [$outsideRunning, $outsidePlanned] = $this->outside($run->pluck('id')->all())->partition($running);
+        [$runRunning, $runWaiting] = $run->partition($running);
+
+        $short = $this->allocation->shortagesForWorkOrders(
+            collect([...$outsideRunning, ...$runRunning, ...$outsidePlanned, ...$runWaiting]),
+            netted: true,
+        );
+
+        return array_intersect_key($short, $run->keyBy('id')->all());
+    }
+
+    /**
+     * A digest of the orders a run leaves material to. Only what planning
+     * changes is in it, not stock or progress, so ordinary work on those orders
+     * does not make a draft stale.
      *
      * @param  list<int>  $runIds
-     * @return array<int, float> material id => quantity
      */
-    public function claimsOutside(array $runIds): array
+    public function outsideFingerprint(array $runIds): string
     {
-        return $this->allocation->claimsOf($this->plannedOrders()
+        $columns = $this->columns();
+        $lineIds = $this->activeLineIds();
+
+        return md5(json_encode($this->outside($runIds)->sortBy('id')->map(fn (WorkOrder $order) => [
+            $order->id,
+            (float) $order->planned_qty,
+            $order->process_snapshot['bom'] ?? [],
+            $this->startsAt($order, $columns, $lineIds),
+        ])->values()->all()));
+    }
+
+    /**
+     * Orders an automatic scheduling run works around: those running or with a
+     * planned start, other than the ones it schedules. To the scheduler a due
+     * date alone is a deadline, not a place in the plan.
+     *
+     * @param  list<int>  $runIds
+     * @return Collection<int, WorkOrder>
+     */
+    private function outside(array $runIds): Collection
+    {
+        return $this->plannedOrders()
             ->whereNotIn('id', $runIds)
             ->filter(fn (WorkOrder $order) => $order->status === WorkOrder::STATUS_IN_PROGRESS || $order->planned_start_at !== null)
-        )['claimed'];
+            ->values();
     }
 
     /**
@@ -86,8 +130,8 @@ class PlannedMaterialService
      */
     private function plannedOrders(): \Illuminate\Database\Eloquent\Collection
     {
-        $lineIds = Line::where('is_active', true)->pluck('id');
-        $columns = BoardCells::columns(Shift::where('is_active', true)->get());
+        $lineIds = $this->activeLineIds();
+        $columns = $this->columns();
 
         return WorkOrder::query()
             ->with('extraPlacements')
@@ -104,11 +148,11 @@ class PlannedMaterialService
                         ->orWhereNotNull('planned_start_at'))))
             ->get([
                 'id', 'status', 'line_id', 'planned_qty', 'priority', 'priority_score', 'process_snapshot',
-                'due_date', 'week_number', 'shift_number', 'planned_start_at',
+                'due_date', 'week_number', 'production_year', 'shift_number', 'planned_start_at', 'planned_end_at',
             ])
             ->sortBy(fn (WorkOrder $order) => [
                 $order->status === WorkOrder::STATUS_IN_PROGRESS ? 0 : 1,
-                $this->startsAt($order, $columns),
+                $this->startsAt($order, $columns, $lineIds),
                 -(int) $order->priority,
                 -(int) $order->priority_score,
                 $order->id,
@@ -116,22 +160,57 @@ class PlannedMaterialService
             ->values();
     }
 
+    /** @return list<int> */
+    private function activeLineIds(): array
+    {
+        return Line::where('is_active', true)->pluck('id')->all();
+    }
+
+    /**
+     * The board's columns. With no shifts defined it splits the day evenly, by
+     * a setting.
+     *
+     * @return list<array{start: string, end: string, name: string}>
+     */
+    private function columns(): array
+    {
+        $columns = BoardCells::columns(Shift::where('is_active', true)->get());
+        if ($columns !== []) {
+            return $columns;
+        }
+
+        $setting = DB::table('system_settings')->where('key', 'schedule_shifts_per_day')->value('value');
+        $perDay = min(BoardCells::MAX_COLUMNS, max(1, (int) json_decode($setting ?? '1', true)));
+        $at = fn (int $index) => sprintf('%02d:00', intdiv(24, $perDay) * $index % 24);
+
+        return array_map(
+            fn (int $index) => ['start' => $at($index), 'end' => $at($index + 1), 'name' => ''],
+            range(0, $perDay - 1),
+        );
+    }
+
     /**
      * When the order's first segment starts, in epoch minutes, placed the way
-     * the board draws it.
+     * the board draws it: on active lines only, and by its shift unless it has
+     * a minute plan (dropping an order on a shift also fills in a planned
+     * start, which stays behind when the shift is changed).
      *
      * @param  list<array{start: string, end: string, name: string}>  $columns
+     * @param  list<int>  $lineIds
      */
-    private function startsAt(WorkOrder $order, array $columns): int
+    private function startsAt(WorkOrder $order, array $columns, array $lineIds): int
     {
+        $date = $order->planned_start_at ?? $order->due_date;
         $primary = match (true) {
-            $order->planned_start_at !== null => ResourceCalendar::toMinutes($order->planned_start_at),
-            $order->due_date !== null => $this->cellStart($order->due_date->toDateString(), $order->shift_number, $columns),
-            $order->week_number !== null => ResourceCalendar::toMinutes($this->weekStart((int) $order->week_number)),
+            ! in_array($order->line_id, $lineIds) => PHP_INT_MAX,
+            $order->planned_start_at !== null && (! $order->shift_number || BoardCells::isExactPlan($order)) => ResourceCalendar::toMinutes($order->planned_start_at),
+            $date !== null => $this->cellStart($date->toDateString(), $order->shift_number, $columns),
+            $order->week_number !== null => ResourceCalendar::toMinutes($this->weekStart((int) $order->week_number, $order->production_year)),
             default => PHP_INT_MAX,
         };
 
         return $order->extraPlacements
+            ->whereIn('line_id', $lineIds)
             ->map(fn (WorkOrderPlacement $placement) => $this->cellStart($placement->due_date->toDateString(), $placement->shift_number, $columns))
             ->push($primary)
             ->min();
@@ -140,15 +219,16 @@ class PlannedMaterialService
     /** @param  list<array{start: string, end: string, name: string}>  $columns */
     private function cellStart(string $date, ?int $shift, array $columns): int
     {
-        $column = min(max(1, (int) $shift), max(1, count($columns)));
-
-        return BoardCells::window($columns, $date, $column)[0]
-            ?? ResourceCalendar::toMinutes(Carbon::parse($date)->startOfDay());
+        return BoardCells::window($columns, $date, min(max(1, (int) $shift), count($columns)))[0];
     }
 
-    /** A week number carries no year, so it means the one nearest to today. */
-    private function weekStart(int $week): Carbon
+    /** Without its year, a week number means the one nearest to today. */
+    private function weekStart(int $week, ?int $year): Carbon
     {
+        if ($year) {
+            return now()->startOfDay()->setISODate($year, $week);
+        }
+
         return collect([-1, 0, 1])
             ->map(fn (int $offset) => now()->startOfDay()->setISODate(now()->isoWeekYear + $offset, $week))
             ->sortBy(fn (Carbon $monday) => abs($monday->diffInDays(now())))

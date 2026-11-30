@@ -6,8 +6,11 @@ import { __, formatNumber } from '../../../lib/i18n';
  * Under the planned quantity of a new order: how much of the product there is
  * material for once the planned orders have taken theirs. It informs and never
  * blocks — material may arrive before the order starts.
+ *
+ * `active` is off while the form is kept in a closed drawer: opening it again
+ * asks again, as the plan may have changed meanwhile.
  */
-export default function ProducibleHint({ url, data }) {
+export default function ProducibleHint({ url, data, active = true }) {
     const productTypeId = data.product_type_id;
     const params = new URLSearchParams({ product_type_id: productTypeId || '' });
     (data.bom_template_ids || []).forEach((id) => params.append('bom_template_ids[]', id));
@@ -18,7 +21,7 @@ export default function ProducibleHint({ url, data }) {
     const [answer, setAnswer] = useState(null);
 
     useEffect(() => {
-        if (!query) return undefined;
+        if (!query || !active) return undefined;
         const controller = new AbortController();
         (async () => {
             try {
@@ -28,8 +31,11 @@ export default function ProducibleHint({ url, data }) {
                 if (!controller.signal.aborted) setAnswer({ query, result: null });
             }
         })();
-        return () => controller.abort();
-    }, [query]);
+        return () => {
+            controller.abort();
+            setAnswer(null);
+        };
+    }, [query, active]);
 
     if (!query) return null;
 

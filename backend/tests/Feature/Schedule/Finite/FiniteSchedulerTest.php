@@ -278,6 +278,54 @@ class FiniteSchedulerTest extends TestCase
         ));
     }
 
+    /** Two orders for 10 pieces each, one kilogram a piece. @return array{0: \App\Models\WorkOrder, 1: \App\Models\WorkOrder} */
+    private function twoOrdersOfOneMaterial(float $stock): array
+    {
+        $line = $this->line();
+        $material = Material::factory()->create(['stock_quantity' => $stock, 'reserved_quantity' => 0]);
+
+        return array_map(function () use ($line, $material) {
+            $order = $this->order($line, [['estimated_duration_minutes' => 60]]);
+            $order->update(['process_snapshot' => array_merge($order->process_snapshot, [
+                'bom' => [['material_id' => $material->id, 'material_code' => $material->code, 'quantity_per_unit' => 1, 'scrap_percentage' => 0]],
+            ])]);
+
+            return $order;
+        }, [0, 1]);
+    }
+
+    public function test_a_running_order_in_the_run_takes_its_material_before_one_planned_later(): void
+    {
+        [$running, $later] = $this->twoOrdersOfOneMaterial(15);
+        $running->update(['status' => \App\Models\WorkOrder::STATUS_IN_PROGRESS]);
+        $later->update(['planned_start_at' => $this->monday->copy()->addWeeks(3)]);
+
+        $this->assertSame(ScheduledOperationStatus::Scheduled, $this->opsFor($this->schedule(), $running)[0]['status']);
+    }
+
+    public function test_a_draft_is_stale_once_an_order_outside_it_claims_material(): void
+    {
+        [$order, $other] = $this->twoOrdersOfOneMaterial(15);
+        $service = app(\App\Services\Schedule\Finite\ScheduleSimulationService::class);
+        $user = \App\Models\User::factory()->create();
+        $request = fn (bool $respect) => $this->request(['workOrderIds' => [$order->id], 'respectMaterial' => $respect]);
+        $draft = $service->generate($request(true), $user);
+        $this->assertNull($service->staleReason($draft->fresh()));
+
+        // Work on an order outside the run alone does not matter; a plan does.
+        $other->update(['planned_start_at' => $this->monday->copy()->addWeeks(6)]);
+        $this->assertSame('inputs', $service->staleReason($draft->fresh())['code']);
+
+        $draft = $service->generate($request(true), $user);
+        \App\Models\WorkOrder::whereKey($other->id)->update(['produced_qty' => 2, 'status' => \App\Models\WorkOrder::STATUS_IN_PROGRESS]);
+        $this->assertNull($service->staleReason($draft->fresh()));
+
+        // A run that ignored material, and a draft from before this check, carry no digest.
+        $draft = $service->generate($request(false), $user);
+        \App\Models\WorkOrder::whereKey($other->id)->update(['planned_qty' => 12]);
+        $this->assertNull($service->staleReason($draft->fresh()));
+    }
+
     public function test_operators_constrain_parallel_work(): void
     {
         $this->fakeWorkforce(operators: 2);

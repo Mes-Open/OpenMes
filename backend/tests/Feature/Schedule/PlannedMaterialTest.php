@@ -2,17 +2,21 @@
 
 namespace Tests\Feature\Schedule;
 
+use App\Models\Batch;
 use App\Models\BomItem;
 use App\Models\Line;
 use App\Models\Material;
 use App\Models\ProcessTemplate;
 use App\Models\ProductType;
+use App\Models\Shift;
 use App\Models\User;
 use App\Models\WorkOrder;
+use App\Services\Material\MaterialAllocationService;
 use App\Services\Schedule\PlannedMaterialService;
 use App\Services\Schedule\SchedulePlannerService;
 use Carbon\Carbon;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
 use Spatie\Permission\Models\Permission;
 use Spatie\Permission\Models\Role;
 use Tests\TestCase;
@@ -111,6 +115,47 @@ class PlannedMaterialTest extends TestCase
         $this->assertNotContains($december->id, array_keys($this->shortages()));
     }
 
+    public function test_a_week_number_with_its_year_means_that_week(): void
+    {
+        Carbon::setTestNow('2026-11-30 08:00:00');
+        $nextYear = $this->order(60, ['week_number' => 40, 'production_year' => 2027]);
+        $this->order(60, ['due_date' => '2026-12-10']);
+
+        $this->assertSame([$nextYear->id], array_keys($this->shortages()));
+    }
+
+    public function test_a_changed_shift_counts_over_the_start_left_by_the_drop_but_not_over_a_minute_plan(): void
+    {
+        foreach ([['06:00', '14:00'], ['14:00', '22:00'], ['22:00', '06:00']] as $i => [$start, $end]) {
+            Shift::create(['name' => "S$i", 'code' => "S$i", 'start_time' => $start, 'end_time' => $end, 'sort_order' => $i, 'is_active' => true]);
+        }
+        // Dropped on the first shift, then moved to the third in the edit sheet.
+        $moved = $this->order(60, ['planned_start_at' => '2026-03-03 06:00:00', 'planned_end_at' => '2026-03-04 00:00:00', 'shift_number' => 3]);
+        $second = $this->order(60, ['due_date' => '2026-03-03', 'shift_number' => 2]);
+        $this->assertSame([$moved->id], array_keys($this->shortages()));
+
+        $moved->update(['planned_end_at' => '2026-03-03 08:00:00']);
+        $this->assertSame([$second->id], array_keys($this->shortages()));
+    }
+
+    public function test_shifts_keep_their_order_when_none_are_defined(): void
+    {
+        DB::table('system_settings')->updateOrInsert(['key' => 'schedule_shifts_per_day'], ['value' => '3']);
+        $this->order(60, ['due_date' => '2026-03-03', 'shift_number' => 1]);
+        $third = $this->order(60, ['due_date' => '2026-03-03', 'shift_number' => 3, 'priority' => 90]);
+
+        $this->assertSame([$third->id], array_keys($this->shortages()));
+    }
+
+    public function test_a_segment_on_an_inactive_line_does_not_place_an_order(): void
+    {
+        $late = $this->order(60, ['due_date' => '2026-03-03', 'line_id' => Line::factory()->create(['is_active' => false])->id]);
+        $late->extraPlacements()->create(['line_id' => $this->line->id, 'due_date' => '2026-03-20', 'shift_number' => 1]);
+        $this->order(60, ['due_date' => '2026-03-10']);
+
+        $this->assertSame([$late->id], array_keys($this->shortages()));
+    }
+
     public function test_an_extra_segment_that_runs_earlier_places_the_order_earlier(): void
     {
         $late = $this->order(60, ['due_date' => '2026-03-20']);
@@ -136,6 +181,52 @@ class PlannedMaterialTest extends TestCase
         $this->order(100, ['due_date' => '2026-03-04']);
 
         $this->assertSame([$blocked->id], array_keys($this->shortages()));
+    }
+
+    public function test_a_running_order_that_is_short_keeps_what_there_is(): void
+    {
+        $paint = Material::factory()->create(['code' => 'PAINT', 'stock_quantity' => 9, 'reserved_quantity' => 0]);
+        $both = ['process_snapshot' => ['bom' => [$this->bomLine($this->steel, 0.8), $this->bomLine($paint, 0.1)]]];
+        $running = $this->order(100, ['status' => WorkOrder::STATUS_IN_PROGRESS] + $both);
+        $next = $this->order(30, ['due_date' => '2026-03-03']);
+
+        $short = $this->shortages();
+
+        $this->assertSame(['PAINT'], array_column($short[$running->id], 'material_code'));
+        // It still uses 80 of the 100 steel, and all the paint there is.
+        $this->assertEquals(10, $short[$next->id][0]['missing_qty']);
+        $this->assertEquals([$this->steel->id => 80, $paint->id => 9], app(PlannedMaterialService::class)->claims());
+    }
+
+    public function test_exactly_enough_is_enough(): void
+    {
+        $this->steel->update(['stock_quantity' => 1.2]);
+        $this->order(1, ['due_date' => '2026-03-03']);
+        $this->order(0.2, ['due_date' => '2026-03-04']); // 1.2 - 1 is 0.19999999999999996
+
+        $this->assertSame([], $this->shortages());
+    }
+
+    public function test_material_an_operator_returned_is_needed_again_once(): void
+    {
+        $order = $this->order(10, ['status' => WorkOrder::STATUS_IN_PROGRESS]);
+        $batch = Batch::factory()->create(['work_order_id' => $order->id, 'target_qty' => 10, 'status' => Batch::STATUS_IN_PROGRESS]);
+        $materials = app(MaterialAllocationService::class);
+        $allocation = $materials->allocateForBatch($batch, User::factory()->create())->sole();
+
+        $materials->returnQuantity($allocation, 3, User::factory()->create());
+
+        $this->assertEquals([$this->steel->id => 3], app(PlannedMaterialService::class)->claims());
+    }
+
+    public function test_a_line_for_another_product_takes_no_material_and_limits_nothing(): void
+    {
+        $sub = ['component_kind' => 'product_type', 'material_id' => null, 'material_code' => 'SUB-A', 'quantity_per_unit' => 1, 'scrap_percentage' => 0];
+        $this->order(60, ['due_date' => '2026-03-03', 'process_snapshot' => ['bom' => [$this->bomLine($this->steel), $sub]]]);
+
+        $this->assertSame([], $this->shortages());
+        $this->assertEquals([$this->steel->id => 60], app(PlannedMaterialService::class)->claims());
+        $this->assertEquals(100, app(MaterialAllocationService::class)->producible([$this->bomLine($this->steel), $sub])['quantity']);
     }
 
     public function test_unplanned_orders_are_each_measured_against_what_the_plan_leaves(): void
@@ -311,6 +402,9 @@ class PlannedMaterialTest extends TestCase
 
         $this->getJson('/admin/work-orders/producible')->assertUnprocessable()->assertJsonValidationErrors('product_type_id');
         $this->ask($product, ['bom_template_ids' => [$foreign->id]])->assertUnprocessable()->assertJsonValidationErrors('bom_template_ids.0');
+        // PostgreSQL refuses to compare an id with text, so it must not get that far.
+        $this->getJson('/admin/work-orders/producible?product_type_id=abc&bom_template_ids[]='.$foreign->id)
+            ->assertUnprocessable()->assertJsonValidationErrors(['product_type_id', 'bom_template_ids.0']);
     }
 
     public function test_it_needs_the_right_to_create_orders(): void

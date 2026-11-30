@@ -12,7 +12,6 @@ use App\Models\ScheduledOperation;
 use App\Models\Shift;
 use App\Models\WorkOrder;
 use App\Models\Workstation;
-use App\Services\Material\MaterialAllocationService;
 use App\Services\Schedule\BoardCells;
 use App\Services\Schedule\PlannedMaterialService;
 use App\Services\Schedule\QualityHolds;
@@ -103,7 +102,6 @@ class FiniteScheduler
     public function __construct(
         private readonly OperationProjector $projector,
         private readonly WorkforceCapacityProvider $workforce,
-        private readonly MaterialAllocationService $materials,
         private readonly ChangeoverResolver $changeovers,
         private readonly WorkforceProvider $people,
         private readonly PlannedMaterialService $planned,
@@ -119,7 +117,8 @@ class FiniteScheduler
      *     workforce: list<array{line_id: int, line_name: string, tracked: bool, assigned: ?int, respected: bool, single_holder_skills: list<array{skill_id: int, skill_name: ?string, holder_name: ?string}>}>,
      *     staffing: array{shifts: list<array<string, mixed>>, absences: list<array<string, mixed>>},
      *     inputs_fingerprint: string,
-     *     staffing_fingerprint: ?string
+     *     staffing_fingerprint: ?string,
+     *     material_fingerprint: ?string
      * }
      */
     public function schedule(SchedulingRequest $request): array
@@ -148,7 +147,7 @@ class FiniteScheduler
 
         // Orders outside this run keep their material, as they keep their slots.
         $shortages = $request->respectMaterial
-            ? $this->materials->shortagesForWorkOrders($orders, netted: true, claimed: $this->planned->claimsOutside($orders->modelKeys()))
+            ? $this->planned->shortagesOfRun($orders)
             : [];
         $holds = $request->respectQuality
             ? $this->quality->forOrders($orders->pluck('id')->all())
@@ -235,6 +234,7 @@ class FiniteScheduler
             'inputs_fingerprint' => $this->inputsFingerprint($orders->pluck('id')->all(), $request->start, $request->end),
             // A run that ignored people did not read them, so nothing there can make it stale.
             'staffing_fingerprint' => $request->respectWorkforce ? $this->staffingFingerprint($request->start, $request->end) : null,
+            'material_fingerprint' => $request->respectMaterial ? $this->planned->outsideFingerprint($orders->modelKeys()) : null,
         ];
     }
 

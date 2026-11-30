@@ -16,12 +16,14 @@ export const WO_FORM_INITIAL = {
 // `stay` posts a `stay` flag the controller answers with back() instead of
 // redirecting to the work-orders index — the caller keeps its page (planner).
 //
+// `active` says whether the form is on screen: a drawer can keep it when closed.
+//
 // `action` is what lets the supervisor tree render the same form: same fields,
 // posted to /supervisor/work-orders so the request stays in its own section.
-export default function WorkOrderForm({ action = '/admin/work-orders', lines = [], productTypes = [], customers = [], bomTemplates = [], productRevisions = [], customFields = [], cancelHref, onCancel, onSuccess, stay = false, initial = {} }) {
+export default function WorkOrderForm({ action = '/admin/work-orders', lines = [], productTypes = [], customers = [], bomTemplates = [], productRevisions = [], customFields = [], cancelHref, onCancel, onSuccess, stay = false, active = true, initial = {} }) {
     const fields = woFields(lines, productTypes, { customers, bomTemplates, productRevisions })
         .map((field) => (field.name === 'planned_qty'
-            ? { ...field, hint: (data) => <ProducibleHint url={`${action}/producible`} data={data} /> }
+            ? { ...field, hint: (data) => <ProducibleHint url={`${action}/producible`} data={data} active={active} /> }
             : field));
 
     return (

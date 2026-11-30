@@ -9,6 +9,7 @@ use App\Models\ScheduleSimulation;
 use App\Models\User;
 use App\Models\WorkOrder;
 use App\Models\Workstation;
+use App\Services\Schedule\PlannedMaterialService;
 use App\Services\Schedule\SchedulePlannerService;
 use App\Services\WorkOrder\BatchService;
 use Carbon\Carbon;
@@ -31,6 +32,7 @@ class ScheduleSimulationService
         private readonly FiniteScheduler $scheduler,
         private readonly SchedulePlannerService $planner,
         private readonly BatchService $batches,
+        private readonly PlannedMaterialService $planned,
     ) {}
 
     public function currentDraft(): ?ScheduleSimulation
@@ -60,6 +62,7 @@ class ScheduleSimulationService
                     'staffing' => $result['staffing'],
                     'inputs_fingerprint' => $result['inputs_fingerprint'],
                     'staffing_fingerprint' => $result['staffing_fingerprint'],
+                    'material_fingerprint' => $result['material_fingerprint'],
                 ],
                 'created_by_id' => $user->id,
             ]);
@@ -191,6 +194,12 @@ class ScheduleSimulationService
         $inputs = $simulation->summary['inputs_fingerprint'] ?? null;
         if ($inputs !== null
             && $inputs !== $this->scheduler->inputsFingerprint($operations->keys()->all(), $simulation->horizon_start, $simulation->horizon_end)) {
+            return ['code' => 'inputs', 'message' => __('Planned work, shifts, maintenance or changeover rules changed after this schedule was generated. Generate it again.')];
+        }
+        // …and the orders it left material to, if it did. Every order of the run
+        // is in the summary, also one with no operation left to place.
+        $material = $simulation->summary['material_fingerprint'] ?? null;
+        if ($material !== null && $material !== $this->planned->outsideFingerprint($fingerprints->keys()->all())) {
             return ['code' => 'inputs', 'message' => __('Planned work, shifts, maintenance or changeover rules changed after this schedule was generated. Generate it again.')];
         }
         // …and the people it counted, when it counted them. Drafts saved before

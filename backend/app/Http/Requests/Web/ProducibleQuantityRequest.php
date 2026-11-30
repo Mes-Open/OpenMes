@@ -25,7 +25,8 @@ class ProducibleQuantityRequest extends FormRequest
             'bom_template_ids.*' => [
                 'integer',
                 Rule::exists('process_templates', 'id')
-                    ->where('product_type_id', $this->input('product_type_id'))
+                    // The query runs even when the product's own rule fails.
+                    ->where('product_type_id', filter_var($this->input('product_type_id'), FILTER_VALIDATE_INT) ?: 0)
                     ->whereNull('deleted_at'),
             ],
         ];

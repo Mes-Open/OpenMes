@@ -21,13 +21,17 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
   own, so the same stock could cover several of them. Planned orders now take material one
   after another: orders in progress first, then by start. Orders in other weeks and on
   other lines count too, as do paused ones. An order that is short takes nothing, so it
-  doesn't hold up the ones behind it. The shortage tooltip shows what orders ahead take.
+  doesn't hold up the ones behind it, unless it is in progress: that one keeps what there
+  is. The order on the board decides, so a changed shift counts, and segments on inactive
+  lines don't. Material an operator returned is no longer counted twice, and BOM lines for
+  another product no longer count as missing material. The shortage tooltip shows what orders ahead take.
   Backlog orders now show shortages as well, each checked against what the plan leaves.
   Starting a batch is still checked against current stock only.
 - **Automatic scheduling leaves planned orders their material.** A run now also leaves out
   the material of orders it doesn't schedule that are in progress or have a planned start.
   It used to count only the orders in the run, so new orders could be planned with material
-  that was already spoken for.
+  that was already spoken for. Orders in progress, in the run or outside it, take theirs
+  first. A draft can't be applied once the orders it left material to have changed.
 
 ### Fixed
 

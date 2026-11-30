@@ -111,7 +111,8 @@ class MaterialAllocationService
      * order consumes the stock it needs before the next is measured — the
      * question a scheduler asks ("can all of these run, in this order?"). An
      * order that is short consumes nothing: it will not run, so it does not
-     * take stock from the orders behind it.
+     * take stock from the orders behind it. Unless it is in progress: that one
+     * runs, so it keeps what there is of everything it still needs.
      *
      * `$claimed` is stock spoken for before the first of these orders, as
      * returned by {@see claimsOf()}. It is left out of what is available.
@@ -210,7 +211,8 @@ class MaterialAllocationService
             ->where('status', '!=', MaterialAllocation::STATUS_RETURNED)
             ->whereHas('batch', fn ($query) => $query->where('status', '!=', 'CANCELLED'))
             ->get()->groupBy('work_order_id')->map(fn ($rows) => $rows->groupBy('material_id')
-            ->map(fn ($items) => $items->sum(fn ($item) => max(0, (float) $item->allocated_qty - (float) $item->returned_qty))));
+            // What operators returned has already come off allocated_qty.
+            ->map(fn ($items) => $items->sum(fn ($item) => (float) $item->allocated_qty)));
         $out = [];
 
         foreach ($workOrders as $workOrder) {
@@ -232,9 +234,11 @@ class MaterialAllocationService
                 }
                 $available = $this->usable($material, $consumed);
 
-                if ($material && $available >= $required) {
-                    $takes[$material->id] = ($takes[$material->id] ?? 0) + $required;
-
+                if ($material) {
+                    $takes[$material->id] = min($available, $required);
+                }
+                // To four decimals, as quantities are stored: 1.2 - 1 covers 0.2.
+                if ($material && round($available - $required, 4) >= 0) {
                     continue;
                 }
 
@@ -260,7 +264,8 @@ class MaterialAllocationService
 
             if ($short !== []) {
                 $out[$workOrder->id] = $short;
-            } elseif ($netted) {
+            }
+            if ($netted && ($short === [] || $workOrder->status === WorkOrder::STATUS_IN_PROGRESS)) {
                 foreach ($takes as $materialId => $qty) {
                     $consumed[$materialId] = ($consumed[$materialId] ?? 0) + $qty;
                 }
@@ -303,7 +308,8 @@ class MaterialAllocationService
 
     /**
      * What a quantity needs, summed per material: the same component can be on
-     * several lines, and they share its stock.
+     * several lines, and they share its stock. Lines that refer to another
+     * product are left out, as everywhere: no material is taken for them.
      *
      * @param  array<int, array<string, mixed>>  $bom
      * @param  Collection<int, Material>  $byId
@@ -314,6 +320,10 @@ class MaterialAllocationService
     {
         $requirements = [];
         foreach ($bom as $bomItem) {
+            if (($bomItem['component_kind'] ?? 'material') === 'product_type') {
+                continue;
+            }
+
             $material = ! empty($bomItem['material_id'])
                 ? $byId->get($bomItem['material_id'])
                 : null;
