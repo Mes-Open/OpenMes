@@ -2,10 +2,12 @@
 
 namespace App\Services\Production;
 
+use App\Models\Batch;
 use App\Models\BatchStep;
 use App\Models\BatchStepTimeEntry;
 use App\Models\ReworkOperation;
 use App\Models\User;
+use App\Models\WorkOrder;
 use App\Models\Workstation;
 use App\Models\WorkstationState;
 use Illuminate\Database\Eloquent\Builder;
@@ -43,6 +45,12 @@ class StepTimeService
 {
     /** How often to start again when the open time keeps moving to another step. */
     private const MAX_ATTEMPTS = 5;
+
+    /**
+     * A work order in one of these is called off, and so are its batches. Not
+     * DONE: an order can reach its plan while another batch is still running.
+     */
+    public const CALLED_OFF = [WorkOrder::STATUS_CANCELLED, WorkOrder::STATUS_REJECTED];
 
     /**
      * Clock an operator onto a running step. Idempotent for the same step; an
@@ -235,10 +243,38 @@ class StepTimeService
     }
 
     /**
+     * Close all open time on these batches, their reworks' too: they, or their
+     * order, were called off at $at. Every step and rework is locked, not just
+     * those with open time: time may be opening on one of them right now.
+     *
+     * @param  array<int, int>  $batchIds
+     */
+    public function closeOpenForBatches(array $batchIds, ?User $by = null, ?Carbon $at = null): void
+    {
+        $at ??= now();
+        DB::transaction(function () use ($batchIds, $by, $at) {
+            $stepIds = BatchStep::withTrashed()->whereIn('batch_id', $batchIds)->pluck('id');
+            $reworkIds = ReworkOperation::withTrashed()->whereIn('batch_id', $batchIds)->pluck('id');
+            $orderIds = Batch::withTrashed()->whereKey($batchIds)->pluck('work_order_id');
+
+            // ReworkService's order. With the order locked, no step of it is
+            // being completed, which can write to other steps in any order.
+            $this->lockOwners([], $reworkIds->all());
+            WorkOrder::withTrashed()->whereKey($orderIds)->orderBy('id')->lockForUpdate()->get(['id']);
+            $this->lockOwners($stepIds->all());
+
+            BatchStepTimeEntry::open()->whereIn('batch_step_id', $stepIds)->get()
+                ->each(fn (BatchStepTimeEntry $e) => $this->close($e, $at, $by));
+        });
+    }
+
+    /**
      * Machine time from connectivity: a workstation entering RUNNING opens a
      * machine entry on the one step in progress there; leaving RUNNING closes
      * the entry the signal opened. Time an operator started by hand is left to
      * the operator. Does nothing when the station has no single running step.
+     * A step that was running when its batch or order was called off keeps its
+     * status, so it must not count here.
      *
      * RecordStepMachineTime calls this after the state change is committed. A
      * database error caught here inside that transaction would roll the state
@@ -266,6 +302,8 @@ class StepTimeService
 
             $steps = BatchStep::where('workstation_id', $workstation->id)
                 ->where('status', BatchStep::STATUS_IN_PROGRESS)
+                ->whereHas('batch', fn ($b) => $b->where('status', '!=', Batch::STATUS_CANCELLED)
+                    ->whereHas('workOrder', fn ($w) => $w->whereNotIn('status', self::CALLED_OFF)))
                 ->limit(2)
                 ->get();
             if ($steps->count() !== 1) {
@@ -494,11 +532,17 @@ class StepTimeService
     /**
      * Step time needs the step in progress; rework time needs the rework in
      * progress, on the step it reworks (which is usually finished already).
+     * Neither opens on a batch or order that was called off.
      *
      * @throws \DomainException
      */
     private function assertRunning(BatchStep $step, ?ReworkOperation $rework = null): void
     {
+        $batch = $step->batch;
+        if ($batch?->status === Batch::STATUS_CANCELLED || in_array($batch?->workOrder?->status, self::CALLED_OFF, true)) {
+            throw new \DomainException(__('Production is stopped for this work order.'));
+        }
+
         if ($rework) {
             if ($rework->status !== ReworkOperation::STATUS_IN_PROGRESS || (int) $rework->target_batch_step_id !== (int) $step->id) {
                 throw new \DomainException(__('Time can only be recorded on a rework in progress.'));

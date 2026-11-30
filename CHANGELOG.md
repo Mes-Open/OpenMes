@@ -337,6 +337,13 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
     time tracking can't undo that change;
   - deleting time while its step is being completed no longer leaves the deleted minutes in
     the step's total.
+- **Time tracking ends when its batch or order is called off.** Operator and machine time
+  kept running after a batch was cancelled, after an order was cancelled or rejected, and
+  after a machine message (`update_batch_step`) completed a step. It now ends at that
+  moment, rework time too, and none opens on a cancelled batch, or on a cancelled or
+  rejected order. An order that reaches its plan while another batch is running keeps that
+  batch's time running. A step left in progress on a cancelled batch also no longer stops
+  machine signals from recording time on later steps at its workstation.
 - **Skipping a step no longer leaves a batch stuck or half-closed.** The last variant of
   a group cannot be skipped, as the batch could then never finish. Skipping the last open
   step of a whole-batch order now books its quantity and material like finishing it does

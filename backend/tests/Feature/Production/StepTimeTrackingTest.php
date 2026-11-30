@@ -5,10 +5,16 @@ namespace Tests\Feature\Production;
 use App\Models\Batch;
 use App\Models\BatchStep;
 use App\Models\BatchStepTimeEntry;
+use App\Models\Issue;
+use App\Models\MachineConnection;
+use App\Models\MachineTopic;
+use App\Models\ReworkOperation;
+use App\Models\TopicMapping;
 use App\Models\User;
 use App\Models\WorkOrder;
 use App\Models\Workstation;
 use App\Models\WorkstationState;
+use App\Services\Connectivity\ActionExecutor;
 use App\Services\Machine\WorkstationStateMachine;
 use App\Services\Production\StepTimeService;
 use App\Services\WorkOrder\WorkOrderService;
@@ -575,5 +581,151 @@ class StepTimeTrackingTest extends TestCase
         });
 
         $this->assertSame(1, BatchStepTimeEntry::open()->count());
+    }
+
+    private function clockOnAndStartMachine(BatchStep $step): void
+    {
+        $time = app(StepTimeService::class);
+        $time->startLabor($step, $this->operator);
+        $time->startMachine($step, $this->machine, $this->operator);
+        $this->travel(15)->minutes();
+    }
+
+    private function assertTimeEnded(BatchStep $step, ?User $by): void
+    {
+        $this->assertSame(0, BatchStepTimeEntry::open()->count());
+        $this->assertSame([$by?->id], $step->timeEntries()->pluck('ended_by_id')->unique()->values()->all());
+        $this->assertSame(15, $step->fresh()->actual_labor_minutes);
+        $this->assertSame(15, $step->fresh()->actual_machine_minutes);
+    }
+
+    public function test_cancelling_a_batch_ends_its_time(): void
+    {
+        $step = $this->runningStep();
+        $this->clockOnAndStartMachine($step);
+
+        $this->api($this->supervisor)->postJson("/api/v1/batches/{$this->batch->id}/cancel")->assertOk();
+
+        $this->assertTimeEnded($step, $this->supervisor);
+    }
+
+    public function test_cancelling_an_order_ends_its_time(): void
+    {
+        $step = $this->runningStep();
+        $this->clockOnAndStartMachine($step);
+
+        $this->api($this->supervisor)->postJson("/api/v1/work-orders/{$this->workOrder->id}/cancel")->assertOk();
+
+        $this->assertTimeEnded($step, $this->supervisor);
+    }
+
+    public function test_cancelling_an_order_through_a_transition_ends_its_time_once_it_is_saved(): void
+    {
+        $step = $this->runningStep();
+        $this->clockOnAndStartMachine($step);
+
+        DB::transaction(function () {
+            $this->assertTrue(WorkOrderService::applyTransition($this->workOrder, 'cancel')['ok']);
+            $this->assertSame(2, BatchStepTimeEntry::open()->count());
+        });
+
+        $this->assertTimeEnded($step, null);
+    }
+
+    public function test_cancelling_a_batch_leaves_the_time_of_other_batches_running(): void
+    {
+        $this->clockOnAndStartMachine($this->runningStep());
+        $other = app(WorkOrderService::class)->createBatch(WorkOrder::factory()->create(['line_id' => $this->workOrder->line_id]), 5);
+
+        $this->api($this->supervisor)->postJson("/api/v1/batches/{$other->id}/cancel")->assertOk();
+
+        $this->assertSame(2, BatchStepTimeEntry::open()->count());
+    }
+
+    public function test_cancelling_a_batch_ends_its_rework_time(): void
+    {
+        $step = $this->runningStep();
+        $issue = Issue::factory()->create(['work_order_id' => $this->workOrder->id]);
+        $rework = ReworkOperation::create([
+            'issue_id' => $issue->id,
+            'work_order_id' => $this->workOrder->id,
+            'batch_id' => $this->batch->id,
+            'source_batch_step_id' => $step->id,
+            'target_batch_step_id' => $step->id,
+            'quantity' => 1,
+            'reason' => 'Scratched',
+            'status' => ReworkOperation::STATUS_IN_PROGRESS,
+            'created_by_id' => $this->supervisor->id,
+        ]);
+        app(StepTimeService::class)->startLabor($step, $this->operator, rework: $rework);
+        $this->travel(15)->minutes();
+
+        $this->api($this->supervisor)->postJson("/api/v1/batches/{$this->batch->id}/cancel")->assertOk();
+
+        $this->assertSame(0, BatchStepTimeEntry::open()->count());
+        $this->assertSame(15, $rework->fresh()->actual_labor_minutes);
+        $this->assertNull($step->fresh()->actual_labor_minutes);
+    }
+
+    public function test_an_order_that_reaches_its_plan_leaves_another_batchs_time_running(): void
+    {
+        $step = $this->runningStep();
+        $this->clockOnAndStartMachine($step);
+
+        $this->workOrder->update(['status' => WorkOrder::STATUS_DONE]);
+
+        $this->assertSame(2, BatchStepTimeEntry::open()->count());
+        app(StepTimeService::class)->stopLabor($step, $this->operator);
+        app(StepTimeService::class)->startLabor($step, $this->operator);
+    }
+
+    public function test_no_time_opens_on_a_cancelled_batch_or_order(): void
+    {
+        $step = $this->runningStep();
+        $refused = fn () => $this->api($this->operator)
+            ->postJson("/api/v1/batch-steps/{$step->id}/time-entries/labor/start")->assertStatus(422);
+
+        $this->batch->update(['status' => Batch::STATUS_CANCELLED]);
+        $refused();
+
+        $this->batch->update(['status' => Batch::STATUS_IN_PROGRESS]);
+        $this->workOrder->update(['status' => WorkOrder::STATUS_CANCELLED]);
+        $refused();
+
+        app(WorkstationStateMachine::class)->transition($this->machine, WorkstationState::RUNNING);
+        $this->assertSame(0, BatchStepTimeEntry::count());
+    }
+
+    public function test_a_step_left_running_on_a_cancelled_batch_does_not_stop_machine_time_at_its_workstation(): void
+    {
+        $this->runningStep();
+        $this->batch->update(['status' => Batch::STATUS_CANCELLED]);
+
+        $cancelledOrder = WorkOrder::factory()->create(['line_id' => $this->workOrder->line_id]);
+        $this->runningStep(app(WorkOrderService::class)->createBatch($cancelledOrder, 5));
+        $cancelledOrder->update(['status' => WorkOrder::STATUS_CANCELLED]);
+
+        $next = $this->runningStep(app(WorkOrderService::class)->createBatch(
+            WorkOrder::factory()->create(['line_id' => $this->workOrder->line_id]), 5,
+        ));
+        app(WorkstationStateMachine::class)->transition($this->machine, WorkstationState::RUNNING);
+
+        $this->assertSame([$next->id], BatchStepTimeEntry::open()->pluck('batch_step_id')->all());
+    }
+
+    public function test_a_step_completed_by_a_machine_message_ends_its_time(): void
+    {
+        $step = $this->runningStep();
+        $this->clockOnAndStartMachine($step);
+
+        $connection = MachineConnection::create(['name' => 'Line PLC', 'protocol' => 'mqtt', 'is_active' => true]);
+        $topic = MachineTopic::create(['machine_connection_id' => $connection->id, 'topic_pattern' => 'plc', 'is_active' => true]);
+        $mapping = TopicMapping::create(['machine_topic_id' => $topic->id, 'action_type' => TopicMapping::ACTION_UPDATE_BATCH_STEP,
+            'field_path' => '$.status', 'is_active' => true, 'action_params' => ['step_id_path' => '$.step']]);
+        $result = app(ActionExecutor::class)->executeSingle($mapping, ['step' => $step->id, 'status' => 'done']);
+
+        $this->assertSame('ok', $result['status'], (string) $result['message']);
+        $this->assertSame(BatchStep::STATUS_DONE, $step->fresh()->status);
+        $this->assertTimeEnded($step, null);
     }
 }
