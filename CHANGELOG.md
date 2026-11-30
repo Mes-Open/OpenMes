@@ -308,10 +308,19 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
 - **User administration no longer gives more rights than the editor has.** Someone who is
   not an administrator but can open Admin → Users could give any role or quality
   permission, and change an account with more rights than their own. They can now give
-  only roles and permissions they hold themselves, and edit, delete or unlink only
-  accounts with no more rights than theirs. Only an administrator can give the Admin
-  role, change an administrator's account or change their own role. The form lists only
-  the roles and permissions that can be given. Administrators see no difference.
+  only roles and permissions they hold themselves, and edit, delete, unlink or restore
+  from Trash only accounts with no more rights than theirs:
+  - a role counts by itself, not only its permissions, because much of the application
+    checks it by name. A supervisor can also give the Operator role;
+  - someone limited to their own lines can't change an account assigned to other lines,
+    or create or move a workstation login to a line that isn't theirs;
+  - *Quality disposition* includes the inspector right;
+  - only an administrator can give the Admin role, change an administrator's account, or
+    change their own role or account type, or give themselves a quality permission.
+    Saving their own account keeps every role they hold.
+
+  The form lists only the roles and permissions that can be given, and shows why an
+  account type or permission was refused. Administrators see no difference.
 - **Workstation routing works across lines on the operator screens.** With routing on,
   the queue of a workstation listed orders of another line whose steps run there, but
   the execution panel ("Could not load this work order"), the order page, creating a
