@@ -5872,7 +5872,7 @@
     "Price currency": "Price currency",
     "Minimum stock level": "Minimum stock level",
     "Stock quantity": "Stock quantity",
-    "Sets the material's global quantity; per-warehouse balances come from warehouse stock.": "Sets the material's global quantity; per-warehouse balances come from warehouse stock.",
+    "The material's total, including what running batches have taken; their share is left out of the available stock. Per-warehouse balances come from warehouse stock.": "The material's total, including what running batches have taken; their share is left out of the available stock. Per-warehouse balances come from warehouse stock.",
     "Supplier name": "Supplier name",
     "Supplier code": "Supplier code",
     "Tracking type": "Tracking type",
@@ -6255,7 +6255,7 @@
     "Delivery reference": "Delivery reference",
     "Record receipt": "Record receipt",
     "Stock balance": "Stock balance",
-    "Recorded stock balance": "Recorded stock balance",
+    "On hand, including active batches": "On hand, including active batches",
     "Available for production": "Available for production",
     "Negative balance: production was recorded without enough stock. Check missing receipts; the balance is not a physical quantity.": "Negative balance: production was recorded without enough stock. Check missing receipts; the balance is not a physical quantity.",
     "A lot record alone does not receive stock. Record each delivery once; do not repeat receipts already booked by an integration or warehouse document.": "A lot record alone does not receive stock. Record each delivery once; do not repeat receipts already booked by an integration or warehouse document.",
@@ -8064,5 +8064,7 @@
     "This shift does not run on the work order's line.": "This shift does not run on the work order's line.",
     "You cannot give this role: it has rights you do not have, or the account is your own.": "You cannot give this role: it has rights you do not have, or the account is your own.",
     "You cannot grant a permission you do not have.": "You cannot grant a permission you do not have.",
-    "This account has rights you do not have. Only an administrator can change it.": "This account has rights you do not have. Only an administrator can change it."
+    "This account has rights you do not have. Only an administrator can change it.": "This account has rights you do not have. Only an administrator can change it.",
+    "You cannot change the type of your own account.": "You cannot change the type of your own account.",
+    "You cannot choose a workstation on a line you are not assigned to.": "You cannot choose a workstation on a line you are not assigned to."
 }

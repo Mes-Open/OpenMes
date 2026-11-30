@@ -3,6 +3,7 @@
 namespace App\Services\Warehouse;
 
 use App\Models\Material;
+use App\Models\MaterialAllocation;
 use App\Models\StockMovement;
 use App\Models\WarehouseStock;
 use App\Services\Material\StockMovementService;
@@ -17,6 +18,10 @@ use Illuminate\Support\Facades\DB;
  * ERP lot list) must re-derive the global figure, or the two drift apart and an
  * issue posted later drives the global quantity negative while the warehouse
  * still shows stock.
+ *
+ * A warehouse balance still holds the material running batches have taken until
+ * their consumption is booked, while the global quantity does not, so what they
+ * have taken and not yet booked is left out.
  *
  * The difference is booked as an `adjustment` in the stock_movements ledger
  * rather than written silently, so the jump has an audit trail.
@@ -37,13 +42,7 @@ class MaterialStockReconciler
                 return;
             }
 
-            // Bulk rows only: lot rows are a breakdown of the same stock.
-            $total = round((float) WarehouseStock::query()
-                ->where('material_id', $materialId)
-                ->whereNull('material_lot_id')
-                ->sum('quantity'), 3);
-
-            $delta = round($total - (float) $material->stock_quantity, 3);
+            $delta = round($this->stockFromWarehouses($materialId) - (float) $material->stock_quantity, 3);
 
             if (abs($delta) < 0.001) {
                 $material->update(['last_stock_sync_at' => now()]);
@@ -61,6 +60,28 @@ class MaterialStockReconciler
 
             $material->update(['last_stock_sync_at' => now()]);
         });
+    }
+
+    /**
+     * The warehouse total less what running batches have taken and not yet
+     * booked. Using more than was taken lowers the warehouse total by the excess
+     * as well; there is nothing left to leave out then, so it never goes below 0.
+     *
+     * One statement on purpose. Booking consumption changes a balance and the
+     * allocation together, without locking the material: read one after the
+     * other, the two sums could come from before and after it.
+     */
+    private function stockFromWarehouses(int $materialId): float
+    {
+        $sums = Material::whereKey($materialId)
+            // Bulk rows only: lot rows are a breakdown of the same stock.
+            ->selectSub(WarehouseStock::where('material_id', $materialId)->whereNull('material_lot_id')
+                ->selectRaw('COALESCE(SUM(quantity), 0)'), 'balance')
+            ->selectSub(MaterialAllocation::heldByRunningBatches()->where('material_id', $materialId)
+                ->selectRaw('COALESCE(SUM(CASE WHEN allocated_qty > location_deducted_qty THEN allocated_qty - location_deducted_qty ELSE 0 END), 0)'), 'unbooked')
+            ->toBase()->first();
+
+        return round((float) $sums->balance - (float) $sums->unbooked, 3);
     }
 
     /** @param  iterable<int>  $materialIds */

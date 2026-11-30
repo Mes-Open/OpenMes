@@ -261,8 +261,8 @@ export default function MaterialShow({ material, lots = [], recentMovements = []
                         <h3 className="text-lg font-semibold mb-4">{__('Stock balance')}</h3>
                         <dl className="space-y-2">
                             <div className="flex justify-between text-sm">
-                                <dt className="text-om-muted">{__('Recorded stock balance')}</dt>
-                                <dd className="font-mono">{fmt(material.stock_quantity)} {material.unit_of_measure}</dd>
+                                <dt className="text-om-muted">{__('On hand, including active batches')}</dt>
+                                <dd className="font-mono">{fmt(material.on_hand_quantity)} {material.unit_of_measure}</dd>
                             </div>
                             <div className="flex justify-between text-sm">
                                 <dt className="text-om-muted">{__('Reserved by active batches')}</dt>
@@ -284,7 +284,7 @@ export default function MaterialShow({ material, lots = [], recentMovements = []
                                 <div className="flex justify-between text-xs text-om-faint">
                                     <dt>{__('Stock value')}</dt>
                                     <dd className="font-mono">
-                                        {formatMoney(material.stock_quantity * material.unit_price, material.price_currency)}
+                                        {formatMoney(material.on_hand_quantity * material.unit_price, material.price_currency)}
                                     </dd>
                                 </div>
                             )}

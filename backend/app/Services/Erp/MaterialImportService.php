@@ -162,6 +162,12 @@ class MaterialImportService
             if ($existing) {
                 // An update never changes the code — it is what everything else
                 // (lots, BOM lines, ERP references) points at.
+                if (isset($attributes['stock_quantity'])) {
+                    // processRows runs each row in a transaction. Read again
+                    // under the lock, or an unchanged-looking figure is not saved.
+                    $existing = Material::whereKey($existing->getKey())->lockForUpdate()->firstOrFail();
+                    $attributes['stock_quantity'] = $existing->stockFromImport($attributes['stock_quantity']);
+                }
                 $existing->update($attributes);
 
                 return $this->updated();
