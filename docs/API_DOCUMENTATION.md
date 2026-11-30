@@ -2705,8 +2705,8 @@ taken:
 - **`stock_quantity` in material imports:** both.
 
 `GET /erp/stock` can therefore return less than you sent. That is not a failed sync, so
-don't correct the ERP to match. A reopened order counts only from when it was last
-finished. If you send a physical count, or your ERP hears of consumption earlier, add back
+don't correct the ERP to match. For a finished order that was reopened, only batches that
+end after that are left out. If you send a physical count, or your ERP hears of consumption earlier, add back
 what open orders have used. See the
 [warehouse and ERP rollout guide](warehouse-erp-rollout.md).
 

@@ -31,8 +31,8 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
   - `stock_quantity` in material imports left out running batches, but not the finished
     batches of an open order.
 
-  All of this is now left out until the order is finished, cancelled or rejected. If an
-  order is reopened, only what it uses from then on is left out. Usage booked without
+  All of this is now left out until the order is finished, cancelled or rejected. If a
+  finished order is reopened, only batches that end after that are left out. Usage booked without
   picking lots also stays off a warehouse total that a lot list rebuilds, and a lot that
   had run out can be picked again once the ERP reports stock on it. Send the
   ERP's figures as they are. A physical count has to include what open orders have used

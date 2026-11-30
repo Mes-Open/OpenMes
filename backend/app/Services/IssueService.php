@@ -162,8 +162,9 @@ class IssueService
                 ->each(fn (int $id) => $this->checkAndUnblockWorkOrder($id));
         }
 
-        // Its own order too, which may have moved to another line since.
-        if ($issue->blocks_work_order && $issue->work_order_id) {
+        // Its own order too, which may have moved to another line since. A module
+        // may hide it from this person: that must not keep the line stopped.
+        if ($issue->blocks_work_order && $issue->workOrder()->exists()) {
             $this->checkAndUnblockWorkOrder($issue->work_order_id);
         }
     }

@@ -142,6 +142,21 @@ class ManagedIssueReportTest extends TestCase
         $this->assertSame(WorkOrder::STATUS_IN_PROGRESS, $this->order->fresh()->status);
     }
 
+    public function test_a_hidden_order_does_not_keep_the_line_stopped(): void
+    {
+        $this->actingAs($this->admin)->post('/admin/issues', $this->blockPayload());
+        $issue = Issue::sole();
+        // As a module does when the order has moved to another plant.
+        WorkOrder::addGlobalScope('hidden', fn ($query) => $query->whereKeyNot($this->order->id));
+
+        try {
+            $this->post("/admin/issues/{$issue->id}/resolve")->assertSessionHas('success');
+            $this->assertNotNull(ProductionDowntime::sole()->ended_at);
+        } finally {
+            WorkOrder::clearBootedModels();
+        }
+    }
+
     public function test_resolving_a_line_block_ends_the_stop_and_releases_the_line(): void
     {
         $sibling = WorkOrder::factory()->create(['line_id' => $this->order->line_id, 'status' => WorkOrder::STATUS_PENDING]);

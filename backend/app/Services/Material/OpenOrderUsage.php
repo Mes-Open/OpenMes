@@ -19,8 +19,8 @@ use Illuminate\Database\Eloquent\Builder;
  * is also off a warehouse's balance, which only happens when the consumption is
  * booked.
  *
- * A reopened order counts from when it was last finished: the ERP knows what it
- * had used by then.
+ * When a finished order is reopened, only batches that end after that count:
+ * the ERP knows about the others.
  *
  * Read these with the row the result is written to locked, so nothing is taken
  * or booked between the two.
