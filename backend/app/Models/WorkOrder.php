@@ -162,6 +162,9 @@ class WorkOrder extends Model
     /** Terminal statuses - no further transitions */
     const TERMINAL_STATUSES = [self::STATUS_DONE, self::STATUS_REJECTED, self::STATUS_CANCELLED];
 
+    /** Closed without being finished. Nothing more is made until the order is reopened. */
+    const CALLED_OFF_STATUSES = [self::STATUS_REJECTED, self::STATUS_CANCELLED];
+
     /**
      * Statuses a blocking issue may move to BLOCKED. A PAUSED or CHANGE_HOLD
      * order is already stopped and resumes through WorkOrderStopService, which

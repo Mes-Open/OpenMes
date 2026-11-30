@@ -1,0 +1,440 @@
+<?php
+
+namespace Tests\Feature\Material;
+
+use App\Models\AllocationLotPick;
+use App\Models\Batch;
+use App\Models\BatchStep;
+use App\Models\BatchStepLotConsumption;
+use App\Models\Material;
+use App\Models\MaterialAllocation;
+use App\Models\MaterialLot;
+use App\Models\MaterialType;
+use App\Models\User;
+use App\Models\Warehouse;
+use App\Models\WarehouseStock;
+use App\Models\WorkOrder;
+use App\Services\Connectivity\ActionExecutor;
+use App\Services\Material\MaterialAllocationService;
+use App\Services\WorkOrder\BatchService;
+use App\Services\WorkOrder\WorkOrderService;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
+use PHPUnit\Framework\Attributes\DataProvider;
+use Tests\TestCase;
+
+/**
+ * Calling off an order puts back what its unfinished batches have not used, and
+ * reopening it takes exactly that again.
+ */
+class CalledOffOrderMaterialTest extends TestCase
+{
+    use RefreshDatabase;
+
+    private MaterialAllocationService $allocations;
+
+    private User $admin;
+
+    private Material $steel;
+
+    private WorkOrder $order;
+
+    private Batch $batch;
+
+    private BatchStep $step;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->seed(\Database\Seeders\RolesAndPermissionsSeeder::class);
+        $this->allocations = app(MaterialAllocationService::class);
+        $this->admin = User::factory()->create();
+        $this->admin->assignRole('Admin');
+        $this->steel = Material::factory()->create([
+            'material_type_id' => MaterialType::factory()->create()->id,
+            'stock_quantity' => 10, 'reserved_quantity' => 0, 'unit_price' => 5,
+        ]);
+        // One kilogram a piece: the batch of four takes 4 of the 10 kg.
+        $this->order = WorkOrder::factory()->create([
+            'planned_qty' => 4, 'status' => WorkOrder::STATUS_IN_PROGRESS, 'planned_start_at' => null,
+            'process_snapshot' => ['bom' => [[
+                'material_id' => $this->steel->id, 'quantity_per_unit' => 1, 'scrap_percentage' => 0, 'consumed_at' => 'start',
+            ]]],
+        ]);
+        $this->batch = Batch::factory()->create([
+            'work_order_id' => $this->order->id, 'target_qty' => 4, 'produced_qty' => 0, 'status' => Batch::STATUS_IN_PROGRESS,
+        ]);
+        $this->step = BatchStep::factory()->create([
+            'batch_id' => $this->batch->id, 'step_number' => 1, 'status' => BatchStep::STATUS_IN_PROGRESS,
+            'workstation_id' => null, 'started_at' => now(), 'passed_qty' => 0, 'scrap_qty' => 0,
+        ]);
+    }
+
+    private function setting(string $key, mixed $value): void
+    {
+        DB::table('system_settings')->updateOrInsert(['key' => $key], ['value' => json_encode($value)]);
+    }
+
+    private function allocate(array $picks = []): MaterialAllocation
+    {
+        $this->allocations->allocateForBatch($this->batch, $this->admin, $picks, $this->step->id);
+
+        return $this->allocation();
+    }
+
+    private function allocation(): MaterialAllocation
+    {
+        return MaterialAllocation::where('batch_id', $this->batch->id)->sole();
+    }
+
+    private function send(string $action, int $status = 200): \Illuminate\Testing\TestResponse
+    {
+        return $this->actingAs($this->admin, 'sanctum')
+            ->postJson("/api/v1/work-orders/{$this->order->id}/{$action}")->assertStatus($status);
+    }
+
+    private function assertStock(float $available, float $reserved): void
+    {
+        $steel = $this->steel->fresh();
+        $this->assertEqualsWithDelta($available, (float) $steel->stock_quantity, 0.0001, 'available');
+        $this->assertEqualsWithDelta($reserved, (float) $steel->reserved_quantity, 0.0001, 'reserved');
+    }
+
+    private function lot(string $number, float $quantity, string $expires): MaterialLot
+    {
+        return MaterialLot::factory()->create([
+            'material_id' => $this->steel->id, 'lot_number' => $number, 'status' => MaterialLot::STATUS_RELEASED,
+            'quantity_received' => $quantity, 'quantity_available' => $quantity, 'expiry_date' => $expires,
+        ]);
+    }
+
+    /** @return array<string, float> what is left in each lot */
+    private function lots(): array
+    {
+        return MaterialLot::orderBy('lot_number')->get()->mapWithKeys(fn ($l) => [$l->lot_number => (float) $l->quantity_available])->all();
+    }
+
+    /** @return array<string, float> what the allocation has picked from each lot */
+    private function picks(): array
+    {
+        return AllocationLotPick::with('lot')->get()->sortBy('lot.lot_number')
+            ->mapWithKeys(fn ($p) => [$p->lot->lot_number => (float) $p->picked_qty])->all();
+    }
+
+    public function test_cancelling_through_the_api_puts_back_only_what_was_not_used(): void
+    {
+        $this->allocations->recordConsumption($this->allocate(), 2, 1);
+        $this->assertStock(available: 6, reserved: 4);
+
+        $this->send('cancel');
+
+        $this->assertStock(available: 7, reserved: 0);
+        $allocation = $this->allocation();
+        $this->assertSame(MaterialAllocation::STATUS_CONSUMED, $allocation->status);
+        $this->assertEqualsWithDelta(2, (float) $allocation->consumed_qty, 0.0001);
+        $this->assertEqualsWithDelta(1, (float) $allocation->scrap_qty, 0.0001);
+        $this->assertEqualsWithDelta(1, (float) $allocation->returned_qty, 0.0001);
+        $this->assertEqualsWithDelta(5, (float) $allocation->unit_price_snapshot, 0.0001);
+
+        // Settled: nothing more can be recorded, also from a screen opened before.
+        $this->expectException(\DomainException::class);
+        $this->allocations->recordConsumption($allocation->setAttribute('status', MaterialAllocation::STATUS_ALLOCATED), 4);
+    }
+
+    public function test_everything_goes_back_when_nothing_was_used(): void
+    {
+        $this->allocate();
+        $this->send('cancel');
+
+        $this->assertStock(available: 10, reserved: 0);
+        $allocation = $this->allocation();
+        $this->assertSame(MaterialAllocation::STATUS_RETURNED, $allocation->status);
+        $this->assertEqualsWithDelta(4, (float) $allocation->returned_qty, 0.0001);
+        $this->assertNull($allocation->consumed_at);
+        // The batch stays as it was: the order can be reopened.
+        $this->assertSame(Batch::STATUS_IN_PROGRESS, $this->batch->fresh()->status);
+    }
+
+    public static function waysToCallOff(): array
+    {
+        return [
+            'admin panel' => [fn (self $t) => $t->actingAs($t->admin)->post(route('admin.work-orders.cancel', $t->order))->assertSessionHas('success')],
+            'supervisor panel' => [function (self $t) {
+                $supervisor = User::factory()->create(['force_password_change' => false]);
+                $supervisor->assignRole('Supervisor');
+                $supervisor->lines()->attach($t->order->line_id);
+                $t->actingAs($supervisor)->post(route('supervisor.work-orders.cancel', $t->order))->assertSessionHas('success');
+            }],
+            'bulk action' => [fn (self $t) => WorkOrderService::applyBulkTransition([$t->order->id], 'cancel')],
+            'shared transition, also used for ERP and change requests' => [fn (self $t) => $t->assertTrue(WorkOrderService::applyTransition($t->order, 'cancel')['ok'])],
+            'machine message rejecting it' => [fn (self $t) => (new \ReflectionMethod(ActionExecutor::class, 'setWorkOrderStatus'))
+                ->invoke(app(ActionExecutor::class), ['order_id' => $t->order->id, 'status' => 'REJECTED'], [], null)],
+        ];
+    }
+
+    #[DataProvider('waysToCallOff')]
+    public function test_every_way_of_calling_an_order_off_puts_its_material_back(\Closure $callOff): void
+    {
+        $this->allocations->recordConsumption($this->allocate(), 3);
+        $callOff($this);
+
+        $this->assertContains($this->order->fresh()->status, WorkOrder::CALLED_OFF_STATUSES);
+        $this->assertStock(available: 7, reserved: 0);
+    }
+
+    public function test_without_a_record_the_pieces_its_step_has_dealt_with_count_as_used(): void
+    {
+        $this->allocate();
+        $this->step->update(['passed_qty' => 2, 'scrap_qty' => 1]);
+
+        $this->send('cancel');
+
+        $this->assertStock(available: 7, reserved: 0);
+        $this->assertEqualsWithDelta(3, (float) $this->allocation()->consumed_qty, 0.0001);
+
+        // Only worked out, not recorded: the batch starts over with it when reopened.
+        $this->send('reopen');
+        $this->assertStock(available: 6, reserved: 4);
+        $this->assertEqualsWithDelta(0, (float) $this->allocation()->consumed_qty, 0.0001);
+        $this->assertNull($this->allocation()->unit_price_snapshot);
+    }
+
+    public function test_material_already_handed_back_does_not_count_as_used(): void
+    {
+        $this->allocations->returnQuantity($this->allocate(), 2, $this->admin);
+        $this->step->update(['passed_qty' => 2]);
+
+        $this->send('cancel');
+
+        // Two pieces used 2 kg, and the other 2 kg had gone back before.
+        $this->assertStock(available: 8, reserved: 0);
+        $this->assertEqualsWithDelta(2, (float) $this->allocation()->consumed_qty, 0.0001);
+        $this->assertEqualsWithDelta(2, (float) $this->allocation()->returned_qty, 0.0001);
+    }
+
+    public function test_finished_and_cancelled_batches_are_left_alone(): void
+    {
+        $this->allocate();
+        $this->allocations->consumeForBatch($this->batch);
+        $this->batch->update(['status' => Batch::STATUS_DONE]);
+
+        $this->send('cancel');
+        $this->assertStock(available: 6, reserved: 0);
+        $this->assertNull($this->allocation()->released_qty);
+
+        $this->send('reopen');
+        $this->assertStock(available: 6, reserved: 0);
+        $this->assertSame(MaterialAllocation::STATUS_CONSUMED, $this->allocation()->status);
+    }
+
+    public function test_reopening_takes_the_same_material_again_and_the_batch_uses_it_once(): void
+    {
+        $this->allocations->recordConsumption($this->allocate(), 3);
+
+        // As often as it happens.
+        foreach ([1, 2] as $time) {
+            $this->send('cancel');
+            $this->assertStock(available: 7, reserved: 0);
+
+            $this->send('reopen');
+            $this->assertStock(available: 6, reserved: 4);
+        }
+
+        $allocation = $this->allocation();
+        $this->assertSame(MaterialAllocation::STATUS_ALLOCATED, $allocation->status);
+        $this->assertEqualsWithDelta(3, (float) $allocation->consumed_qty, 0.0001);
+        $this->assertEqualsWithDelta(0, (float) $allocation->returned_qty, 0.0001);
+        $this->assertNull($allocation->released_qty);
+        $this->assertNull($allocation->consumed_at);
+
+        $this->allocations->consumeForBatch($this->batch);
+        $this->assertStock(available: 7, reserved: 0);
+        $this->assertEqualsWithDelta(3, (float) $this->allocation()->consumed_qty, 0.0001);
+    }
+
+    public function test_reopening_is_refused_when_the_material_has_gone_and_negative_stock_is_blocked(): void
+    {
+        $this->allocate();
+        $this->send('cancel');
+        $this->steel->update(['stock_quantity' => 3]);
+        $this->setting('block_negative_stock', true);
+
+        $this->assertStringContainsString($this->steel->name, $this->send('reopen', 422)->json('message'));
+
+        $this->assertSame(WorkOrder::STATUS_CANCELLED, $this->order->fresh()->status);
+        $this->assertSame(MaterialAllocation::STATUS_RETURNED, $this->allocation()->status);
+        $this->assertStock(available: 3, reserved: 0);
+
+        // Not blocked: stock goes below zero, as it does when a batch starts.
+        $this->setting('block_negative_stock', false);
+        $this->send('reopen');
+        $this->assertStock(available: -1, reserved: 4);
+    }
+
+    public function test_a_bulk_reopen_goes_on_past_an_order_whose_material_has_gone(): void
+    {
+        $this->allocate();
+        $this->send('cancel');
+        $this->steel->update(['stock_quantity' => 3]);
+        $this->setting('block_negative_stock', true);
+        $other = WorkOrder::factory()->create(['status' => WorkOrder::STATUS_CANCELLED, 'planned_start_at' => null]);
+        // Saving the status sends webhooks, so it must not happen for the refused one.
+        $saved = [];
+        WorkOrder::updated(function (WorkOrder $order) use (&$saved) {
+            $saved[] = $order->id;
+        });
+
+        $message = WorkOrderService::applyBulkTransition([$this->order->id, $other->id], 'reopen');
+
+        $this->assertSame(WorkOrder::STATUS_CANCELLED, $this->order->fresh()->status);
+        $this->assertSame(WorkOrder::STATUS_IN_PROGRESS, $other->fresh()->status);
+        $this->assertSame([$other->id], $saved);
+        $this->assertStringContainsString('1 work order(s) reopened.', $message);
+        $this->assertStringContainsString($this->order->order_no.': ', $message);
+        $this->assertStringNotContainsString('skipped', $message);
+        $this->assertStock(available: 3, reserved: 0);
+    }
+
+    public function test_the_location_balance_matches_what_was_used(): void
+    {
+        $store = Warehouse::create(['code' => 'RAW', 'name' => 'Raw', 'kind' => Warehouse::KIND_RAW_MATERIAL, 'is_default' => true, 'is_active' => true]);
+        $balance = WarehouseStock::create(['warehouse_id' => $store->id, 'material_id' => $this->steel->id, 'quantity' => 10]);
+        $this->allocate();
+        $this->step->update(['passed_qty' => 3]);
+
+        $this->send('cancel');
+        $this->assertEqualsWithDelta(7, (float) $balance->fresh()->quantity, 0.001);
+        $this->assertStock(available: 7, reserved: 0);
+
+        $this->send('reopen');
+        $this->allocations->consumeForBatch($this->batch);
+        $this->assertEqualsWithDelta(6, (float) $balance->fresh()->quantity, 0.001);
+        $this->assertStock(available: 6, reserved: 0);
+    }
+
+    public function test_each_lot_keeps_its_share_of_what_was_used_and_stays_traceable(): void
+    {
+        $this->setting('lot_tracking_enabled', true);
+        $this->lot('A', 1, '2027-01-01');
+        $this->lot('B', 9, '2027-06-01');
+        $this->allocate();
+        $this->assertSame(['A' => 1.0, 'B' => 3.0], $this->picks());
+        $this->allocations->recordConsumption($this->allocation(), 2);
+
+        $this->send('cancel');
+
+        $this->assertSame(['A' => 0.5, 'B' => 1.5], $this->picks());
+        $this->assertSame(['A' => 0.5, 'B' => 7.5], $this->lots());
+        $this->assertSame(MaterialLot::STATUS_RELEASED, MaterialLot::firstWhere('lot_number', 'A')->status);
+        $this->assertEqualsWithDelta(2, (float) BatchStepLotConsumption::sum('quantity_consumed'), 0.0001);
+
+        $this->send('reopen');
+        $this->assertSame(['A' => 1.0, 'B' => 3.0], $this->picks());
+        $this->assertSame(['A' => 0.0, 'B' => 6.0], $this->lots());
+        $this->assertSame(0, BatchStepLotConsumption::count());
+
+        // Written once, when the batch ends.
+        $this->allocations->consumeForBatch($this->batch);
+        $this->assertSame(2, BatchStepLotConsumption::count());
+    }
+
+    public function test_reopening_prefers_the_lots_the_operator_chose_and_tops_up_from_others(): void
+    {
+        $this->setting('lot_tracking_enabled', true);
+        $this->lot('A', 5, '2027-01-01');
+        $chosen = $this->lot('B', 5, '2027-06-01');
+        $this->allocate([$this->steel->id => [['material_lot_id' => $chosen->id, 'picked_qty' => 4]]]);
+
+        $this->send('cancel');
+        $this->assertSame([], $this->picks());
+        $this->assertSame(['A' => 5.0, 'B' => 5.0], $this->lots());
+
+        // A expires first, but the operator had picked B.
+        $this->send('reopen');
+        $this->assertSame(['B' => 4.0], $this->picks());
+        $this->assertSame(AllocationLotPick::STRATEGY_MANUAL, AllocationLotPick::sole()->picking_strategy);
+
+        // Meanwhile another batch used most of B.
+        $this->send('cancel');
+        $chosen->update(['quantity_available' => 1]);
+        $this->send('reopen');
+        $this->assertSame(['A' => 3.0, 'B' => 1.0], $this->picks());
+        $this->assertSame(['A' => 2.0, 'B' => 0.0], $this->lots());
+
+        // And now no lots are left to cover it, so nothing changes.
+        $this->send('cancel');
+        MaterialLot::query()->update(['status' => MaterialLot::STATUS_QUARANTINE]);
+        $this->send('reopen', 422);
+        $this->assertSame(WorkOrder::STATUS_CANCELLED, $this->order->fresh()->status);
+        $this->assertStock(available: 10, reserved: 0);
+        $this->assertSame([], $this->picks());
+    }
+
+    public function test_genealogy_people_recorded_stays_when_the_order_is_reopened(): void
+    {
+        $this->setting('lot_tracking_enabled', true);
+        $lot = $this->lot('A', 10, '2027-01-01');
+        $this->allocations->recordConsumption($this->allocate(), 2);
+        $own = BatchStepLotConsumption::create([
+            'batch_step_id' => $this->step->id, 'material_lot_id' => $lot->id,
+            'quantity_consumed' => 1, 'consumed_at' => now(), 'recorded_by_id' => $this->admin->id,
+        ]);
+
+        $this->send('cancel');
+        $this->assertSame(2, BatchStepLotConsumption::count());
+
+        $this->send('reopen');
+        $this->assertSame([$own->id], BatchStepLotConsumption::pluck('id')->all());
+    }
+
+    public function test_no_step_runs_on_a_called_off_order_until_it_is_reopened(): void
+    {
+        $this->allocate();
+        $next = BatchStep::factory()->create(['batch_id' => $this->batch->id, 'step_number' => 2, 'status' => BatchStep::STATUS_PENDING, 'workstation_id' => null, 'is_optional' => true]);
+        $steps = app(BatchService::class);
+
+        foreach (WorkOrder::CALLED_OFF_STATUSES as $status) {
+            $this->order->update(['status' => $status]);
+
+            foreach ([
+                fn () => $steps->completeStep($this->step, $this->admin),
+                fn () => $steps->startStep($next, $this->admin),
+                fn () => $steps->skipStep($next, $this->admin),
+                fn () => $steps->chooseVariant($next, $this->admin),
+            ] as $attempt) {
+                try {
+                    $attempt();
+                    $this->fail('A step changed on a called-off order.');
+                } catch (\DomainException $e) {
+                    $this->assertSame(__('Production is stopped for this work order.'), $e->getMessage());
+                }
+            }
+            $this->assertSame($status, $this->order->fresh()->status);
+        }
+
+        $this->send('reopen');
+        $steps->completeStep($this->step, $this->admin);
+        $this->assertSame(BatchStep::STATUS_DONE, $this->step->fresh()->status);
+    }
+
+    public function test_a_cancelled_batch_stands_still_while_its_order_goes_on(): void
+    {
+        $this->batch->update(['status' => Batch::STATUS_CANCELLED]);
+
+        $this->expectExceptionMessage(__('Production is stopped for this work order.'));
+        app(BatchService::class)->completeStep($this->step, $this->admin);
+    }
+
+    public function test_only_people_who_may_change_the_order_can_cancel_it(): void
+    {
+        $this->allocate();
+        $this->postJson("/api/v1/work-orders/{$this->order->id}/cancel")->assertUnauthorized();
+
+        $operator = User::factory()->create();
+        $operator->assignRole('Operator');
+        $this->actingAs($operator, 'sanctum')->postJson("/api/v1/work-orders/{$this->order->id}/cancel")->assertForbidden();
+
+        $this->assertStock(available: 6, reserved: 4);
+        $this->assertSame(WorkOrder::STATUS_IN_PROGRESS, $this->order->fresh()->status);
+    }
+}

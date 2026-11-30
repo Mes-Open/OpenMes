@@ -56,6 +56,20 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
 - **Pages with one centred column have their margins back.** On screens no wider than the
   column, many pages (for example *Net requirements*, the reports and most forms)
   ran right up to the edges. Lists still use the full width.
+- **Cancelling or rejecting an order returns its unused material.** Only its status
+  changed before, so the material its unfinished batches had taken stayed off stock and
+  reserved. Now what they have used is kept, and the rest goes back to stock and its lots.
+  It works the same from the panel, bulk actions, the API, the ERP and machine messages.
+  - Recorded usage is kept as it is. Without a record, material counts as used for the
+    pieces that its step has passed on or scrapped.
+  - Reopening the order takes the returned material again, from the same lots where
+    possible. It is refused when there is not enough material and negative stock is
+    blocked, or when the released lots cannot cover it.
+  - No step of a cancelled or rejected order, or of a cancelled batch, can be started,
+    finished or skipped. When whole batches move between steps, this used to work and put
+    a cancelled order back in progress.
+  - Usage can no longer be recorded on material that has just been settled.
+  - Orders cancelled before this version are not changed.
 
 ## [0.30.0] - 2026-11-30
 

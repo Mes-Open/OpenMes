@@ -2157,6 +2157,12 @@ Content-Type: application/json
 `reason` is optional (max 1000 characters); for a pending order it is kept on the
 order, for a running one it is the change request's reason.
 
+When a running order is cancelled, OpenMES keeps what its unfinished batches have used
+and returns the rest to stock (see [Cancelling and reopening](admin-guide.md#cancelling-and-reopening)).
+What it used is in the order's `consumption` section (`?include=consumption`). No release document is created
+for a cancelled order, so book that usage in the ERP before its next stock sync:
+OpenMES takes the ERP's figure as it is, and would otherwise bring the used material back.
+
 ```json
 // 200 — not started, cancelled at once
 { "data": { "result": "cancelled", "work_order": { "id": 812, "order_no": "WO/2026/001", "status": "CANCELLED" } } }

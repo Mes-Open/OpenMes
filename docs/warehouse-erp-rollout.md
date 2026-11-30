@@ -191,12 +191,17 @@ Order matters: an item must exist before a lot or a balance can reference it.
    what was picked from it, and `stock_quantity` in a material import both. If your ERP
    hears of consumption earlier, or you enter a physical count, add back what open
    orders have used before importing. Sync balances only once the ERP has booked the
-   release documents of finished orders: OpenMES no longer leaves those out. If an order
-   is reopened, OpenMES leaves out only batches that end after that. Reopening creates no
-   second release document, so book that usage in the ERP yourself, from the order's
-   `consumption` section (`GET /erp/work-orders/{id}?include=consumption`). If a batch was
-   still open when the order was finished, all of its usage is left out, also what the
-   release document already covered. Correct that in the ERP before the next sync.
+   release documents of finished orders: OpenMES no longer leaves those out.
+
+   Some usage gets no release document. Book it in the ERP yourself, from the order's
+   `consumption` section (`GET /erp/work-orders/{id}?include=consumption`):
+   - **Cancelled and rejected orders:** OpenMES no longer leaves out what they used. If
+     you reopen one, reverse that booking first: its release document will cover
+     everything.
+   - **Reopened finished orders:** OpenMES leaves out only batches that end after that. If
+     a batch was still open when the order was finished, all of its usage is left out,
+     also what the release document already covered. Correct that in the ERP before the
+     next sync.
 4. **Reconcile.** The global `stock_quantity` a material shows must equal the sum of
    its per-warehouse totals, less what running batches have taken and not yet booked as
    consumed (a warehouse balance only goes down when consumption is booked):

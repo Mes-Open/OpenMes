@@ -31,6 +31,9 @@ class MaterialAllocation extends Model
         'allocated_qty',
         'expected_qty',
         'returned_qty',
+        // What calling off the order put back, to take again if it is reopened.
+        'released_qty',
+        'released_lots',
         'consumed_qty',
         'consumption_recorded',
         // How much of it has already been taken off that location's balance.
@@ -52,6 +55,8 @@ class MaterialAllocation extends Model
             'allocated_qty' => 'decimal:4',
             'expected_qty' => 'decimal:4',
             'returned_qty' => 'decimal:4',
+            'released_qty' => 'decimal:4',
+            'released_lots' => 'array',
             'consumed_qty' => 'decimal:4',
             'consumption_recorded' => 'boolean',
             'location_deducted_qty' => 'decimal:4',
@@ -151,6 +156,12 @@ class MaterialAllocation extends Model
     public function batch(): BelongsTo
     {
         return $this->belongsTo(Batch::class);
+    }
+
+    /** The step that takes it; for material taken at the start, the batch's first step. */
+    public function batchStep(): BelongsTo
+    {
+        return $this->belongsTo(BatchStep::class);
     }
 
     public function material(): BelongsTo

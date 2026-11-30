@@ -6370,6 +6370,8 @@
     "Batch #:batch completed — leftover returned to stock": "Batch #:batch completed — leftover returned to stock",
     "Batch #:batch scrap qty recorded": "Batch #:batch scrap qty recorded",
     "Batch #:batch cancelled — return to stock": "Batch #:batch cancelled — return to stock",
+    "Batch #:batch — order called off, unused material returned to stock": "Batch #:batch — order called off, unused material returned to stock",
+    "Batch #:batch — order reopened, material taken again": "Batch #:batch — order reopened, material taken again",
     "Adjustment on batch #:batch": "Adjustment on batch #:batch",
     "Batch #:batch — unused material returned to stock": "Batch #:batch — unused material returned to stock",
     "Unit completed": "Unit completed",

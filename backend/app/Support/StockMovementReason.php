@@ -21,6 +21,8 @@ final class StockMovementReason
         'Batch #:batch completed — leftover returned to stock' => ['batch'],
         'Batch #:batch scrap qty recorded' => ['batch'],
         'Batch #:batch cancelled — return to stock' => ['batch'],
+        'Batch #:batch — order called off, unused material returned to stock' => ['batch'],
+        'Batch #:batch — order reopened, material taken again' => ['batch'],
         'Adjustment on batch #:batch' => ['batch'],
         'Batch #:batch — unused material returned to stock' => ['batch'],
     ];

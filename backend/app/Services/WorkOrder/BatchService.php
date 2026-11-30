@@ -53,6 +53,7 @@ class BatchService
     {
         return DB::transaction(function () use ($step, $user, $picksByMaterial) {
             $step = $this->lockProductionStep($step);
+            $this->guardCalledOff($step);
             $step->batch->workOrder->assertProductionAvailable();
             if (ProductionFlow::isTransfer() && ($blocker = $step->productionBlocker())) {
                 throw new \DomainException($blocker);
@@ -151,6 +152,7 @@ class BatchService
     {
         return DB::transaction(function () use ($step, $user, $data) {
             $step = $this->lockProductionStep($step);
+            $this->guardCalledOff($step);
             $step->batch->workOrder->assertProductionAvailable();
             if (ProductionFlow::isTransfer() && ($blocker = $step->productionBlocker())) {
                 throw new \DomainException($blocker);
@@ -501,6 +503,7 @@ class BatchService
     {
         return DB::transaction(function () use ($step, $user, $reason) {
             $step = $this->lockProductionStep($step);
+            $this->guardCalledOff($step);
             $step->batch->workOrder->assertProductionAvailable();
             if (ProductionFlow::isTransfer() && ($blocker = $step->productionBlocker())) {
                 throw new \DomainException($blocker);
@@ -559,6 +562,7 @@ class BatchService
     {
         return DB::transaction(function () use ($step, $user) {
             $step = $this->lockProductionStep($step, withVariants: true);
+            $this->guardCalledOff($step);
             $step->batch->workOrder->assertProductionAvailable();
             if (ProductionFlow::isTransfer() && ($blocker = $step->productionBlocker())) {
                 throw new \DomainException($blocker);
@@ -759,6 +763,19 @@ class BatchService
         }
 
         return BatchStep::whereKey($step->getKey())->lockForUpdate()->firstOrFail();
+    }
+
+    /**
+     * A cancelled batch, or one whose order was called off, is at a standstill in
+     * either flow: its material has gone back, and working on it would put the
+     * order back into production without any. Reopening the order takes it again.
+     */
+    private function guardCalledOff(BatchStep $step): void
+    {
+        if ($step->batch->status === Batch::STATUS_CANCELLED
+            || in_array($step->batch->workOrder->status, WorkOrder::CALLED_OFF_STATUSES, true)) {
+            throw new \DomainException(__('Production is stopped for this work order.'));
+        }
     }
 
     private function guardUnprocessedRouting(BatchStep $step): void

@@ -265,6 +265,126 @@ class LotPickingService
         });
     }
 
+    /**
+     * Put back what an allocation did not use, when its order is called off.
+     *
+     * Each lot keeps its share of what was used, in proportion to what was picked
+     * from it. That is how the locations were charged, and a lot that may have
+     * been used stays traceable.
+     *
+     * @return list<array{material_lot_id: int, qty: float, strategy: string}> what went back, for {@see pickAgainForAllocation()}
+     */
+    public function returnUnusedForAllocation(MaterialAllocation $allocation, float $usedQty): array
+    {
+        return DB::transaction(function () use ($allocation, $usedQty) {
+            $picks = $allocation->lotPicks()->with('lot')->orderBy('material_lot_id')->lockForUpdate()->get();
+            $picked = (float) $picks->sum('picked_qty');
+            $toReturn = round($picked - $usedQty, 4);
+            $returned = [];
+
+            if ($toReturn <= self::EPSILON) {
+                return $returned;
+            }
+
+            $remaining = $toReturn;
+
+            foreach ($picks as $index => $pick) {
+                $pickedQty = (float) $pick->picked_qty;
+                // The last one takes the remainder, so rounding cannot leave the sum off.
+                $share = $index === $picks->count() - 1
+                    ? min($pickedQty, $remaining)
+                    : min($pickedQty, round($toReturn * $pickedQty / $picked, 4));
+                $remaining = round($remaining - $share, 4);
+
+                if ($share <= 0) {
+                    continue;
+                }
+
+                if ($pick->lot) {
+                    $pick->lot->increment('quantity_available', $share);
+                    if ($pick->lot->status === MaterialLot::STATUS_CONSUMED) {
+                        $pick->lot->update(['status' => MaterialLot::STATUS_RELEASED]);
+                    }
+                    \App\Sync\CollectionBroadcaster::flush($pick->lot); // increment bypasses model events
+
+                    $returned[] = ['material_lot_id' => $pick->material_lot_id, 'qty' => $share, 'strategy' => $pick->picking_strategy];
+                }
+
+                if ($pickedQty - $share <= self::EPSILON) {
+                    $pick->delete();
+                } else {
+                    $pick->update(['picked_qty' => $pickedQty - $share]);
+                }
+            }
+
+            return $returned;
+        });
+    }
+
+    /**
+     * Pick again what {@see returnUnusedForAllocation()} put back, when the order
+     * is reopened: from the same lots, which the batch may still have beside it,
+     * and from others for whatever those no longer hold.
+     *
+     * @param  list<array{material_lot_id: int, qty: float|int|string, strategy: string}>  $returned
+     *
+     * @throws InsufficientStockException when the released lots cannot cover it.
+     */
+    public function pickAgainForAllocation(MaterialAllocation $allocation, Material $material, array $returned): void
+    {
+        $required = round((float) collect($returned)->sum('qty'), 4);
+
+        if ($required <= self::EPSILON) {
+            return;
+        }
+
+        DB::transaction(function () use ($allocation, $material, $returned, $required) {
+            $strategy = $this->defaultStrategy() === 'manual' ? AllocationLotPick::STRATEGY_FEFO : $this->defaultStrategy();
+            $lots = $this->orderedAvailableLots($material->id, $strategy)->keyBy('id');
+            $available = (float) $lots->sum('quantity_available');
+
+            if ($available + self::EPSILON < $required) {
+                throw new InsufficientStockException($material, $required, $available);
+            }
+
+            $remaining = $required;
+
+            foreach ($returned as $row) {
+                if ($lot = $lots->get($row['material_lot_id'])) {
+                    $remaining -= $this->addToPick($allocation, $lot, min((float) $row['qty'], (float) $lot->quantity_available), $row['strategy']);
+                }
+            }
+
+            foreach ($lots as $lot) {
+                if ($remaining <= self::EPSILON) {
+                    break;
+                }
+                $remaining -= $this->addToPick($allocation, $lot, min($remaining, (float) $lot->quantity_available), $strategy);
+            }
+        });
+    }
+
+    /** Take more from a lot for an allocation that may already have a pick from it. */
+    private function addToPick(MaterialAllocation $allocation, MaterialLot $lot, float $qty, string $strategy): float
+    {
+        if ($qty <= 0) {
+            return 0.0;
+        }
+
+        $pick = $allocation->lotPicks()->firstOrNew(
+            ['material_lot_id' => $lot->id],
+            ['tenant_id' => $allocation->tenant_id, 'picked_qty' => 0, 'picking_strategy' => $strategy],
+        );
+        $pick->picked_qty = (float) $pick->picked_qty + $qty;
+        $pick->save();
+
+        $lot->decrement('quantity_available', $qty);
+        $lot->refresh()->markConsumedIfEmpty();
+        \App\Sync\CollectionBroadcaster::flush($lot); // decrement bypasses model events
+
+        return $qty;
+    }
+
     public function isLotTrackingEnabled(): bool
     {
         try {

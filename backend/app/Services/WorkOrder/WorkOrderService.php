@@ -2,11 +2,13 @@
 
 namespace App\Services\WorkOrder;
 
+use App\Exceptions\InsufficientStockException;
 use App\Models\Batch;
 use App\Models\BatchStep;
 use App\Models\ProcessTemplate;
 use App\Models\ProductType;
 use App\Models\WorkOrder;
+use App\Services\Material\MaterialAllocationService;
 use App\Support\ProductionFlow;
 use App\Support\ProductionRules;
 use Carbon\Carbon;
@@ -110,9 +112,37 @@ class WorkOrderService
      */
     public static function applyTransition(WorkOrder $workOrder, string $action): array
     {
-        return DB::transaction(function () use ($workOrder, $action) {
-            return self::applyTransitionLocked(WorkOrder::whereKey($workOrder->id)->lockForUpdate()->firstOrFail(), $action);
-        });
+        try {
+            return DB::transaction(function () use ($workOrder, $action) {
+                return self::applyTransitionLocked(WorkOrder::whereKey($workOrder->id)->lockForUpdate()->firstOrFail(), $action);
+            });
+        } catch (\DomainException|InsufficientStockException $e) {
+            return ['ok' => false, 'message' => $e->getMessage()];
+        }
+    }
+
+    /**
+     * Save an order's new status and move its material along with it: calling
+     * the order off puts back what its unfinished batches have not used, and
+     * reopening it takes that again. The material goes first: saving the status
+     * tells the outside world (webhooks), so nothing may refuse it after that.
+     *
+     * Call it in a transaction, with the order locked.
+     *
+     * @throws \DomainException|InsufficientStockException when the material cannot follow; the status must then be rolled back.
+     */
+    public static function changeStatus(WorkOrder $workOrder, string $status): void
+    {
+        $wasCalledOff = in_array($workOrder->status, WorkOrder::CALLED_OFF_STATUSES, true);
+        $isCalledOff = in_array($status, WorkOrder::CALLED_OFF_STATUSES, true);
+
+        if ($isCalledOff && ! $wasCalledOff) {
+            app(MaterialAllocationService::class)->releaseForOrder($workOrder);
+        } elseif ($wasCalledOff && ! $isCalledOff) {
+            app(MaterialAllocationService::class)->takeAgainForOrder($workOrder);
+        }
+
+        $workOrder->update(['status' => $status]);
     }
 
     private static function applyTransitionLocked(WorkOrder $workOrder, string $action): array
@@ -130,7 +160,7 @@ class WorkOrderService
             return ['ok' => false, 'message' => $rule['error']];
         }
 
-        $workOrder->update(['status' => $rule['to']]);
+        self::changeStatus($workOrder, $rule['to']);
 
         return ['ok' => true, 'message' => __($rule['success'], ['order' => $workOrder->order_no])];
     }
@@ -140,8 +170,9 @@ class WorkOrderService
      *
      * Orders the transition is illegal for are skipped rather than failing the
      * whole request — a selection spanning mixed statuses is the normal case, and
-     * the caller is told how many were skipped. The whole batch is one
-     * transaction, so a mid-way failure leaves nothing half-applied.
+     * the caller is told how many were skipped. So is an order whose material
+     * cannot follow, and the caller is told why. The whole batch is one
+     * transaction, so any other mid-way failure leaves nothing half-applied.
      *
      * @param  list<int>  $ids
      * @return string the message to flash back
@@ -150,20 +181,32 @@ class WorkOrderService
     {
         $rule = self::transitions()[$action];
 
-        [$total, $applied] = DB::transaction(function () use ($ids, $rule, $action) {
+        [$total, $applied, $refused] = DB::transaction(function () use ($ids, $rule, $action) {
             $orders = WorkOrder::whereIn('id', $ids)->orderBy('id')->lockForUpdate()->get();
             $eligible = $orders->filter(fn (WorkOrder $w) => self::canTransition($w, $action));
-            // Individual updates preserve model events and live notifications.
-            $eligible->each(fn (WorkOrder $w) => $w->update(['status' => $rule['to']]));
+            $refused = [];
 
-            return [$orders->count(), $eligible->count()];
+            // Individual updates preserve model events and live notifications.
+            foreach ($eligible as $order) {
+                try {
+                    DB::transaction(fn () => self::changeStatus($order, $rule['to']));
+                } catch (\DomainException|InsufficientStockException $e) {
+                    $refused[] = $order->order_no.': '.$e->getMessage();
+                }
+            }
+
+            return [$orders->count(), $eligible->count() - count($refused), $refused];
         });
 
-        $skipped = $total - $applied;
+        $skipped = $total - $applied - count($refused);
         $message = __($rule['bulk'], ['count' => $applied]);
 
         if ($skipped > 0) {
             $message .= ' '.__(':count skipped (not applicable in their current status).', ['count' => $skipped]);
+        }
+
+        foreach ($refused as $reason) {
+            $message .= ' '.$reason;
         }
 
         return $message;
