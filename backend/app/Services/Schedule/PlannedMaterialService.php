@@ -127,7 +127,7 @@ class PlannedMaterialService
                         ->orWhereNotNull('week_number')
                         ->orWhereNotNull('planned_start_at'))))
             ->get([
-                'id', 'status', 'line_id', 'planned_qty', 'priority', 'priority_score', 'created_at',
+                'id', 'status', 'line_id', 'planned_qty', 'priority', 'priority_score',
                 'due_date', 'week_number', 'production_year', 'shift_number', 'planned_start_at', 'planned_end_at',
                 // Only the part that is read: with its routing, a snapshot is large.
                 'process_snapshot->bom as snapshot_bom',
@@ -209,28 +209,29 @@ class PlannedMaterialService
     }
 
     /**
-     * Without its year, a week number means the one nearest to today. Its year
-     * is the one the import was made in, unless another was chosen, so around
-     * New Year the week can belong to the next or the previous one: in December
-     * week 1 is the coming one, and in January week 52 or 53 can still be running.
+     * Without its year, a week number means the one nearest to today. The import
+     * fills in the calendar year it is run in, so at New Year the week can
+     * belong to the next or the previous one:
+     *  - from November, week 1 is the coming one;
+     *  - a year without a week 53 means the one before it, when that has one;
+     *  - in January, last year's week 52 or 53 counts while it is still running.
      */
     private function weekStart(WorkOrder $order): Carbon
     {
-        $monday = fn (int $isoYear) => now()->startOfDay()->setISODate($isoYear, (int) $order->week_number);
+        $week = (int) $order->week_number;
         $year = (int) $order->production_year;
-
-        if ($year === 0) {
-            return collect([-1, 0, 1])
-                ->map(fn (int $offset) => $monday(now()->isoWeekYear + $offset))
-                ->sortBy(fn (Carbon $start) => abs($start->diffInDays(now())))
-                ->first();
-        }
-
-        $entered = $order->created_at ?? now();
+        $monday = fn (int $isoYear) => now()->startOfDay()->setISODate($isoYear, $week);
+        // 28 December is always in a year's last week.
+        $hasWeek = fn (int $isoYear) => $week <= Carbon::create($isoYear, 12, 28)->isoWeek();
 
         return match (true) {
-            (int) $order->week_number === 1 && $entered->year === $year && $entered->month === 12 => $monday($year + 1),
-            (int) $order->week_number >= 52 && $monday($year - 1)->addWeek()->greaterThan($entered) => $monday($year - 1),
+            $year === 0 => collect([-1, 0, 1])
+                ->map(fn (int $offset) => $monday(now()->isoWeekYear + $offset))
+                ->sortBy(fn (Carbon $start) => abs($start->diffInDays(now())))
+                ->first(),
+            $week === 1 && now()->greaterThanOrEqualTo(Carbon::create($year, 11)) => $monday($year + 1),
+            ! $hasWeek($year) && $hasWeek($year - 1) => $monday($year - 1),
+            $week >= 52 && $hasWeek($year - 1) && now()->year === $year && $monday($year - 1)->addWeek()->isFuture() => $monday($year - 1),
             default => $monday($year),
         };
     }

@@ -371,6 +371,25 @@ class FiniteSchedulerTest extends TestCase
         $this->assertNull($code());
     }
 
+    public function test_a_draft_ignores_a_shortage_of_an_order_it_could_not_place(): void
+    {
+        [$order] = $this->twoOrdersOfOneMaterial(15);
+        $other = Material::factory()->create(['stock_quantity' => 10, 'reserved_quantity' => 0]);
+        // It has its material, but no duration to be placed with.
+        $unplaced = $this->order($order->line, [['estimated_duration_minutes' => null]]);
+        $unplaced->update(['process_snapshot' => array_merge($unplaced->process_snapshot, [
+            'bom' => [['material_id' => $other->id, 'material_code' => $other->code, 'quantity_per_unit' => 1, 'scrap_percentage' => 0]],
+        ])]);
+        $service = app(\App\Services\Schedule\Finite\ScheduleSimulationService::class);
+        $draft = $service->generate($this->request(['workOrderIds' => [$order->id, $unplaced->id]]), \App\Models\User::factory()->create());
+        $row = collect($draft->summary['work_orders'])->firstWhere('work_order_id', $unplaced->id);
+        $this->assertSame([false, null], [$row['material_constrained'], $row['planned_start_at']]);
+
+        $other->update(['stock_quantity' => 5]);
+
+        $this->assertNull($service->staleReason($draft->fresh()));
+    }
+
     public function test_a_draft_notices_an_order_that_becomes_covered_when_another_leaves(): void
     {
         [$order, $first] = $this->twoOrdersOfOneMaterial(100);

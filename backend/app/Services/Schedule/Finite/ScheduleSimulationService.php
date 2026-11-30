@@ -219,9 +219,9 @@ class ScheduleSimulationService
     }
 
     /**
-     * Orders the run had material for and no longer has. All of its orders take
-     * material in the order it scheduled them, also those with nothing left to
-     * place; they are all in its summary.
+     * Orders the run placed that no longer have their material. All of its
+     * orders take material in the order it scheduled them, also those it could
+     * not place or had nothing left to; they are all in its summary.
      *
      * @return \Illuminate\Support\Collection<int, string> order numbers
      */
@@ -231,7 +231,7 @@ class ScheduleSimulationService
         $sequence = $run->pluck('work_order_id')->flip();
         $orders = WorkOrder::whereKey($sequence->keys())->get()->sortBy(fn (WorkOrder $order) => $sequence[$order->id])->values();
 
-        return $run->reject(fn (array $row) => $row['material_constrained'] ?? false)
+        return $run->reject(fn (array $row) => ($row['material_constrained'] ?? false) || ($row['planned_start_at'] ?? null) === null)
             ->whereIn('work_order_id', array_keys($this->planned->shortagesOfRun($orders)))
             ->pluck('order_no');
     }
