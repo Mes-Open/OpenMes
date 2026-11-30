@@ -244,8 +244,8 @@ class LotPickingService
     }
 
     /**
-     * Put back what an allocation did not use, when its batch or order is called
-     * off. A lot that had run out can be picked again.
+     * Put back what an allocation did not use, when its batch ends or is
+     * cancelled, or its order is called off. A lot that had run out can be picked again.
      *
      * Each lot keeps what its location was charged. If nothing was charged, it
      * keeps its share of what was used, in proportion to what was picked from it,

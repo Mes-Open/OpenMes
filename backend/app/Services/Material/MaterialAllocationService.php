@@ -369,7 +369,7 @@ class MaterialAllocationService
      * allocation's consumed_qty (set by recordConsumption) and falls back
      * to allocated_qty for any rows where the operator did not record an
      * explicit number. Also releases the reservation and applies any
-     * leftover difference (returned + scrap) back to stock.
+     * leftover difference (returned + scrap) back to stock and to its lots.
      */
     public function consumeForBatch(Batch $batch): void
     {
@@ -388,6 +388,8 @@ class MaterialAllocationService
                     : (float) $allocation->allocated_qty;
 
                 $this->settle($allocation, $actualConsumed, 'Batch #:batch completed — leftover returned to stock');
+                // The leftover goes back to its lots as well, not only to stock.
+                $this->lotPicking->returnUnusedForAllocation($allocation, $actualConsumed + (float) $allocation->scrap_qty);
 
                 $allocation->update([
                     'status' => MaterialAllocation::STATUS_CONSUMED,
@@ -396,10 +398,11 @@ class MaterialAllocationService
                     ...$this->priceSnapshot($allocation, $actualConsumed),
                 ]);
 
-                // Bridge the picked lots into the ISA-95 genealogy table so
-                // forward/backward traceability reflects what was actually
-                // consumed. consumeForBatch runs once per batch (allocations
-                // flip to CONSUMED), so this never double-writes.
+                // Bridge the picked lots, less what was just returned, into the
+                // ISA-95 genealogy table so forward/backward traceability
+                // reflects what was actually consumed. consumeForBatch runs once
+                // per batch (allocations flip to CONSUMED), so this never
+                // double-writes.
                 $this->writeGenealogy($allocation->load('lotPicks'));
             }
         });
