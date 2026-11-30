@@ -489,8 +489,16 @@ class AvailableStockTest extends TestCase
             'type' => \App\Models\StockDocument::TYPE_MATERIAL_ISSUE, 'work_order_id' => $order->id,
             'status' => \App\Models\StockDocument::STATUS_DRAFT, 'warehouse_id' => Warehouse::sole()->id,
         ]);
-        // Finished through the API before the update, and reopened.
         $this->assertNull($order->fresh()->completed_at);
+
+        // Made by hand, or for another material, it says nothing about this usage.
+        $release->lines()->create(['material_id' => $this->part->id, 'quantity' => 1, 'booked_at_source' => false]);
+        $release->lines()->create(['material_id' => Material::factory()->create()->id, 'quantity' => 1, 'booked_at_source' => true]);
+        $this->erpBalance(6);
+        $this->assertStock(available: 3, onHand: 3);
+
+        // Finished through the API before the update, and reopened.
+        $release->lines()->create(['material_id' => $this->part->id, 'quantity' => 3, 'booked_at_source' => true]);
 
         $this->erpBalance(3);
         $this->assertStock(available: 3, onHand: 3);
@@ -551,16 +559,12 @@ class AvailableStockTest extends TestCase
         $this->erpLot(8);
         $this->assertSame(MaterialLot::STATUS_RELEASED, $lot->fresh()->status);
 
-        // Picked by an open order, which has used less than was left.
+        // An open order's pick explains only part of it.
         $lot->update(['quantity_available' => 3]);
-        $batch = $this->take();
+        $this->take();
         $this->assertSame(MaterialLot::STATUS_CONSUMED, $lot->fresh()->status);
-        $this->allocations->recordConsumption(MaterialAllocation::where('batch_id', $batch->id)->sole(), 1);
-        $this->allocations->consumeForBatch($batch);
-        $batch->update(['status' => Batch::STATUS_DONE]);
-        $this->erpLot(3);
-        $this->assertSame(MaterialLot::STATUS_RELEASED, $lot->fresh()->status);
-        $this->assertEqualsWithDelta(2, $lot->fresh()->quantity_available, 0.0001);
+        $this->erpLot(8);
+        $this->assertSame(MaterialLot::STATUS_CONSUMED, $lot->fresh()->status);
 
         // Blocked for another reason, it stays blocked.
         $lot->update(['status' => MaterialLot::STATUS_QUARANTINE]);

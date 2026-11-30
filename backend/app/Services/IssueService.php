@@ -162,9 +162,8 @@ class IssueService
                 ->each(fn (int $id) => $this->checkAndUnblockWorkOrder($id));
         }
 
-        // Its own order too, which may have moved to another line since. A module
-        // may hide it from this person: that must not keep the line stopped.
-        if ($issue->blocks_work_order && $issue->workOrder()->exists()) {
+        // Its own order too, which may have moved to another line since.
+        if ($issue->blocks_work_order && $issue->work_order_id) {
             $this->checkAndUnblockWorkOrder($issue->work_order_id);
         }
     }
@@ -304,10 +303,11 @@ class IssueService
      */
     public function checkAndUnblockWorkOrder(int $workOrderId): void
     {
-        $workOrder = WorkOrder::findOrFail($workOrderId);
+        // Deleted, or hidden from this person by a module: nothing to release.
+        $workOrder = WorkOrder::find($workOrderId);
 
         // Only process if currently blocked
-        if ($workOrder->status !== WorkOrder::STATUS_BLOCKED) {
+        if ($workOrder?->status !== WorkOrder::STATUS_BLOCKED) {
             return;
         }
 

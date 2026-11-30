@@ -154,17 +154,15 @@ class MaterialLotImportService
                     // either left out here or taken off after this. Read again
                     // under the lock, or an unchanged-looking figure is not saved.
                     $lot = MaterialLot::whereKey($existing->getKey())->lockForUpdate()->firstOrFail();
-                    $taken = $this->usage->takenFromLot($lot->id);
-                    $attributes['quantity_available'] = max(0, round($quantity - $taken, 4));
+                    $attributes['quantity_available'] = max(0, round($quantity - $this->usage->takenFromLot($lot->id), 4));
                     // Never shrink quantity_received below what is available — the ERP
                     // may only report the free remainder of a larger receipt.
                     $attributes['quantity_received'] = max((float) $lot->quantity_received, $quantity);
-                    // A lot that had run out can be picked again if open orders'
-                    // picks explain why it did, or more of it has been received.
-                    // Otherwise the ERP may only not know yet that it is gone.
+                    // A lot that had run out can be picked again once more of it
+                    // has been received. Otherwise the ERP may only not know yet
+                    // that it is gone.
                     if (! isset($attributes['status']) && $lot->status === MaterialLot::STATUS_CONSUMED
-                        && $attributes['quantity_available'] > 0
-                        && ($taken > 0 || $quantity > (float) $lot->quantity_received)) {
+                        && $attributes['quantity_available'] > 0 && $quantity > (float) $lot->quantity_received) {
                         $attributes['status'] = MaterialLot::STATUS_RELEASED;
                     }
                     $lot->update($attributes);

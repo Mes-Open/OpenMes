@@ -97,9 +97,10 @@ class MaterialAllocation extends Model
 
     /**
      * Used by the time the order was last finished, so in what the ERP was told
-     * then. That stays so when the order is reopened. The release document says
-     * when as well: orders finished before every way of finishing one recorded
-     * the time may have nothing else.
+     * then. That stays so when the order is reopened. Orders finished before
+     * every way of finishing one recorded the time may only have their release
+     * document, which marks the material that was used on the shop floor. One
+     * made by hand does not.
      *
      * @param  Builder<MaterialAllocation>  $query
      */
@@ -114,6 +115,9 @@ class MaterialAllocation extends Model
                     ->where('status', '!=', StockDocument::STATUS_CANCELLED)
                     ->whereColumn('stock_documents.work_order_id', 'material_allocations.work_order_id')
                     ->whereColumn('stock_documents.created_at', '>=', 'material_allocations.consumed_at')
+                    ->whereHas('lines', fn (Builder $line) => $line
+                        ->where('booked_at_source', true)
+                        ->whereColumn('stock_document_lines.material_id', 'material_allocations.material_id'))
                     ->toBase()));
     }
 

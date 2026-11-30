@@ -2568,9 +2568,9 @@ POST /api/v1/erp/material-lots/import
 The ERP is authoritative about what physically exists, so `quantity_available`
 **replaces** the lot's remaining quantity, less what
 [open orders have taken](#stock-figures-and-open-orders) — re-running the sync converges
-instead of inflating stock. A lot that had run out can be picked again when open orders'
-picks explain why it did, or when the quantity is more than was ever received. Otherwise
-send its `status`: the ERP may only not know yet that it is gone. Lots are matched by (`material_code`, `lot_number`). A lot's
+instead of inflating stock. A lot that had run out can be picked again when the
+quantity is more than was ever received. Otherwise send its `status`: the ERP may only not
+know yet that it is gone. Lots are matched by (`material_code`, `lot_number`). A lot's
 `unit_of_measure`, when given, must be the material's unit after
 [unit aliases](#units-of-measure) — otherwise the row fails.
 

@@ -36,9 +36,8 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
   finished order is reopened, only batches that end after that are left out. Usage booked without
   picking lots also stays off a warehouse total that a lot list rebuilds. So does usage
   that had no warehouse to be booked at, for example with the Warehouses module off. A lot
-  that had run out can be picked again when open orders' picks explain why, or the ERP
-  reports more than was ever received. Send the
-  ERP's figures as they are. A physical count has to include what open orders have used
+  that had run out can be picked again once the ERP reports more than was ever received.
+  Send the ERP's figures as they are. A physical count has to include what open orders have used
   (see the warehouse rollout guide).
 - **Saving an account no longer drops roles the form doesn't show.** The form shows one role,
   and saving someone else's account removed any others. They now stay unless a different
