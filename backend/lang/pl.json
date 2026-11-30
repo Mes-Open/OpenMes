@@ -5879,7 +5879,7 @@
     "Price currency": "Waluta ceny",
     "Minimum stock level": "Minimalny stan magazynowy",
     "Stock quantity": "Stan magazynowy",
-    "Sets the material's global quantity; per-warehouse balances come from warehouse stock.": "Ustawia globalną ilość materiału; stany per magazyn pochodzą ze stanów magazynowych.",
+    "The material's total, including what running batches have taken; their share is left out of the available stock. Per-warehouse balances come from warehouse stock.": "Łączna ilość materiału razem z tym, co pobrały trwające partie; ich część nie wlicza się do dostępnego stanu. Stany per magazyn pochodzą ze stanów magazynowych.",
     "Supplier name": "Nazwa dostawcy",
     "Supplier code": "Kod dostawcy",
     "Tracking type": "Typ śledzenia",
@@ -6262,7 +6262,7 @@
     "Delivery reference": "Numer dostawy",
     "Record receipt": "Zapisz przyjęcie",
     "Stock balance": "Stan magazynowy",
-    "Recorded stock balance": "Saldo ewidencyjne",
+    "On hand, including active batches": "Na stanie razem z aktywnymi partiami",
     "Available for production": "Dostępne do produkcji",
     "Negative balance: production was recorded without enough stock. Check missing receipts; the balance is not a physical quantity.": "Ujemne saldo: zarejestrowano produkcję bez wystarczającego stanu. Sprawdź brakujące przyjęcia — saldo nie oznacza fizycznej ilości materiału.",
     "A lot record alone does not receive stock. Record each delivery once; do not repeat receipts already booked by an integration or warehouse document.": "Samo dodanie partii nie zwiększa stanu magazynowego. Każdą dostawę przyjmij raz; nie powtarzaj przyjęć zapisanych przez integrację lub dokument magazynowy.",
@@ -8064,5 +8064,7 @@
     "This shift does not run on the work order's line.": "Ta zmiana nie obejmuje linii tego zlecenia.",
     "You cannot give this role: it has rights you do not have, or the account is your own.": "Nie możesz nadać tej roli: ma uprawnienia, których nie masz, albo to Twoje własne konto.",
     "You cannot grant a permission you do not have.": "Nie możesz nadać uprawnienia, którego nie masz.",
-    "This account has rights you do not have. Only an administrator can change it.": "To konto ma uprawnienia, których nie masz. Może je zmienić tylko administrator."
+    "This account has rights you do not have. Only an administrator can change it.": "To konto ma uprawnienia, których nie masz. Może je zmienić tylko administrator.",
+    "You cannot change the type of your own account.": "Nie możesz zmienić typu własnego konta.",
+    "You cannot choose a workstation on a line you are not assigned to.": "Nie możesz wybrać stanowiska na linii, do której nie masz przypisania."
 }

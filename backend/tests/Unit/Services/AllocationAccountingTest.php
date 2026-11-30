@@ -67,13 +67,15 @@ class AllocationAccountingTest extends TestCase
         $m = $this->material->fresh();
         $this->assertEqualsWithDelta(400.0, (float) $m->stock_quantity, 0.0001);
         $this->assertEqualsWithDelta(100.0, (float) $m->reserved_quantity, 0.0001);
-        $this->assertEqualsWithDelta(300.0, $m->available_quantity, 0.0001);
+        // The 100 taken are off the stock already, not off the rest once more.
+        $this->assertEqualsWithDelta(400.0, $m->available_quantity, 0.0001);
+        $this->assertEqualsWithDelta(500.0, $m->on_hand_quantity, 0.0001);
     }
 
     public function test_preview_returns_available_not_raw_stock(): void
     {
-        // Simulate another batch reserving 200 kg.
-        $this->material->update(['reserved_quantity' => 200]);
+        // Another batch has taken 200 of the 500 kg.
+        $this->material->update(['stock_quantity' => 300, 'reserved_quantity' => 200]);
 
         $preview = $this->svc->previewForBatch($this->batch);
 

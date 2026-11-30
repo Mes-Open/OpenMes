@@ -38,7 +38,7 @@ class MaterialImporter extends AbstractEntityImporter
             'unit_price' => ['label' => __('Unit price'), 'required' => false, 'type' => 'number', 'aliases' => ['price', 'cena', 'cena jednostkowa']],
             'price_currency' => ['label' => __('Price currency'), 'required' => false, 'type' => 'text', 'aliases' => ['currency', 'waluta']],
             'min_stock_level' => ['label' => __('Minimum stock level'), 'required' => false, 'type' => 'number', 'aliases' => ['min stock', 'minimum', 'stan minimalny']],
-            'stock_quantity' => ['label' => __('Stock quantity'), 'required' => false, 'type' => 'number', 'description' => __('Sets the material\'s global quantity; per-warehouse balances come from warehouse stock.'), 'aliases' => ['stock', 'quantity', 'qty', 'stan', 'ilość', 'stan magazynowy']],
+            'stock_quantity' => ['label' => __('Stock quantity'), 'required' => false, 'type' => 'number', 'description' => __('The material\'s total, including what running batches have taken; their share is left out of the available stock. Per-warehouse balances come from warehouse stock.'), 'aliases' => ['stock', 'quantity', 'qty', 'stan', 'ilość', 'stan magazynowy']],
             'supplier_name' => ['label' => __('Supplier name'), 'required' => false, 'type' => 'text', 'aliases' => ['supplier', 'dostawca']],
             'supplier_code' => ['label' => __('Supplier code'), 'required' => false, 'type' => 'text', 'aliases' => ['kod dostawcy']],
             'tracking_type' => ['label' => __('Tracking type'), 'required' => false, 'type' => 'text', 'description' => __('none, batch or serial.'), 'aliases' => ['tracking', 'śledzenie']],

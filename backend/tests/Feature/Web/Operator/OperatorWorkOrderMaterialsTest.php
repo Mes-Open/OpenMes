@@ -81,8 +81,8 @@ class OperatorWorkOrderMaterialsTest extends TestCase
     public function test_covered_and_short_lines_are_listed_side_by_side(): void
     {
         $screw = $this->material('SCREW', 500);
-        // 30 on the shelf, 25 of them spoken for by other batches: 5 usable.
-        $housing = $this->material('HOUSING', 30, reserved: 25);
+        // 30 on hand, 25 of them taken by running batches: 5 usable.
+        $housing = $this->material('HOUSING', 5, reserved: 25);
 
         $this->show($this->order([$this->bomLine($screw, 4), $this->bomLine($housing, 1)]))
             ->assertOk()

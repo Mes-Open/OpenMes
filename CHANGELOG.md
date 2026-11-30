@@ -310,10 +310,19 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
 - **User administration no longer gives more rights than the editor has.** Someone who is
   not an administrator but can open Admin → Users could give any role or quality
   permission, and change an account with more rights than their own. They can now give
-  only roles and permissions they hold themselves, and edit, delete or unlink only
-  accounts with no more rights than theirs. Only an administrator can give the Admin
-  role, change an administrator's account or change their own role. The form lists only
-  the roles and permissions that can be given. Administrators see no difference.
+  only roles and permissions they hold themselves, and edit, delete, unlink or restore
+  from Trash only accounts with no more rights than theirs:
+  - a role counts by itself, not only its permissions, because much of the application
+    checks it by name. A supervisor can also give the Operator role;
+  - someone limited to their own lines can't change an account assigned to other lines,
+    or create or move a workstation login to a line that isn't theirs;
+  - *Quality disposition* includes the inspector right;
+  - only an administrator can give the Admin role, change an administrator's account, or
+    change their own role or account type, or give themselves a quality permission.
+    Saving their own account keeps every role they hold.
+
+  The form lists only the roles and permissions that can be given, and shows why an
+  account type or permission was refused. Administrators see no difference.
 - **Workstation routing works across lines on the operator screens.** With routing on,
   the queue of a workstation listed orders of another line whose steps run there, but
   the execution panel ("Could not load this work order"), the order page, creating a
@@ -333,6 +342,26 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
   offered one, so operators had to start and finish a step that was not done. Both now
   show *Skip* on such steps, also on one still waiting for an earlier step, and ask for an
   optional reason, which is kept on the step. The skip messages are translated.
+- **Finishing a step just as its machine stops no longer fails.** Completing a step and
+  recording operator or machine time locked the same rows in opposite order, so the
+  database could end one of them with a deadlock: the operator saw an error, or the
+  machine's state change was lost until its next signal. Time tracking now locks the step
+  (or rework) before its time entries everywhere, also when an operator's open time has
+  just moved to another step. Choosing a variant locks all of the group's variants first.
+  Related fixes:
+  - a machine stop no longer overwrites the end time that completing the step has just set;
+  - no time opens on a step completed in the meantime, where it would never have been closed;
+  - machine time is recorded only after the machine's state change is saved, so an error in
+    time tracking can't undo that change;
+  - deleting time while its step is being completed no longer leaves the deleted minutes in
+    the step's total.
+- **Time tracking ends when its batch or order is called off.** Operator and machine time
+  kept running after a batch was cancelled, after an order was cancelled or rejected, and
+  after a machine message (`update_batch_step`) completed a step. It now ends at that
+  moment, rework time too, and none opens on a cancelled batch, or on a cancelled or
+  rejected order. An order that reaches its plan while another batch is running keeps that
+  batch's time running. A step left in progress on a cancelled batch also no longer stops
+  machine signals from recording time on later steps at its workstation.
 - **Skipping a step no longer leaves a batch stuck or half-closed.** The last variant of
   a group cannot be skipped, as the batch could then never finish. Skipping the last open
   step of a whole-batch order now books its quantity and material like finishing it does
@@ -351,6 +380,22 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
   forms were still in the old style. A segment is now added from the list, and edited on
   its detail page, in a drawer. The list shows the translated segment type, a segment's
   workstation type can be cleared, and the form has an Active switch.
+- **Material a running batch has taken no longer counts against stock twice.** It was
+  taken off the stock and then off what is available again as a reservation. With 6 on
+  hand and 3 taken, another order that needed 3 saw none available and was reported
+  short, or refused when negative stock or a shortage holds production. Available is now
+  the stock that is left. The material page and the shortage details show what is on
+  hand together with active batches, so on hand − reserved = available; the stock value
+  covers what is on hand. The API returns it as `on_hand_quantity`, and the mobile app
+  shows it.
+- **A stock sync during a batch no longer brings its material back.** Warehouse balances,
+  and stock figures imported from another system, still include what running batches
+  have taken, so reading one in made that material available again and left the stock
+  too high after the batch. It is now left out. A cancelled or closed order no longer
+  holds material here. `stock_quantity` in material imports is therefore read as the
+  count including everything running batches have taken, also what they have already
+  used. **After upgrading**, sync or import stock once: a figure that was read in during a
+  batch still running may be too high until then.
 - **Editing a process segment no longer deactivates it.** The edit form never sent the
   Active flag and the server read that as "off". A save without the flag now keeps it.
 - **Whole-plant screens show the plant's shift again, not one line's.** With a shift set

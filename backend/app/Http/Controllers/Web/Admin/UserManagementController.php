@@ -297,7 +297,10 @@ class UserManagementController extends Controller
                 $user->tokens()->delete();
             }
 
-            if ($validated['account_type'] === 'user' && ! empty($validated['role'])) {
+            if ($user->is($request->user()) && ! $request->user()->hasRole('Admin')) {
+                // Only an administrator changes their own roles. The form shows
+                // one role, so syncing it would drop any other they hold.
+            } elseif ($validated['account_type'] === 'user' && ! empty($validated['role'])) {
                 $user->syncRoles([$validated['role']]);
             } elseif ($validated['account_type'] === 'workstation') {
                 $user->syncRoles(['Operator']);

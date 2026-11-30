@@ -4,13 +4,16 @@ namespace App\Listeners;
 
 use App\Events\Machine\WorkstationStateChanged;
 use App\Services\Production\StepTimeService;
+use Illuminate\Contracts\Events\ShouldHandleEventsAfterCommit;
 
 /**
  * Machine time from connectivity (#400): a workstation's RUNNING state opens
  * and closes machine time on the step in progress there. See
  * StepTimeService::onWorkstationStateChanged() for the rules.
+ *
+ * Runs after the state change is committed, so a failure here cannot undo it.
  */
-class RecordStepMachineTime
+class RecordStepMachineTime implements ShouldHandleEventsAfterCommit
 {
     public function __construct(private StepTimeService $time) {}
 
