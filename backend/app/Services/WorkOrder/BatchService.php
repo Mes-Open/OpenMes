@@ -558,7 +558,7 @@ class BatchService
     public function chooseVariant(BatchStep $step, User $user): BatchStep
     {
         return DB::transaction(function () use ($step, $user) {
-            $step = $this->lockProductionStep($step);
+            $step = $this->lockProductionStep($step, withVariants: true);
             $step->batch->workOrder->assertProductionAvailable();
             if (ProductionFlow::isTransfer() && ($blocker = $step->productionBlocker())) {
                 throw new \DomainException($blocker);
@@ -746,10 +746,17 @@ class BatchService
     }
 
     /** Serialize transfer transitions across batches before reading the order rollup. */
-    private function lockProductionStep(BatchStep $step): BatchStep
+    private function lockProductionStep(BatchStep $step, bool $withVariants = false): BatchStep
     {
         $orderId = Batch::whereKey($step->batch_id)->value('work_order_id');
         \App\Models\WorkOrder::whereKey($orderId)->lockForUpdate()->firstOrFail();
+
+        if ($withVariants && $step->variant_group !== null) {
+            // By id, like StepTimeService: it can lock two variants at once
+            // when an operator moves from one to the other.
+            BatchStep::where('batch_id', $step->batch_id)->where('variant_group', $step->variant_group)
+                ->orderBy('id')->lockForUpdate()->get(['id']);
+        }
 
         return BatchStep::whereKey($step->getKey())->lockForUpdate()->firstOrFail();
     }

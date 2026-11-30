@@ -12,8 +12,11 @@ use App\Models\WorkstationState;
 use App\Services\Machine\WorkstationStateMachine;
 use App\Services\Production\StepTimeService;
 use App\Services\WorkOrder\WorkOrderService;
+use Illuminate\Database\Events\TransactionRolledBack;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Event;
 use Tests\TestCase;
 
 /**
@@ -484,5 +487,93 @@ class StepTimeTrackingTest extends TestCase
         }
 
         $this->assertSame(0, BatchStepTimeEntry::count());
+    }
+
+    /** A started step of another batch of the same order. */
+    private function anotherRunningStep(): BatchStep
+    {
+        return $this->runningStep(app(WorkOrderService::class)->createBatch($this->workOrder, 10), onMachine: false);
+    }
+
+    public function test_open_time_that_moved_to_another_step_is_closed_only_once_that_step_is_locked(): void
+    {
+        $this->workOrder->update(['planned_qty' => 100]);
+        [$from, $movedTo, $target] = [$this->runningStep(), $this->anotherRunningStep(), $this->anotherRunningStep()];
+        $time = app(StepTimeService::class);
+        $time->startLabor($from, $this->operator);
+        $this->travel(10)->minutes();
+
+        // As if another terminal moved the operator just before the locks were granted.
+        $move = fn () => BatchStepTimeEntry::query()->toBase()->whereNull('ended_at')->where('batch_step_id', $from->id)
+            ->update(['batch_step_id' => $movedTo->id]);
+        $moved = false;
+        $loaded = [];
+        $loadedWhenClosed = null;
+        BatchStep::retrieved(function (BatchStep $step) use (&$moved, &$loaded, $move) {
+            $loaded[] = $step->id;
+            if (! $moved) {
+                $moved = true;
+                $move();
+            }
+        });
+        // It shares this request's connection, so starting again undoes it.
+        Event::listen(TransactionRolledBack::class, $move);
+        BatchStepTimeEntry::updating(function () use (&$loaded, &$loadedWhenClosed) {
+            $loadedWhenClosed ??= $loaded;
+        });
+
+        $entry = $time->startLabor($target, $this->operator);
+
+        $this->assertContains($movedTo->id, $loadedWhenClosed);
+        $this->assertSame($target->id, $entry->batch_step_id);
+        $this->assertSame([$target->id], BatchStepTimeEntry::open()->pluck('batch_step_id')->all());
+        $this->assertSame(10, $movedTo->fresh()->actual_labor_minutes);
+    }
+
+    public function test_open_time_that_keeps_moving_gives_a_readable_error(): void
+    {
+        $this->workOrder->update(['planned_qty' => 100]);
+        [$from, $movedTo, $target] = [$this->runningStep(), $this->anotherRunningStep(), $this->anotherRunningStep()];
+        $time = app(StepTimeService::class);
+        $time->startLabor($from, $this->operator);
+
+        $this->beforeStepLoad(1, fn () => BatchStepTimeEntry::query()->toBase()->whereNull('ended_at')->update(['batch_step_id' => $movedTo->id]));
+
+        try {
+            $time->startLabor($target, $this->operator);
+            $this->fail('Time moved without its step locked.');
+        } catch (\DomainException $e) {
+            $this->assertSame('You are already clocked onto another step.', $e->getMessage());
+        }
+        $this->assertSame($from->id, BatchStepTimeEntry::sole()->batch_step_id);
+    }
+
+    public function test_deleting_time_recalculates_from_the_steps_current_totals(): void
+    {
+        $step = $this->runningStep();
+        $time = app(StepTimeService::class);
+        $entry = $time->startLabor($step, $this->operator);
+        $this->assertNull($entry->batchStep->actual_labor_minutes); // loaded by the permission check
+
+        $this->travel(30)->minutes();
+        $time->stopLabor($step, $this->operator); // meanwhile, in another request
+        $this->assertSame(30, $step->fresh()->actual_labor_minutes);
+
+        $time->delete($entry);
+
+        $this->assertNull($step->fresh()->actual_labor_minutes);
+    }
+
+    public function test_machine_time_is_recorded_after_the_state_change_is_committed(): void
+    {
+        $this->runningStep();
+        $states = app(WorkstationStateMachine::class);
+
+        DB::transaction(function () use ($states) {
+            $states->transition($this->machine, WorkstationState::RUNNING);
+            $this->assertSame(0, BatchStepTimeEntry::count());
+        });
+
+        $this->assertSame(1, BatchStepTimeEntry::open()->count());
     }
 }
