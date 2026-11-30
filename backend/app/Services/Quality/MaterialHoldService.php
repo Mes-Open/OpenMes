@@ -6,6 +6,8 @@ use App\Models\Issue;
 use App\Models\MaterialAllocation;
 use App\Models\MaterialLot;
 use App\Models\User;
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Support\Facades\DB;
 
 /**
  * Manual quality hold/release on a material lot. Putting a lot on hold moves it
@@ -21,7 +23,7 @@ class MaterialHoldService
         // A lot that has run out can still get back what a running batch has
         // picked and does not use. On hold, that cannot be picked again.
         if ($lot->status === MaterialLot::STATUS_REJECTED
-            || ($lot->status === MaterialLot::STATUS_CONSUMED && ! $this->pickedByRunningBatch($lot))) {
+            || ($lot->status === MaterialLot::STATUS_CONSUMED && ! $this->usedUpButPicked()->whereKey($lot->id)->exists())) {
             throw new \DomainException("Cannot hold a {$lot->status} lot.");
         }
 
@@ -38,11 +40,16 @@ class MaterialHoldService
         return $lot->fresh();
     }
 
-    private function pickedByRunningBatch(MaterialLot $lot): bool
+    /**
+     * Lots that have run out but can still get some back from a running batch.
+     *
+     * @return Builder<MaterialLot>
+     */
+    public function usedUpButPicked(): Builder
     {
-        return $lot->picks()
-            ->whereHas('allocation', fn ($allocation) => $allocation->where('status', MaterialAllocation::STATUS_ALLOCATED))
-            ->exists();
+        return MaterialLot::query()
+            ->where('status', MaterialLot::STATUS_CONSUMED)
+            ->whereHas('picks.allocation', fn (Builder $allocation) => $allocation->where('status', MaterialAllocation::STATUS_ALLOCATED));
     }
 
     public function release(MaterialLot $lot, User $by): MaterialLot
@@ -51,12 +58,22 @@ class MaterialHoldService
             throw new \DomainException("Only a quarantined/received lot can be released (is {$lot->status}).");
         }
 
-        $lot->update([
-            'status' => MaterialLot::STATUS_RELEASED,
-            'released_at' => now(),
-            'released_by_id' => $by->id,
-        ]);
+        return DB::transaction(function () use ($lot, $by) {
+            // Read again under the lock: a batch may have given some back.
+            $lot = MaterialLot::query()->lockForUpdate()->findOrFail($lot->getKey());
 
-        return $lot->fresh();
+            $lot->update([
+                // One that was used up is used up again: released, an ERP figure
+                // that is out of date could make it pickable. One that never had
+                // any, such as a part's lot before its receipt, is just empty.
+                'status' => (float) $lot->quantity_available <= 0 && $lot->picks()->exists()
+                    ? MaterialLot::STATUS_CONSUMED
+                    : MaterialLot::STATUS_RELEASED,
+                'released_at' => now(),
+                'released_by_id' => $by->id,
+            ]);
+
+            return $lot->fresh();
+        });
     }
 }

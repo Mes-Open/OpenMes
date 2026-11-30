@@ -200,8 +200,13 @@ class BatchLeftoverLotsTest extends TestCase
         $lot = MaterialLot::firstWhere('lot_number', 'A');
         $this->assertSame(MaterialLot::STATUS_CONSUMED, $lot->status);
         $holds = app(MaterialHoldService::class);
+        $this->seed(\Database\Seeders\RolesAndPermissionsSeeder::class);
+        $admin = User::factory()->create()->assignRole('Admin');
+        $holdable = fn () => collect($this->actingAs($admin)->get(route('admin.material-lots.index'))->viewData('page')['props']['holdable'])->all();
+        $this->assertSame([$lot->id], $holdable());
 
         $holds->hold($lot, 'Contaminated', User::factory()->create());
+        $this->assertSame([], $holdable());
         $this->finish();
 
         $this->assertSame(['A' => 1.0, 'B' => 9.0], $this->lots());
@@ -211,6 +216,25 @@ class BatchLeftoverLotsTest extends TestCase
         $lot->update(['status' => MaterialLot::STATUS_CONSUMED, 'quantity_available' => 0]);
         $this->expectException(\DomainException::class);
         $holds->hold($lot->fresh(), 'Contaminated', User::factory()->create());
+    }
+
+    public function test_a_lot_released_from_hold_is_used_up_again_if_nothing_came_back(): void
+    {
+        $this->allocate();
+        $lot = MaterialLot::firstWhere('lot_number', 'A');
+        $holds = app(MaterialHoldService::class);
+        $user = User::factory()->create();
+        $holds->hold($lot, 'Contaminated', $user);
+        $this->finish(); // used all of it
+
+        $this->assertSame(MaterialLot::STATUS_CONSUMED, $holds->release($lot->fresh(), $user)->status);
+
+        // A part's lot waits empty for its receipt, and with some left it can be picked.
+        $empty = MaterialLot::factory()->create(['material_id' => $this->steel->id, 'status' => MaterialLot::STATUS_QUARANTINE, 'quantity_available' => 0]);
+        $this->assertSame(MaterialLot::STATUS_RELEASED, $holds->release($empty, $user)->status);
+        $left = MaterialLot::firstWhere('lot_number', 'B');
+        $holds->hold($left, 'Check', $user);
+        $this->assertSame(MaterialLot::STATUS_RELEASED, $holds->release($left->fresh(), $user)->status);
     }
 
     public function test_reclassifying_or_using_a_lot_keeps_what_a_batch_gave_back_meanwhile(): void
