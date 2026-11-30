@@ -488,6 +488,7 @@ class AvailableStockTest extends TestCase
         $release = \App\Models\StockDocument::factory()->create([
             'type' => \App\Models\StockDocument::TYPE_MATERIAL_ISSUE, 'work_order_id' => $order->id,
             'status' => \App\Models\StockDocument::STATUS_DRAFT, 'warehouse_id' => Warehouse::sole()->id,
+            'created_by_id' => $this->user->id,
         ]);
         $this->assertNull($order->fresh()->completed_at);
 
@@ -497,7 +498,13 @@ class AvailableStockTest extends TestCase
         $this->erpBalance(6);
         $this->assertStock(available: 3, onHand: 3);
 
+        // An automatic one does, also from before it marked what was used.
+        $release->update(['created_by_id' => null]);
+        $this->erpBalance(3);
+        $this->assertStock(available: 3, onHand: 3);
+
         // Finished through the API before the update, and reopened.
+        $release->update(['created_by_id' => $this->user->id]);
         $release->lines()->create(['material_id' => $this->part->id, 'quantity' => 3, 'booked_at_source' => true]);
 
         $this->erpBalance(3);
