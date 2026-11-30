@@ -104,8 +104,10 @@ class WorkOrderStockDocumentService
         // others recorded and the BOM both leave it out.
         $lines = [
             ...$this->markBookedAtSource(
-                $this->consumedLines($workOrder, cancelled: false)
-                    ?: $this->bomLines($workOrder, $quantity ?? $this->producedQuantity($workOrder)),
+                $this->consumedLines($workOrder, cancelled: false) ?: $this->withoutUnused(
+                    $workOrder,
+                    $this->bomLines($workOrder, $quantity ?? $this->producedQuantity($workOrder)),
+                ),
                 $this->bookedMaterials($workOrder, cancelled: false),
             ),
             ...$this->markBookedAtSource(
@@ -409,6 +411,23 @@ class WorkOrderStockDocumentService
             ])
             ->filter(fn (array $line) => $line['quantity'] > 0)
             ->values()->all();
+    }
+
+    /**
+     * Leave out materials that were allocated and then recorded as not used at
+     * all: the BOM stands in for what nobody recorded, not for that.
+     *
+     * @param  array<int, array<string, mixed>>  $lines
+     * @return array<int, array<string, mixed>>
+     */
+    private function withoutUnused(WorkOrder $workOrder, array $lines): array
+    {
+        $unused = $this->bookedMaterials($workOrder, cancelled: false)->get()
+            ->groupBy('material_id')
+            ->filter(fn ($rows) => $rows->every(fn (MaterialAllocation $allocation) => $allocation->consumption_recorded
+                && (float) $allocation->consumed_qty <= 0 && (float) $allocation->scrap_qty <= 0));
+
+        return array_values(array_filter($lines, fn (array $line) => ! $unused->has($line['material_id'])));
     }
 
     /**

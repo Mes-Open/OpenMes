@@ -5,16 +5,20 @@ namespace Tests\Feature\Material;
 use App\Models\Batch;
 use App\Models\BatchStep;
 use App\Models\BatchStepLotConsumption;
+use App\Models\BomItem;
 use App\Models\Material;
 use App\Models\MaterialAllocation;
 use App\Models\MaterialLot;
 use App\Models\MaterialType;
+use App\Models\ProcessTemplate;
 use App\Models\User;
 use App\Models\Warehouse;
 use App\Models\WarehouseStock;
 use App\Models\WorkOrder;
 use App\Services\Erp\MaterialLotImportService;
 use App\Services\Material\MaterialAllocationService;
+use App\Services\Material\MaterialReclassificationService;
+use App\Services\Quality\MaterialHoldService;
 use App\Services\Warehouse\WorkOrderStockDocumentService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
@@ -173,6 +177,52 @@ class BatchLeftoverLotsTest extends TestCase
 
         $this->assertSame(['A' => 0.5, 'B' => 1.5], $lines->sortBy('lot_number')->mapWithKeys(fn ($line) => [$line->lot_number => (float) $line->quantity])->all());
         $this->assertTrue($lines->every(fn ($line) => $line->booked_at_source));
+    }
+
+    public function test_the_release_leaves_out_what_was_recorded_as_not_used_at_all(): void
+    {
+        $this->allocations->recordConsumption($this->allocate(warehouses: true), 0);
+        $paint = Material::factory()->create(['unit_of_measure' => 'l']);
+        $template = ProcessTemplate::factory()->create(['product_type_id' => $this->order->product_type_id, 'is_active' => true, 'version' => 99]);
+        foreach ([$this->steel, $paint] as $material) {
+            BomItem::create(['process_template_id' => $template->id, 'material_id' => $material->id, 'quantity_per_unit' => 1, 'scrap_percentage' => 0]);
+        }
+        $this->finish();
+
+        // Nobody allocated the paint, so the BOM stands in for it as before.
+        $lines = app(WorkOrderStockDocumentService::class)->generateMaterialIssue($this->order)->lines;
+        $this->assertSame([[$paint->id, 4.0, false]], $lines->map(fn ($line) => [$line->material_id, (float) $line->quantity, $line->booked_at_source])->all());
+    }
+
+    public function test_a_used_up_lot_can_be_held_while_a_batch_may_give_some_back(): void
+    {
+        $this->allocations->recordConsumption($this->allocate(), 0);
+        $lot = MaterialLot::firstWhere('lot_number', 'A');
+        $this->assertSame(MaterialLot::STATUS_CONSUMED, $lot->status);
+        $holds = app(MaterialHoldService::class);
+
+        $holds->hold($lot, 'Contaminated', User::factory()->create());
+        $this->finish();
+
+        $this->assertSame(['A' => 1.0, 'B' => 9.0], $this->lots());
+        $this->assertSame(MaterialLot::STATUS_QUARANTINE, $lot->fresh()->status);
+
+        // With no batch left to give any back, there is nothing to hold.
+        $lot->update(['status' => MaterialLot::STATUS_CONSUMED, 'quantity_available' => 0]);
+        $this->expectException(\DomainException::class);
+        $holds->hold($lot->fresh(), 'Contaminated', User::factory()->create());
+    }
+
+    public function test_reclassifying_or_using_a_lot_keeps_what_a_batch_gave_back_meanwhile(): void
+    {
+        $this->allocations->recordConsumption($this->allocate(), 0);
+        $before = MaterialLot::firstWhere('lot_number', 'B'); // 6 left, read before the batch ends
+        $this->assertEquals(6, $before->quantity_available);
+        $this->finish();
+
+        app(MaterialReclassificationService::class)->reclassifyClass($this->steel, Material::factory()->create(), 1, User::factory()->create(), $before);
+
+        $this->assertEquals(8, $before->fresh()->quantity_available);
     }
 
     public function test_a_lot_list_from_the_erp_ends_at_the_same_quantities(): void

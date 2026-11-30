@@ -3,6 +3,7 @@
 namespace App\Services\Quality;
 
 use App\Models\Issue;
+use App\Models\MaterialAllocation;
 use App\Models\MaterialLot;
 use App\Models\User;
 
@@ -17,7 +18,10 @@ class MaterialHoldService
 {
     public function hold(MaterialLot $lot, string $reason, User $by, ?Issue $issue = null): MaterialLot
     {
-        if (in_array($lot->status, [MaterialLot::STATUS_CONSUMED, MaterialLot::STATUS_REJECTED], true)) {
+        // A lot that has run out can still get back what a running batch has
+        // picked and does not use. On hold, that cannot be picked again.
+        if ($lot->status === MaterialLot::STATUS_REJECTED
+            || ($lot->status === MaterialLot::STATUS_CONSUMED && ! $this->pickedByRunningBatch($lot))) {
             throw new \DomainException("Cannot hold a {$lot->status} lot.");
         }
 
@@ -32,6 +36,13 @@ class MaterialHoldService
         ]);
 
         return $lot->fresh();
+    }
+
+    private function pickedByRunningBatch(MaterialLot $lot): bool
+    {
+        return $lot->picks()
+            ->whereHas('allocation', fn ($allocation) => $allocation->where('status', MaterialAllocation::STATUS_ALLOCATED))
+            ->exists();
     }
 
     public function release(MaterialLot $lot, User $by): MaterialLot
