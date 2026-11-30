@@ -6,9 +6,11 @@ use App\Models\Line;
 use App\Models\User;
 use App\Models\Worker;
 use App\Models\Workstation;
+use App\Support\AccountRights;
 use App\Support\InspectionPermissions;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Hash;
+use Inertia\Testing\AssertableInertia;
 use Spatie\Permission\Models\Permission;
 use Spatie\Permission\Models\Role;
 use Tests\TestCase;
@@ -279,6 +281,62 @@ class UserManagementRightsTest extends TestCase
         $this->assertFalse($other->fresh()->hasRole('Admin'));
         $this->update($this->admin, $other->fresh(), ['role' => 'Admin'])->assertSessionHasNoErrors();
         $this->assertTrue($other->fresh()->hasRole('Admin'));
+    }
+
+    public function test_saving_an_account_keeps_the_roles_the_form_does_not_show(): void
+    {
+        $account = User::factory()->create()->assignRole('Supervisor', 'Operator');
+
+        $this->actingAs($this->admin)->get(route('admin.users.edit', $account))
+            ->assertInertia(fn (AssertableInertia $page) => $page
+                ->where('user.role', 'Operator')
+                ->where('user.other_roles', ['Supervisor']));
+
+        foreach ([$this->admin, $this->editor] as $editor) {
+            $this->update($editor, $account, ['name' => 'Renamed by '.$editor->id, 'role' => 'Operator'])->assertSessionHasNoErrors();
+            $this->assertSame('Renamed by '.$editor->id, $account->fresh()->name);
+            $this->assertEqualsCanonicalizing(['Operator', 'Supervisor'], $account->fresh()->getRoleNames()->all());
+        }
+
+        // A different role replaces them all, also one it already had.
+        $this->update($this->admin, $account, ['role' => 'Supervisor'])->assertSessionHasNoErrors();
+        $this->assertSame(['Supervisor'], $account->fresh()->getRoleNames()->all());
+    }
+
+    public function test_the_list_names_every_role_and_marks_accounts_out_of_reach(): void
+    {
+        $colleague = User::factory()->create()->assignRole('Supervisor', 'Operator');
+        $stronger = User::factory()->create()->assignRole('Operator');
+        $stronger->givePermissionTo('manage system settings');
+
+        foreach (['index', 'create'] as $page) {
+            $this->actingAs($this->editor)->get(route("admin.users.{$page}"))
+                ->assertInertia(fn (AssertableInertia $props) => $props
+                    ->where("userRoles.{$colleague->id}", 'Operator, Supervisor')
+                    // In this order and as a list: the page gets an object otherwise.
+                    ->where('outOfReach', [$this->admin->id, $stronger->id]));
+        }
+
+        $this->actingAs($this->admin)->get(route('admin.users.index'))
+            ->assertInertia(fn (AssertableInertia $props) => $props->where('outOfReach', []));
+    }
+
+    public function test_the_list_leaves_out_accounts_on_other_lines(): void
+    {
+        [$mine, $other] = Line::factory()->count(2)->create()->all();
+        $editor = User::factory()->create()->assignRole('Operator');
+        $editor->givePermissionTo('tab:admin');
+        $editor->lines()->sync([$mine->id]);
+        $accounts = collect([$mine, $other])->map(fn (Line $line) => tap(
+            User::factory()->create()->assignRole('Operator'),
+            fn (User $account) => $account->lines()->sync([$line->id]),
+        ));
+
+        $outOfReach = AccountRights::outOfReach($editor);
+
+        $this->assertNotContains($accounts[0]->id, $outOfReach);
+        $this->assertContains($accounts[1]->id, $outOfReach);
+        $this->assertNotContains($editor->id, $outOfReach);
     }
 
     public function test_guests_and_people_without_the_tab_stay_out(): void

@@ -5250,6 +5250,8 @@
     "— Select Material Type —": "— Wybierz typ materiału —",
     "— Select crew (required) —": "— Wybierz brygadę (wymagane) —",
     "— Select role —": "— Wybierz rolę —",
+    "This account also has: :roles. These stay unless you choose a different role.": "To konto ma też role: :roles. Zostaną, jeśli nie wybierzesz innej roli.",
+    "Saving replaces all current roles (:roles) with :role.": "Zapisanie zastąpi wszystkie obecne role (:roles) rolą :role.",
     "— Select work order —": "— Wybierz zlecenie —",
     "— Select workstation —": "— Wybierz stanowisko —",
     "— Use line_code column from file —": "— Użyj kolumny line_code z pliku —",

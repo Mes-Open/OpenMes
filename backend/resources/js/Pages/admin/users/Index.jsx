@@ -7,7 +7,7 @@ import ResourceTable from '../../../components/ResourceTable';
 import { __ } from '../../../lib/i18n';
 
 export default function UsersIndex({ initiallyCreating = false }) {
-    const { userRoles = {}, workstationNames = {}, workerCodes = {}, currentUserId, formOptions } = usePage().props;
+    const { userRoles = {}, workstationNames = {}, workerCodes = {}, currentUserId, outOfReach = [], formOptions } = usePage().props;
 
     const drawer = useResourceDrawer();
     useEffect(() => { if (initiallyCreating) drawer.create(); }, [initiallyCreating]);
@@ -52,6 +52,7 @@ export default function UsersIndex({ initiallyCreating = false }) {
     ];
 
     const actions = (r) => {
+        if (outOfReach.some((id) => String(id) === String(r.id))) return [];
         const acts = [{ label: __('Edit'), icon: 'edit', href: `/admin/users/${r.id}/edit` }];
         if (String(r.id) !== String(currentUserId)) {
             acts.push({

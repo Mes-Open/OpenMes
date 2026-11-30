@@ -19,7 +19,7 @@ import useConfirm from '../../../components/useConfirm';
  * password is confirmed (password + password_confirmation). On edit, leaving
  * password blank keeps the current one.
  */
-export default function UserForm({ form, roles = [], workstations = [], crews = [], wageGroups = [], skills = [], grantablePermissions = [], rolePermissions = {}, hooks, isEdit, onSubmit, bare = false, onCancel, linkableWorkers = [], linkedWorker = null, userId = null }) {
+export default function UserForm({ form, roles = [], workstations = [], crews = [], wageGroups = [], skills = [], grantablePermissions = [], rolePermissions = {}, hooks, isEdit, onSubmit, bare = false, onCancel, linkableWorkers = [], linkedWorker = null, userId = null, currentRole = null, otherRoles = [] }) {
     const { data, setData, errors, processing } = form;
     const isUser = data.account_type === 'user';
     const { confirm, dialog } = useConfirm();
@@ -57,10 +57,11 @@ export default function UserForm({ form, roles = [], workstations = [], crews = 
         else next.delete(String(id));
         setData('skills', [...next].map(([sid, level]) => ({ id: Number(sid), level })));
     };
-    // Per-person quality permissions. One the selected role already carries is
-    // shown ticked and locked — granting it again to the person changes nothing.
-    const effectiveRole = isUser ? data.role : 'Operator';
-    const roleGrants = rolePermissions[effectiveRole] ?? [];
+    // The form sets one role. Left as it was, the account keeps its other ones.
+    const keepsOtherRoles = data.role === currentRole;
+    const effectiveRoles = isUser ? [data.role, ...(keepsOtherRoles ? otherRoles : [])] : ['Operator'];
+    // Per-person quality permissions. One a role already carries is shown ticked
+    // and locked — granting it again to the person changes nothing.
     const granted = data.permissions ?? [];
     // The server reports a refused permission under its place in the list ("permissions.0").
     const permissionErrors = [...new Set(Object.entries(errors).filter(([key]) => key.split('.')[0] === 'permissions').map(([, message]) => message))];
@@ -127,6 +128,13 @@ export default function UserForm({ form, roles = [], workstations = [], crews = 
                         placeholder={__("— Select role —")}
                         className="w-full"
                     />
+                    {otherRoles.length > 0 && (
+                        <p className="mt-1 text-xs text-om-muted">
+                            {keepsOtherRoles
+                                ? __('This account also has: :roles. These stay unless you choose a different role.', { roles: otherRoles.join(', ') })
+                                : __('Saving replaces all current roles (:roles) with :role.', { roles: [currentRole, ...otherRoles].join(', '), role: data.role })}
+                        </p>
+                    )}
                 </Field>
             ) : (
                 <Field label={__("Workstation")} error={errors.workstation_id} required>
@@ -275,17 +283,17 @@ export default function UserForm({ form, roles = [], workstations = [], crews = 
                         <p className="text-xs text-om-faint">{__('Granted to this person in addition to their role.')}</p>
                     </div>
                     {grantablePermissions.map((perm) => {
-                        const fromRole = roleGrants.includes(perm.key);
+                        const fromRole = effectiveRoles.find((role) => rolePermissions[role]?.includes(perm.key));
                         return (
                             <div key={perm.key}>
                                 <Checkbox
-                                    checked={fromRole || granted.includes(perm.key)}
-                                    disabled={fromRole}
+                                    checked={!!fromRole || granted.includes(perm.key)}
+                                    disabled={!!fromRole}
                                     onChange={(next) => togglePermission(perm.key, next)}
                                     label={__(perm.label)}
                                 />
                                 <p className="ml-7 text-xs text-om-faint">
-                                    {fromRole ? __('Granted by the :role role.', { role: effectiveRole }) : __(perm.description)}
+                                    {fromRole ? __('Granted by the :role role.', { role: fromRole }) : __(perm.description)}
                                 </p>
                             </div>
                         );

@@ -34,6 +34,18 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
   All of this is now left out until the order is finished, cancelled or rejected. Send the
   ERP's figures as they are. A physical count has to include what open orders have used
   (see the warehouse rollout guide).
+- **Saving an account no longer drops roles the form doesn't show.** The form shows one role,
+  and saving someone else's account removed any others. They now stay unless a different
+  role is chosen, which replaces them all. The form names the other roles and says what
+  saving will do, and the list shows every role. The mobile app sends the role only when it
+  was changed.
+- **The user list no longer offers Edit and Delete on accounts the server would refuse.**
+- **Sign-ins and sign-outs are logged once.** Laravel registered the listeners in
+  `app/Listeners` a second time, so each one ran twice and every sign-in, sign-out and
+  failed sign-in was in the audit log twice. Existing entries stay as they are.
+- **Pages with one centred column have their margins back.** On screens no wider than the
+  column, many pages (for example *Net requirements*, the reports and most forms)
+  ran right up to the edges. Lists still use the full width.
 
 ## [0.30.0] - 2026-11-30
 

@@ -38,7 +38,25 @@ final class AccountRights
 
         return $account->roles->every(fn (Role $role) => self::holdsRole($editor, $role->name))
             && self::missing($editor, $account->getAllPermissions()->pluck('name')) === []
-            && self::reachesLines($editor, $account->lines()->pluck('lines.id')->push($account->workstation?->line_id));
+            && self::reachesLines($editor, ($account->relationLoaded('lines') ? $account->lines->pluck('id') : $account->lines()->pluck('lines.id'))
+                ->push($account->workstation?->line_id));
+    }
+
+    /**
+     * Accounts this person may not change or delete, for the list.
+     *
+     * @return list<int>
+     */
+    public static function outOfReach(User $editor): array
+    {
+        if ($editor->hasRole('Admin')) {
+            return [];
+        }
+
+        return User::with(['roles.permissions', 'permissions', 'lines:lines.id', 'workstation:id,line_id'])->orderBy('id')->get()
+            ->reject(fn (User $account) => self::mayManage($editor, $account))
+            ->values() // a list, or the page gets an object
+            ->modelKeys();
     }
 
     /**
