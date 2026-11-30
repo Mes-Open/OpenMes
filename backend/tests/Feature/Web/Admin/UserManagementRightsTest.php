@@ -2,6 +2,7 @@
 
 namespace Tests\Feature\Web\Admin;
 
+use App\Models\Line;
 use App\Models\User;
 use App\Models\Worker;
 use App\Models\Workstation;
@@ -94,6 +95,109 @@ class UserManagementRightsTest extends TestCase
         $this->assertDatabaseMissing('users', ['username' => 'newperson']);
         $this->assertFalse(Hash::check('Taken0ver123!', $account->fresh()->password));
         $this->assertNotNull($account->fresh()->worker_id);
+    }
+
+    /** Much of the application checks a role by its name, whatever its permissions. */
+    public function test_a_role_the_editor_does_not_hold_is_out_of_reach_even_with_the_same_permissions(): void
+    {
+        $planner = Role::create(['name' => 'Planner', 'guard_name' => 'web']);
+        $planner->givePermissionTo(Role::findByName('Supervisor')->permissions);
+        $planner->givePermissionTo('tab:admin');
+        Role::create(['name' => 'Empty', 'guard_name' => 'web']);
+        $editor = User::factory()->create()->assignRole('Planner');
+        $supervisor = User::factory()->create()->assignRole('Supervisor');
+
+        foreach (['Supervisor', 'Operator', 'Empty'] as $role) {
+            $this->actingAs($editor)->post(route('admin.users.store'), $this->payload(['role' => $role]))->assertSessionHasErrors('role');
+        }
+        $this->update($editor, $supervisor, ['password' => 'Taken0ver123!', 'password_confirmation' => 'Taken0ver123!'])->assertForbidden();
+        $this->assertFalse(Hash::check('Taken0ver123!', $supervisor->fresh()->password));
+        $this->assertDatabaseMissing('users', ['username' => 'newperson']);
+
+        // A role they hold themselves they may still give.
+        $this->actingAs($editor)->post(route('admin.users.store'), $this->payload(['role' => 'Planner']))->assertSessionHasNoErrors();
+        $this->assertTrue(User::where('username', 'newperson')->firstOrFail()->hasRole('Planner'));
+    }
+
+    public function test_someone_limited_to_their_lines_cannot_reach_other_lines_through_an_account(): void
+    {
+        [$mine, $other] = [Line::factory()->create(), Line::factory()->create()];
+        [$myStation, $otherStation] = [Workstation::factory()->create(['line_id' => $mine->id]), Workstation::factory()->create(['line_id' => $other->id])];
+        $editor = User::factory()->create()->assignRole('Operator');
+        $editor->givePermissionTo('tab:admin');
+        $editor->lines()->attach($mine);
+        $colleague = User::factory()->create()->assignRole('Operator');
+        $colleague->lines()->attach($mine);
+        $elsewhere = User::factory()->create()->assignRole('Operator');
+        $elsewhere->lines()->attach([$mine->id, $other->id]);
+        $bench = User::factory()->create(['account_type' => 'workstation', 'workstation_id' => $otherStation->id])->assignRole('Operator');
+
+        $this->update($editor, $elsewhere, ['name' => 'Changed'])->assertForbidden();
+        $this->update($editor, $bench, ['name' => 'Changed'])->assertForbidden();
+        $this->update($editor, $colleague, ['name' => 'Changed'])->assertSessionHasNoErrors();
+
+        $login = fn (Workstation $station) => $this->payload(['account_type' => 'workstation', 'workstation_id' => $station->id, 'role' => null]);
+        $this->actingAs($editor)->post(route('admin.users.store'), $login($otherStation))->assertSessionHasErrors('workstation_id');
+        $this->assertDatabaseMissing('users', ['username' => 'newperson']);
+        $this->actingAs($editor)->post(route('admin.users.store'), $login($myStation))->assertSessionHasNoErrors();
+
+        // Nor through their own account, whose role already is Operator.
+        $this->update($editor, $editor, ['account_type' => 'workstation', 'workstation_id' => $myStation->id])->assertSessionHasErrors('account_type');
+        $this->update($editor, $editor, ['workstation_id' => $otherStation->id])->assertSessionHasErrors('workstation_id');
+        $this->assertNull($editor->fresh()->workstation_id);
+    }
+
+    public function test_a_deleted_account_with_more_rights_cannot_be_restored(): void
+    {
+        $formerAdmin = User::factory()->create()->assignRole('Admin');
+        $operator = User::factory()->create()->assignRole('Operator');
+        $formerAdmin->delete();
+        $operator->delete();
+        $restore = fn (User $as, User $account) => $this->actingAs($as)
+            ->post(route('admin.trash.restore', ['type' => 'users', 'id' => $account->id]));
+
+        $restore($this->editor, $formerAdmin)->assertSessionHas('error');
+        $this->assertSoftDeleted($formerAdmin);
+
+        $restore($this->editor, $operator)->assertSessionHas('success');
+        $this->assertNotSoftDeleted($operator);
+        $restore($this->admin, $formerAdmin)->assertSessionHas('success');
+        $this->assertNotSoftDeleted($formerAdmin);
+    }
+
+    public function test_saving_their_own_account_keeps_every_role_they_hold(): void
+    {
+        $this->editor->assignRole('Operator');
+
+        $this->update($this->editor, $this->editor, ['role' => 'Operator'])->assertSessionHasNoErrors();
+
+        $this->assertEqualsCanonicalizing(['Operator', 'Supervisor'], $this->editor->fresh()->getRoleNames()->all());
+    }
+
+    public function test_a_permission_from_a_role_cannot_be_made_their_own(): void
+    {
+        Role::findByName('Supervisor')->givePermissionTo(InspectionPermissions::DISPOSITION);
+
+        $this->update($this->editor, $this->editor, ['permissions' => [InspectionPermissions::DISPOSITION]])
+            ->assertSessionHasErrors('permissions.0');
+        $this->assertFalse($this->editor->fresh()->hasDirectPermission(InspectionPermissions::DISPOSITION));
+
+        // One already granted to them directly may be sent back.
+        $this->editor->givePermissionTo(InspectionPermissions::DISPOSITION);
+        $this->update($this->editor->fresh(), $this->editor, ['permissions' => [InspectionPermissions::DISPOSITION]])
+            ->assertSessionHasNoErrors();
+    }
+
+    public function test_disposition_includes_the_inspector_right(): void
+    {
+        Role::findByName('Supervisor')->revokePermissionTo(InspectionPermissions::PERFORM);
+        Role::findByName('Supervisor')->givePermissionTo(InspectionPermissions::DISPOSITION);
+        Role::findByName('Operator')->givePermissionTo(InspectionPermissions::PERFORM);
+        $operator = User::factory()->create()->assignRole('Operator');
+
+        $this->update($this->editor->fresh(), $operator, ['name' => 'Renamed', 'permissions' => [InspectionPermissions::PERFORM]])
+            ->assertSessionHasNoErrors();
+        $this->assertSame('Renamed', $operator->fresh()->name);
     }
 
     public function test_a_right_held_directly_also_protects_an_account(): void
