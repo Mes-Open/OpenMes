@@ -797,12 +797,18 @@ class MaterialAllocationService
             return;
         }
 
+        // Charges have one decimal less than picks. They are out of date when
+        // they add up to more than was used: a correction could not be booked,
+        // for example with the Warehouses module off.
+        $rounding = 0.0005 * $allocation->lotPicks->count();
+        $upToDate = (float) $allocation->lotPicks->sum('location_deducted_qty')
+            <= (float) $allocation->consumed_qty + (float) $allocation->scrap_qty + $rounding;
+
         foreach ($allocation->lotPicks as $pick) {
             // What was charged to it, when that is more than was picked: used
-            // beyond the pick, or after the pick was returned. Beyond rounding,
-            // as charges have one decimal less.
+            // beyond the pick, or after the pick was returned.
             $charged = (float) $pick->location_deducted_qty;
-            $used = $charged - (float) $pick->picked_qty > 0.0005 ? $charged : (float) $pick->picked_qty;
+            $used = $upToDate && $charged - (float) $pick->picked_qty > 0.0005 ? $charged : (float) $pick->picked_qty;
             if ($used <= 0) {
                 continue;
             }
@@ -904,8 +910,7 @@ class MaterialAllocationService
 
         $allocated = (float) $allocation->allocated_qty;
         $target = (float) $allocation->batch->target_qty;
-        $pieces = $this->piecesOnSteps($allocation);
-        $pieces += $this->piecesReportedOnOrder($allocation, $pieces);
+        $pieces = $this->piecesOnSteps($allocation)['all'] + $this->piecesReportedOnOrder($allocation);
 
         // Material handed back meanwhile was not used, so the share is of what
         // the whole batch needed, up to what is still here.
@@ -914,27 +919,41 @@ class MaterialAllocationService
             : 0.0;
     }
 
-    private function piecesOnSteps(MaterialAllocation $allocation): float
+    /**
+     * Pieces its step has dealt with: the good ones it passed on, and all of
+     * them with those scrapped or held for rework.
+     *
+     * @return array{good: float, all: float}
+     */
+    private function piecesOnSteps(MaterialAllocation $allocation): array
     {
+        $batch = $allocation->batch;
         $step = $allocation->batchStep;
         if ($step?->status === BatchStep::STATUS_SKIPPED && $this->takenAtStart($allocation)) {
-            $step = $allocation->batch->steps()
+            $step = $batch->steps()
                 ->where(fn ($query) => $query->whereIn('status', [BatchStep::STATUS_IN_PROGRESS, BatchStep::STATUS_DONE])
                     ->orWhere(fn ($left) => $left->where('status', '!=', BatchStep::STATUS_SKIPPED)
                         ->where(fn ($pieces) => $pieces->where('passed_qty', '>', 0)->orWhere('scrap_qty', '>', 0))))
                 ->reorder('step_number')->first();
         }
         if ($step === null) {
-            return (float) $allocation->batch->produced_qty;
+            return ['good' => (float) $batch->produced_qty, 'all' => (float) $batch->produced_qty];
         }
 
-        $pieces = (float) $step->passed_qty + (float) $step->scrap_qty + (float) $step->rework_held_qty;
+        $good = (float) $step->passed_qty;
+        $all = $good + (float) $step->scrap_qty + (float) $step->rework_held_qty;
 
-        // Finished by a machine before that recorded its pieces. One that a
-        // person finished with none had none to work on.
-        return $pieces <= 0 && $step->status === BatchStep::STATUS_DONE && $step->completed_by_id === null && ! ProductionFlow::isTransfer()
-            ? (float) $allocation->batch->target_qty
-            : $pieces;
+        // A machine used to finish a step without recording its pieces, so none
+        // reached the steps after it either. Otherwise a finished step without
+        // any had none to work on.
+        if ($all <= 0 && $step->status === BatchStep::STATUS_DONE && ! ProductionFlow::isTransfer()
+            && $batch->steps()->where('step_number', '<=', $step->step_number)
+                ->where('status', BatchStep::STATUS_DONE)->whereNull('completed_by_id')
+                ->where('passed_qty', '<=', 0)->where('scrap_qty', '<=', 0)->exists()) {
+            $good = $all = (float) $batch->target_qty;
+        }
+
+        return ['good' => $good, 'all' => $all];
     }
 
     /**
@@ -943,11 +962,11 @@ class MaterialAllocationService
      *
      * Which batch made them is not known, so those that took this material share
      * them by what each has left to make. First comes off what is accounted for:
-     * finished batches' pieces, those on the steps of the others, and those that
-     * cancelled batches were charged for. So no piece is charged twice, in
-     * whichever order batches are cancelled.
+     * finished batches' pieces, good ones on the steps of the others (the order
+     * counts no scrap), and those that cancelled batches were charged for. So no
+     * piece is charged twice, in whichever order batches are cancelled.
      */
-    private function piecesReportedOnOrder(MaterialAllocation $allocation, float $onSteps): float
+    private function piecesReportedOnOrder(MaterialAllocation $allocation): float
     {
         $order = $allocation->batch->workOrder;
         if ($order === null || ProductionFlow::isTransfer()) {
@@ -959,32 +978,31 @@ class MaterialAllocationService
             return 0.0;
         }
 
-        $room = [$allocation->id => max(0.0, (float) $allocation->batch->target_qty - $onSteps)];
-        $reported -= $onSteps;
-
-        $others = MaterialAllocation::query()->whereKeyNot($allocation->id)
+        $taken = MaterialAllocation::query()
             ->where('material_id', $allocation->material_id)
             ->whereIn('batch_id', $order->batches()->where('status', '!=', Batch::STATUS_DONE)->select('id'))
             ->with(['batch', 'batchStep'])->get();
+        $room = [];
 
-        foreach ($others as $other) {
-            $target = (float) $other->batch->target_qty;
+        foreach ($taken as $one) {
+            $target = (float) $one->batch->target_qty;
 
-            if ($other->batch->status === Batch::STATUS_CANCELLED) {
-                $needed = max((float) $other->allocated_qty, (float) $other->expected_qty);
-                $reported -= $needed > 0 ? $target * ((float) $other->consumed_qty + (float) $other->scrap_qty) / $needed : 0;
+            if ($one->batch->status === Batch::STATUS_CANCELLED) {
+                // Never more than it was to make: the rest was waste.
+                $needed = max((float) $one->allocated_qty, (float) $one->expected_qty);
+                $reported -= $needed > 0 ? min($target, $target * (float) $one->consumed_qty / $needed) : 0;
 
                 continue;
             }
 
-            $pieces = $this->piecesOnSteps($other);
-            $reported -= $pieces;
-            $room[$other->id] = max(0.0, $target - $pieces);
+            $pieces = $this->piecesOnSteps($one);
+            $reported -= $pieces['good'];
+            $room[$one->id] = max(0.0, $target - $pieces['all']);
         }
 
         $total = array_sum($room);
 
-        return $reported > 0 && $total > 0 ? $room[$allocation->id] * min(1, $reported / $total) : 0.0;
+        return $reported > 0 && $total > 0 ? ($room[$allocation->id] ?? 0.0) * min(1, $reported / $total) : 0.0;
     }
 
     private function takenAtStart(MaterialAllocation $allocation): bool

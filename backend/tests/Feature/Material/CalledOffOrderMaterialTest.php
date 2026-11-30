@@ -19,6 +19,7 @@ use App\Services\Material\MaterialAllocationService;
 use App\Services\Material\OpenOrderUsage;
 use App\Services\WorkOrder\BatchService;
 use App\Services\WorkOrder\WorkOrderService;
+use App\Support\ModuleRegistry;
 use App\Support\ProductionFlow;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
@@ -785,6 +786,60 @@ class CalledOffOrderMaterialTest extends TestCase
         $this->assertStock(available: 2, reserved: 0);
     }
 
+    public function test_waste_in_a_cancelled_batch_does_not_stand_for_pieces_of_another(): void
+    {
+        $this->steel->update(['stock_quantity' => 20]);
+        $this->allocations->recordConsumption($this->allocate(), 7, 1);
+        $second = $this->secondBatch();
+        $this->order->update(['planned_qty' => 8, 'produced_qty' => 8]);
+
+        $this->cancelBatch(); // made 4 at most
+        $this->batch = $second;
+        $this->cancelBatch();
+
+        $this->assertEqualsWithDelta(4, (float) $this->allocation()->consumed_qty, 0.0001);
+    }
+
+    public function test_scrap_in_one_batch_does_not_stand_for_good_pieces_of_another(): void
+    {
+        $this->allocate();
+        $this->step->update(['scrap_qty' => 4]);
+        $this->secondBatch();
+        $this->order->update(['planned_qty' => 8, 'produced_qty' => 4]);
+
+        $this->send('cancel');
+
+        $this->assertEqualsWithDelta(8, $this->used(), 0.0001);
+    }
+
+    public function test_steps_after_one_a_machine_finished_without_pieces_have_used_their_material(): void
+    {
+        $bom = $this->order->process_snapshot['bom'];
+        $this->order->update(['process_snapshot' => ['bom' => [['consumed_at' => 'during', 'step_number' => 2] + $bom[0]]]]);
+        $this->step->update(['status' => BatchStep::STATUS_DONE, 'completed_by_id' => null]);
+        $second = BatchStep::factory()->create(['batch_id' => $this->batch->id, 'step_number' => 2, 'status' => BatchStep::STATUS_IN_PROGRESS, 'workstation_id' => null, 'passed_qty' => 0]);
+        $this->allocations->allocateForStep($second->fresh(), $this->admin);
+        $this->assertStock(available: 6, reserved: 4);
+        $second->update(['status' => BatchStep::STATUS_DONE, 'completed_by_id' => $this->admin->id]);
+
+        $this->send('cancel');
+
+        $this->assertStock(available: 6, reserved: 0);
+    }
+
+    public function test_a_charge_that_could_not_be_corrected_is_not_traced(): void
+    {
+        $this->setting('lot_tracking_enabled', true);
+        $this->storeWithLot('WH1', $this->lot('A', 4, '2027-01-01'));
+        $this->allocations->recordConsumption($this->allocate(), 4);
+        ModuleRegistry::save([]);
+        $this->allocations->recordConsumption($this->allocation(), 2);
+
+        $this->cancelBatch();
+
+        $this->assertEqualsWithDelta(2, (float) BatchStepLotConsumption::sole()->quantity_consumed, 0.0001);
+    }
+
     public function test_a_step_someone_finished_with_no_pieces_used_nothing(): void
     {
         $this->allocate();
@@ -904,7 +959,7 @@ class CalledOffOrderMaterialTest extends TestCase
         foreach (['whole_batch' => Batch::STATUS_IN_PROGRESS, 'transfer' => Batch::STATUS_PENDING] as $flow => $status) {
             $this->setting('production_flow_mode', $flow);
             ProductionFlow::forget();
-            $order = WorkOrder::factory()->create(['planned_qty' => 4, 'produced_qty' => 4, 'status' => WorkOrder::STATUS_IN_PROGRESS, 'planned_start_at' => null]);
+            $order = WorkOrder::factory()->create(['planned_qty' => 4, 'produced_qty' => 4, 'status' => WorkOrder::STATUS_IN_PROGRESS, 'planned_start_at' => null, 'completed_at' => now()]);
             $batch = fn (int $number, string $status, float $produced = 0) => Batch::factory()->create([
                 'work_order_id' => $order->id, 'batch_number' => $number, 'target_qty' => 4, 'produced_qty' => $produced, 'status' => $status,
             ]);
@@ -916,6 +971,27 @@ class CalledOffOrderMaterialTest extends TestCase
 
             $this->assertSame(WorkOrder::STATUS_IN_PROGRESS, $order->fresh()->status, $flow);
         }
+
+        // Nor is it finished with the last one, as it was reopened to make more.
+        $this->batch = $order->batches()->where('status', Batch::STATUS_PENDING)->sole();
+        $this->cancelBatch();
+        $this->assertSame(WorkOrder::STATUS_IN_PROGRESS, $order->fresh()->status);
+    }
+
+    public function test_an_order_is_finished_whichever_of_its_last_batches_is_cancelled_first(): void
+    {
+        $this->setting('production_flow_mode', 'transfer');
+        ProductionFlow::forget();
+        Batch::factory()->create(['work_order_id' => $this->order->id, 'batch_number' => 2, 'target_qty' => 4, 'produced_qty' => 4, 'status' => Batch::STATUS_DONE]);
+        $pending = Batch::factory()->create(['work_order_id' => $this->order->id, 'batch_number' => 3, 'target_qty' => 4, 'produced_qty' => 0, 'status' => Batch::STATUS_PENDING]);
+        $this->order->update(['produced_qty' => 4]);
+
+        $this->cancelBatch();
+        $this->assertSame(WorkOrder::STATUS_IN_PROGRESS, $this->order->fresh()->status);
+
+        $this->batch = $pending;
+        $this->cancelBatch();
+        $this->assertSame(WorkOrder::STATUS_DONE, $this->order->fresh()->status);
     }
 
     public function test_cancelling_the_only_batch_leaves_its_order_in_progress(): void
