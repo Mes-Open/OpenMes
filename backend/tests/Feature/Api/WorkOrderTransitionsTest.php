@@ -155,6 +155,7 @@ class WorkOrderTransitionsTest extends TestCase
     public function test_admin_can_update_pending_batch(): void
     {
         $wo = $this->makeWO();
+        $wo->update(['planned_qty' => 100]); // the factory's may be below 25
         $batch = Batch::factory()->create(['work_order_id' => $wo->id, 'status' => Batch::STATUS_PENDING, 'target_qty' => 10]);
 
         $this->authAdmin()->patchJson("/api/v1/batches/{$batch->id}", ['target_qty' => 25])
