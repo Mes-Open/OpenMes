@@ -5247,6 +5247,7 @@
     "— Select crew (required) —": "— Select crew (required) —",
     "— Select role —": "— Select role —",
     "This account also has: :roles. These stay unless you choose a different role.": "This account also has: :roles. These stay unless you choose a different role.",
+    "Only an administrator can change your roles.": "Only an administrator can change your roles.",
     "Saving replaces all current roles (:roles) with :role.": "Saving replaces all current roles (:roles) with :role.",
     "— Select work order —": "— Select work order —",
     "— Select workstation —": "— Select workstation —",

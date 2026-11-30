@@ -43,7 +43,7 @@ export default function UserEdit() {
                 <div>{__('Regular workstation')}: {assignments.station ? <Link className="underline" href={`/admin/lines/${assignments.station.line_id}/workstations/${assignments.station.id}/edit`}>{assignments.station.name}</Link> : <Link className="underline" href="/admin/lines">{__('Create a worker profile below, then assign it to a workstation.')}</Link>}</div>
                 <p className="text-sm text-om-muted">{__('The operator selects the working station after login using Change line.')}</p>
             </section>}
-            <UserForm form={form} roles={roles} workstations={workstations} crews={crews} wageGroups={wageGroups} skills={skills} grantablePermissions={grantablePermissions} rolePermissions={rolePermissions} hooks={hooks} linkableWorkers={linkableWorkers} linkedWorker={w} userId={user.id} currentRole={user.role} otherRoles={user.other_roles} isEdit onSubmit={submit} />
+            <UserForm form={form} roles={roles} workstations={workstations} crews={crews} wageGroups={wageGroups} skills={skills} grantablePermissions={grantablePermissions} rolePermissions={rolePermissions} hooks={hooks} linkableWorkers={linkableWorkers} linkedWorker={w} userId={user.id} currentRole={user.role} otherRoles={user.other_roles} roleLocked={user.role_locked} isEdit onSubmit={submit} />
         </div>
     );
 }

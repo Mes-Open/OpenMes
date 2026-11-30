@@ -19,7 +19,7 @@ import useConfirm from '../../../components/useConfirm';
  * password is confirmed (password + password_confirmation). On edit, leaving
  * password blank keeps the current one.
  */
-export default function UserForm({ form, roles = [], workstations = [], crews = [], wageGroups = [], skills = [], grantablePermissions = [], rolePermissions = {}, hooks, isEdit, onSubmit, bare = false, onCancel, linkableWorkers = [], linkedWorker = null, userId = null, currentRole = null, otherRoles = [] }) {
+export default function UserForm({ form, roles = [], workstations = [], crews = [], wageGroups = [], skills = [], grantablePermissions = [], rolePermissions = {}, hooks, isEdit, onSubmit, bare = false, onCancel, linkableWorkers = [], linkedWorker = null, userId = null, currentRole = null, otherRoles = [], roleLocked = false }) {
     const { data, setData, errors, processing } = form;
     const isUser = data.account_type === 'user';
     const { confirm, dialog } = useConfirm();
@@ -126,9 +126,13 @@ export default function UserForm({ form, roles = [], workstations = [], crews = 
                         value={data.role == null ? '' : String(data.role)}
                         onChange={(v) => setData('role', v)}
                         placeholder={__("— Select role —")}
+                        disabled={roleLocked}
                         className="w-full"
                     />
-                    {otherRoles.length > 0 && (
+                    {roleLocked && (
+                        <p className="mt-1 text-xs text-om-muted">{__('Only an administrator can change your roles.')}</p>
+                    )}
+                    {otherRoles.length > 0 && !roleLocked && (
                         <p className="mt-1 text-xs text-om-muted">
                             {keepsOtherRoles
                                 ? __('This account also has: :roles. These stay unless you choose a different role.', { roles: otherRoles.join(', ') })

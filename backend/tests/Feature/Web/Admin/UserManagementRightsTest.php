@@ -9,6 +9,7 @@ use App\Models\Workstation;
 use App\Support\AccountRights;
 use App\Support\InspectionPermissions;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Inertia\Testing\AssertableInertia;
 use Spatie\Permission\Models\Permission;
@@ -332,11 +333,24 @@ class UserManagementRightsTest extends TestCase
             fn (User $account) => $account->lines()->sync([$line->id]),
         ));
 
+        DB::enableQueryLog();
         $outOfReach = AccountRights::outOfReach($editor);
+        // The editor's lines are read once, not for every account.
+        $this->assertCount(1, array_filter(DB::getQueryLog(), fn ($query) => str_contains($query['query'], 'inner join "line_user"') && $query['bindings'] === [$editor->id]));
 
         $this->assertNotContains($accounts[0]->id, $outOfReach);
         $this->assertContains($accounts[1]->id, $outOfReach);
         $this->assertNotContains($editor->id, $outOfReach);
+    }
+
+    public function test_the_form_says_whose_roles_cannot_be_changed(): void
+    {
+        $locked = fn (User $as, User $account) => $this->actingAs($as)->get(route('admin.users.edit', $account))
+            ->viewData('page')['props']['user']['role_locked'];
+
+        $this->assertTrue($locked($this->editor, $this->editor));
+        $this->assertFalse($locked($this->editor, User::factory()->create()->assignRole('Operator')));
+        $this->assertFalse($locked($this->admin, $this->admin));
     }
 
     public function test_guests_and_people_without_the_tab_stay_out(): void

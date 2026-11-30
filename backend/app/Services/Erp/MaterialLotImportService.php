@@ -158,6 +158,10 @@ class MaterialLotImportService
                     // Never shrink quantity_received below what is available — the ERP
                     // may only report the free remainder of a larger receipt.
                     $attributes['quantity_received'] = max((float) $lot->quantity_received, $quantity);
+                    // A lot that had run out can be picked again.
+                    if (! isset($attributes['status']) && $lot->status === MaterialLot::STATUS_CONSUMED && $attributes['quantity_available'] > 0) {
+                        $attributes['status'] = MaterialLot::STATUS_RELEASED;
+                    }
                     $lot->update($attributes);
                 });
 
@@ -212,6 +216,12 @@ class MaterialLotImportService
     /**
      * Re-derive each touched material's warehouse total from its lot rows, so the
      * bulk row keeps meaning "everything of this material in this warehouse".
+     * Open orders that use material without picking lots book it off this total
+     * only, so that comes off here.
+     *
+     * The totals are locked before the rest is read, as booking locks them first
+     * too: one made meanwhile is either read here or applied after this. In one
+     * order, so two imports cannot wait for each other.
      *
      * One grouped SUM for the whole batch instead of a query and a transaction per
      * pair: a 5000-row lot sync can touch hundreds of pairs, and paying a round
@@ -228,29 +238,29 @@ class MaterialLotImportService
         $warehouseIds = array_unique(array_map(fn (array $pair) => $pair[0], $pairs));
         $materialIds = array_unique(array_map(fn (array $pair) => $pair[1], $pairs));
 
-        $totals = WarehouseStock::query()
-            ->selectRaw('warehouse_id, material_id, sum(quantity) as total')
-            ->whereIn('warehouse_id', $warehouseIds)
-            ->whereIn('material_id', $materialIds)
-            ->whereNotNull('material_lot_id')
-            ->groupBy('warehouse_id', 'material_id')
-            ->get()
-            ->keyBy(fn ($row) => $row->warehouse_id.':'.$row->material_id);
+        uasort($pairs, fn (array $a, array $b) => [$a[1], $a[0]] <=> [$b[1], $b[0]]);
 
-        DB::transaction(function () use ($pairs, $totals) {
-            foreach ($pairs as $key => [$warehouseId, $materialId]) {
-                WarehouseStock::updateOrCreate(
-                    [
-                        'warehouse_id' => $warehouseId,
-                        'material_id' => $materialId,
-                        'material_lot_id' => null,
-                        'product_type_id' => null,
-                    ],
-                    [
-                        'quantity' => round((float) ($totals[$key]->total ?? 0), 3),
-                        'erp_synced_at' => now(),
-                    ],
-                );
+        DB::transaction(function () use ($pairs, $warehouseIds, $materialIds) {
+            $rows = array_map(fn (array $pair) => $this->warehouseStock->lockOrCreate([
+                'warehouse_id' => $pair[0],
+                'material_id' => $pair[1],
+            ]), $pairs);
+
+            $totals = WarehouseStock::query()
+                ->selectRaw('warehouse_id, material_id, sum(quantity) as total')
+                ->whereIn('warehouse_id', $warehouseIds)
+                ->whereIn('material_id', $materialIds)
+                ->whereNotNull('material_lot_id')
+                ->groupBy('warehouse_id', 'material_id')
+                ->get()
+                ->keyBy(fn ($row) => $row->warehouse_id.':'.$row->material_id);
+            $booked = $this->usage->bookedWithoutLots($warehouseIds, $materialIds);
+
+            foreach ($rows as $key => $row) {
+                $row->update([
+                    'quantity' => round((float) ($totals[$key]->total ?? 0) - ($booked[$key] ?? 0), 3),
+                    'erp_synced_at' => now(),
+                ]);
             }
         });
     }

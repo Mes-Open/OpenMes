@@ -50,7 +50,8 @@ class UserManagementController extends Controller
             'workerCodes' => $this->linkedWorkerCodes(),
             'currentUserId' => auth()->id(),
             // Saving or deleting these is refused, so the list does not offer it.
-            'outOfReach' => AccountRights::outOfReach(auth()->user()),
+            // Not worked out again when the page only asks for something else.
+            'outOfReach' => fn () => AccountRights::outOfReach(auth()->user()),
         ];
     }
 
@@ -264,6 +265,8 @@ class UserManagementController extends Controller
                 'force_password_change' => (bool) $user->force_password_change,
                 'role' => $this->roleNames($user)->first(),
                 'other_roles' => $this->roleNames($user)->slice(1)->values(),
+                // Their own roles: update() leaves them alone.
+                'role_locked' => $user->is(auth()->user()) && ! auth()->user()->hasRole('Admin'),
                 'permissions' => $user->getDirectPermissions()->pluck('name')->intersect(InspectionPermissions::ALL)->values()->all(),
                 'worker' => $user->worker ? [
                     'id' => $user->worker->id,

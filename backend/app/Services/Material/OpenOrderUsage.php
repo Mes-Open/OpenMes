@@ -19,6 +19,9 @@ use Illuminate\Database\Eloquent\Builder;
  * is also off a warehouse's balance, which only happens when the consumption is
  * booked.
  *
+ * A reopened order counts from when it was last finished: the ERP knows what it
+ * had used by then.
+ *
  * Read these with the row the result is written to locked, so nothing is taken
  * or booked between the two.
  */
@@ -38,6 +41,7 @@ class OpenOrderUsage
     {
         $batches = Batch::query()
             ->whereHas('workOrder', fn (Builder $order) => $order->whereNotIn('status', WorkOrder::TERMINAL_STATUSES))
+            ->whereNotIn('id', MaterialAllocation::knownToErp()->where('material_id', $materialId)->select('batch_id'))
             ->select('id');
 
         // The movements themselves: an allocation can be booked off several
@@ -66,6 +70,27 @@ class OpenOrderUsage
     public function bookedFromLotAt(int $lotId, int $warehouseId): float
     {
         return $this->lotShare($lotId, fn (MaterialAllocation $allocation) => (float) $allocation->location_deducted_qty, $warehouseId);
+    }
+
+    /**
+     * What open orders have booked off warehouse balances without picking lots,
+     * so off a material's total there and none of its lot rows.
+     *
+     * @param  list<int>  $warehouseIds
+     * @param  list<int>  $materialIds
+     * @return array<string, float> "warehouse id:material id" => quantity
+     */
+    public function bookedWithoutLots(array $warehouseIds, array $materialIds): array
+    {
+        return MaterialAllocation::takenByOpenOrders()
+            ->whereIn('consumption_warehouse_id', $warehouseIds)
+            ->whereIn('material_id', $materialIds)
+            ->whereDoesntHave('lotPicks')
+            ->selectRaw('consumption_warehouse_id, material_id, sum(location_deducted_qty) as booked')
+            ->groupBy('consumption_warehouse_id', 'material_id')
+            ->get()
+            ->mapWithKeys(fn ($row) => [$row->consumption_warehouse_id.':'.$row->material_id => (float) $row->booked])
+            ->all();
     }
 
     /**

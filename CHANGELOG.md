@@ -31,14 +31,20 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
   - `stock_quantity` in material imports left out running batches, but not the finished
     batches of an open order.
 
-  All of this is now left out until the order is finished, cancelled or rejected. Send the
+  All of this is now left out until the order is finished, cancelled or rejected. If an
+  order is reopened, only what it uses from then on is left out. Usage booked without
+  picking lots also stays off a warehouse total that a lot list rebuilds, and a lot that
+  had run out can be picked again once the ERP reports stock on it. Send the
   ERP's figures as they are. A physical count has to include what open orders have used
   (see the warehouse rollout guide).
 - **Saving an account no longer drops roles the form doesn't show.** The form shows one role,
   and saving someone else's account removed any others. They now stay unless a different
   role is chosen, which replaces them all. The form names the other roles and says what
   saving will do, and the list shows every role. The mobile app sends the role only when it
-  was changed.
+  was changed. People who aren't administrators can't change their own roles, and the form
+  now says so.
+- **Every way of finishing an order records when it was finished.** The API and machine
+  messages didn't.
 - **The user list no longer offers Edit and Delete on accounts the server would refuse.**
 - **Sign-ins and sign-outs are logged once.** Laravel registered the listeners in
   `app/Listeners` a second time, so each one ran twice and every sign-in, sign-out and

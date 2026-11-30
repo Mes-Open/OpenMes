@@ -2566,8 +2566,10 @@ POST /api/v1/erp/material-lots/import
 ```
 
 The ERP is authoritative about what physically exists, so `quantity_available`
-**replaces** the lot's remaining quantity — re-running the sync converges instead of
-inflating stock. Lots are matched by (`material_code`, `lot_number`). A lot's
+**replaces** the lot's remaining quantity, less what
+[open orders have taken](#stock-figures-and-open-orders) — re-running the sync converges
+instead of inflating stock. A lot that had run out can be picked again once it has stock,
+unless the row sets another `status`. Lots are matched by (`material_code`, `lot_number`). A lot's
 `unit_of_measure`, when given, must be the material's unit after
 [unit aliases](#units-of-measure) — otherwise the row fails.
 
@@ -2687,9 +2689,26 @@ POST /api/v1/erp/stock/import            # scope: erp:stock:write
 Each row names **exactly one** item — `material_code` or `product_type_code`. A row's
 `unit_of_measure`, when given, must be the item's unit after
 [unit aliases](#units-of-measure) — otherwise the row fails. The
-quantity is a snapshot that replaces the OpenMES balance, and the resulting change to
+quantity is a snapshot that replaces the OpenMES balance, less what
+[open orders have taken](#stock-figures-and-open-orders), and the resulting change to
 the global per-material quantity is booked as an audited `adjustment`, so allocation,
 MRP and the shortage reports never see an unexplained jump.
+
+##### Stock figures and open orders
+
+Send the ERP's own figures, also while orders are open. The ERP learns what an order used
+only once the order is finished, so until then OpenMES leaves out what that order has
+taken:
+
+- **warehouse balances** (here and for lots): the consumption booked there;
+- **a lot's `quantity_available`:** what was picked from it;
+- **`stock_quantity` in material imports:** both.
+
+`GET /erp/stock` can therefore return less than you sent. That is not a failed sync, so
+don't correct the ERP to match. A reopened order counts only from when it was last
+finished. If you send a physical count, or your ERP hears of consumption earlier, add back
+what open orders have used. See the
+[warehouse and ERP rollout guide](warehouse-erp-rollout.md).
 
 #### Read Balances
 

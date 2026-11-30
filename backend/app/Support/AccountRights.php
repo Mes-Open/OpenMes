@@ -29,8 +29,12 @@ final class AccountRights
     /** Roles that can do everything another role can: holding one counts as holding the other. */
     private const INCLUDES = ['Supervisor' => ['Operator']];
 
-    /** May this person change the account: its details, password, role, or delete it? */
-    public static function mayManage(User $editor, User $account): bool
+    /**
+     * May this person change the account: its details, password, role, or delete it?
+     *
+     * @param  Collection<int, int>|null  $lineIds  the editor's lines, when already read
+     */
+    public static function mayManage(User $editor, User $account, ?Collection $lineIds = null): bool
     {
         if ($editor->hasRole('Admin') || $editor->is($account)) {
             return true;
@@ -39,7 +43,7 @@ final class AccountRights
         return $account->roles->every(fn (Role $role) => self::holdsRole($editor, $role->name))
             && self::missing($editor, $account->getAllPermissions()->pluck('name')) === []
             && self::reachesLines($editor, ($account->relationLoaded('lines') ? $account->lines->pluck('id') : $account->lines()->pluck('lines.id'))
-                ->push($account->workstation?->line_id));
+                ->push($account->workstation?->line_id), $lineIds);
     }
 
     /**
@@ -53,8 +57,10 @@ final class AccountRights
             return [];
         }
 
+        $lineIds = $editor->lines()->pluck('lines.id');
+
         return User::with(['roles.permissions', 'permissions', 'lines:lines.id', 'workstation:id,line_id'])->orderBy('id')->get()
-            ->reject(fn (User $account) => self::mayManage($editor, $account))
+            ->reject(fn (User $account) => self::mayManage($editor, $account, $lineIds))
             ->values() // a list, or the page gets an object
             ->modelKeys();
     }
@@ -112,11 +118,14 @@ final class AccountRights
         );
     }
 
-    /** @param  Collection<int, int|null>  $lineIds */
-    private static function reachesLines(User $editor, Collection $lineIds): bool
+    /**
+     * @param  Collection<int, int|null>  $lineIds
+     * @param  Collection<int, int>|null  $own  the editor's lines, when already read
+     */
+    private static function reachesLines(User $editor, Collection $lineIds, ?Collection $own = null): bool
     {
         return $editor->hasAnyRole(['Admin', 'Supervisor'])
-            || $lineIds->filter()->diff($editor->lines()->pluck('lines.id'))->isEmpty();
+            || $lineIds->filter()->diff($own ?? $editor->lines()->pluck('lines.id'))->isEmpty();
     }
 
     private static function coversRole(User $editor, string $role): bool

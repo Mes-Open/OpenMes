@@ -79,7 +79,8 @@ class MaterialAllocation extends Model
 
     /**
      * What open orders have taken: material their running batches hold and
-     * material their finished ones have used. A cancelled batch took nothing.
+     * material their finished ones have used. A cancelled batch took nothing,
+     * and the ERP already knows what a reopened order used before.
      *
      * @param  Builder<MaterialAllocation>  $query
      */
@@ -90,7 +91,21 @@ class MaterialAllocation extends Model
             ->whereHas('workOrder', fn (Builder $order) => $order->whereNotIn('status', WorkOrder::TERMINAL_STATUSES)))
             ->where(fn (Builder $taken) => $taken
                 ->where('status', self::STATUS_CONSUMED)
-                ->orWhere(fn (Builder $held) => $held->heldByRunningBatches()));
+                ->orWhere(fn (Builder $held) => $held->heldByRunningBatches()))
+            ->whereNotIn('id', self::knownToErp()->select('id'));
+    }
+
+    /**
+     * Used by the time the order was last finished, so in what the ERP was told
+     * then. That stays so when the order is reopened.
+     *
+     * @param  Builder<MaterialAllocation>  $query
+     */
+    public function scopeKnownToErp(Builder $query): void
+    {
+        $query->where('status', self::STATUS_CONSUMED)
+            ->whereHas('batch.workOrder', fn (Builder $order) => $order
+                ->whereColumn('work_orders.completed_at', '>=', 'material_allocations.consumed_at'));
     }
 
     /**
