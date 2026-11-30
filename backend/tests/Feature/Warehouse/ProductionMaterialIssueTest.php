@@ -107,6 +107,48 @@ class ProductionMaterialIssueTest extends TestCase
         return app(WorkOrderStockDocumentService::class)->generateMaterialIssue($workOrder)->load('lines');
     }
 
+    public function test_the_release_also_lists_what_a_cancelled_batch_used(): void
+    {
+        $steel = $this->materialWithStock(500);
+        $order = $this->workOrderUsing($steel);
+        $this->consumeOnTheShopFloor($order, $steel, 100);
+
+        // Another batch used 30 and spoiled 5 of its 40 before it was cancelled.
+        $batch = Batch::factory()->create(['work_order_id' => $order->id]);
+        $allocation = MaterialAllocation::factory()->create([
+            'material_id' => $steel->id, 'work_order_id' => $order->id, 'batch_id' => $batch->id, 'allocated_qty' => 40,
+        ]);
+        app(MaterialAllocationService::class)->recordConsumption($allocation, 30, 5);
+        app(MaterialAllocationService::class)->returnForBatch($batch);
+        $batch->update(['status' => Batch::STATUS_CANCELLED]);
+        $this->assertEquals(365.0, $this->balance($steel));
+
+        $document = $this->release($order);
+
+        $this->assertSame([100.0, 35.0], $document->lines->map(fn ($line) => (float) $line->quantity)->all());
+        $this->assertTrue($document->lines->every(fn ($line) => $line->booked_at_source));
+        app(StockDocumentService::class)->post($document);
+        $this->assertEquals(365.0, $this->balance($steel));
+    }
+
+    public function test_a_cancelled_batch_does_not_mark_what_was_produced_as_taken(): void
+    {
+        $steel = $this->materialWithStock(500);
+        $order = $this->workOrderUsing($steel);
+
+        // The only batch was cancelled; the pieces were reported on the order itself.
+        $this->consumeOnTheShopFloor($order, $steel, 20);
+        $batch = $order->batches()->sole();
+        app(MaterialAllocationService::class)->returnForBatch($batch);
+        $batch->update(['status' => Batch::STATUS_CANCELLED]);
+
+        $document = $this->release($order);
+
+        $this->assertSame([[100.0, false], [20.0, true]], $document->lines->map(fn ($line) => [(float) $line->quantity, $line->booked_at_source])->all());
+        app(StockDocumentService::class)->post($document);
+        $this->assertEquals(380.0, $this->balance($steel));
+    }
+
     private function documentMovements(StockDocument $document): int
     {
         return StockMovement::where('source_type', StockMovement::SOURCE_STOCK_DOCUMENT)

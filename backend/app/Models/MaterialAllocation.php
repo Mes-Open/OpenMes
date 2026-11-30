@@ -83,16 +83,15 @@ class MaterialAllocation extends Model
     }
 
     /**
-     * What open orders have taken: material their running batches hold and
-     * material their finished ones have used. A cancelled batch took nothing,
-     * and the ERP already knows what a reopened order used before.
+     * What open orders have taken: material their running batches hold, and
+     * material their finished and cancelled ones have used. Not what a reopened
+     * order used before: the ERP already knows that.
      *
      * @param  Builder<MaterialAllocation>  $query
      */
     public function scopeTakenByOpenOrders(Builder $query): void
     {
         $query->whereHas('batch', fn (Builder $batch) => $batch
-            ->where('status', '!=', Batch::STATUS_CANCELLED)
             ->whereHas('workOrder', fn (Builder $order) => $order->whereNotIn('status', WorkOrder::TERMINAL_STATUSES)))
             ->where(fn (Builder $taken) => $taken
                 ->where('status', self::STATUS_CONSUMED)
@@ -131,7 +130,8 @@ class MaterialAllocation extends Model
 
     /**
      * While the batch runs, all it was given, or what it has used if that is
-     * more. Once it has finished, what it used and scrapped: the rest went back.
+     * more. Once it has finished or been cancelled, what it used and scrapped:
+     * the rest went back.
      */
     public function takenQuantity(): float
     {

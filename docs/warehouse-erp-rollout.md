@@ -186,11 +186,11 @@ Order matters: an item must exist before a lot or a balance can reference it.
 
    Send the ERP's own figures, also while orders are open. The ERP learns what an order
    used from its release document, once the order is finished, so until then OpenMES
-   leaves out what that order's batches have taken: the running ones and the finished
-   ones. A balance leaves out the consumption already booked at that warehouse, a lot
-   what was picked from it, and `stock_quantity` in a material import both. If your ERP
-   hears of consumption earlier, or you enter a physical count, add back what open
-   orders have used before importing. Sync balances only once the ERP has booked the
+   leaves out what that order's running batches have taken and what its finished and
+   cancelled ones have used. A balance leaves out the consumption already booked at that
+   warehouse, a lot what was picked from it, and `stock_quantity` in a material import
+   both. If your ERP hears of consumption earlier, or you enter a physical count, add
+   back what open orders have used before importing. Sync balances only once the ERP has booked the
    release documents of finished orders: OpenMES no longer leaves those out.
 
    Some usage gets no release document. Book it in the ERP yourself, from the order's

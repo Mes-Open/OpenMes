@@ -68,8 +68,12 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
   - No step of a cancelled or rejected order, or of a cancelled batch, can be started,
     finished or skipped. When whole batches move between steps, this used to work and put
     a cancelled order back in progress.
+  - Cancelling a single batch (API) follows the same rules. It used to return everything,
+    even recorded usage. ERP imports now leave out what a cancelled batch used, as they do
+    for finished ones. When the release document is based on the BOM, it lists that usage
+    on separate lines, which do not take it off stock again.
   - Usage can no longer be recorded on material that has just been settled.
-  - Orders cancelled before this version are not changed.
+  - Orders and batches cancelled before this version are not changed.
 
 ## [0.30.0] - 2026-11-30
 

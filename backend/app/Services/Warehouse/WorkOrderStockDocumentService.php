@@ -11,6 +11,7 @@ use App\Models\StockDocument;
 use App\Models\Warehouse;
 use App\Models\WorkOrder;
 use App\Services\Material\LotPickingService;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 
@@ -26,7 +27,8 @@ use Illuminate\Support\Facades\Log;
  *
  * Material lines come from what was actually consumed per lot when the shop floor
  * recorded it, and fall back to the order's BOM × produced quantity when it did
- * not — a bakery that books flour by recipe still gets a correct release.
+ * not — a bakery that books flour by recipe still gets a correct release. What
+ * cancelled batches used is listed either way, as it is gone from stock too.
  *
  * A semi-finished part — a product type that some material is produced by — is
  * received as that material into the raw-material warehouse, with one released
@@ -100,15 +102,24 @@ class WorkOrderStockDocumentService
 
         $lines = $this->consumedLines($workOrder);
 
-        if ($lines === []) {
-            $lines = $this->bomLines($workOrder, $quantity ?? $this->producedQuantity($workOrder));
+        if ($lines !== []) {
+            $lines = $this->markBookedAtSource($lines, $this->bookedMaterials($workOrder));
+        } else {
+            // The BOM covers what was produced, so not what cancelled batches
+            // used: that comes on lines of its own, off stock already.
+            $cancelled = fn (Builder $batch) => $batch->where('status', Batch::STATUS_CANCELLED);
+            $lines = [
+                ...$this->markBookedAtSource(
+                    $this->bomLines($workOrder, $quantity ?? $this->producedQuantity($workOrder)),
+                    $this->bookedMaterials($workOrder)->whereDoesntHave('batch', $cancelled),
+                ),
+                ...$this->usedLines($this->bookedMaterials($workOrder)->whereHas('batch', $cancelled)),
+            ];
         }
 
         if ($lines === []) {
             return null;
         }
-
-        $lines = $this->markBookedAtSource($workOrder, $lines);
 
         return $this->documents->createDraft([
             'type' => StockDocument::TYPE_MATERIAL_ISSUE,
@@ -332,14 +343,12 @@ class WorkOrderStockDocumentService
      * allocated still leaves stock only when the release is posted.
      *
      * @param  array<int, array<string, mixed>>  $lines
+     * @param  Builder<MaterialAllocation>  $booked
      * @return array<int, array<string, mixed>>
      */
-    private function markBookedAtSource(WorkOrder $workOrder, array $lines): array
+    private function markBookedAtSource(array $lines, Builder $booked): array
     {
-        $allocated = MaterialAllocation::query()
-            ->where(fn ($q) => $q->where('work_order_id', $workOrder->id)
-                ->orWhereHas('batch', fn ($b) => $b->where('work_order_id', $workOrder->id)))
-            ->whereIn('status', [MaterialAllocation::STATUS_ALLOCATED, MaterialAllocation::STATUS_CONSUMED])
+        $allocated = $booked
             ->distinct()
             ->pluck('material_id')
             ->map(fn ($id) => (int) $id)
@@ -349,6 +358,40 @@ class WorkOrderStockDocumentService
             ...$line,
             'booked_at_source' => in_array((int) ($line['material_id'] ?? 0), $allocated, true),
         ], $lines);
+    }
+
+    /**
+     * Allocations of the order whose material the shop floor took off stock.
+     *
+     * @return Builder<MaterialAllocation>
+     */
+    private function bookedMaterials(WorkOrder $workOrder): Builder
+    {
+        return MaterialAllocation::query()
+            ->where(fn ($q) => $q->where('work_order_id', $workOrder->id)
+                ->orWhereHas('batch', fn ($b) => $b->where('work_order_id', $workOrder->id)))
+            ->whereIn('status', [MaterialAllocation::STATUS_ALLOCATED, MaterialAllocation::STATUS_CONSUMED]);
+    }
+
+    /**
+     * What these allocations used and scrapped, one line per material.
+     *
+     * @param  Builder<MaterialAllocation>  $allocations
+     * @return array<int, array<string, mixed>>
+     */
+    private function usedLines(Builder $allocations): array
+    {
+        return $allocations->with('material')->get()
+            ->filter(fn (MaterialAllocation $allocation) => $allocation->material !== null)
+            ->groupBy('material_id')
+            ->map(fn ($rows) => [
+                'material_id' => $rows->first()->material_id,
+                'unit_of_measure' => $rows->first()->material->unit_of_measure,
+                'quantity' => $rows->sum(fn (MaterialAllocation $allocation) => (float) $allocation->consumed_qty + (float) $allocation->scrap_qty),
+                'booked_at_source' => true,
+            ])
+            ->filter(fn (array $line) => $line['quantity'] > 0)
+            ->values()->all();
     }
 
     /**

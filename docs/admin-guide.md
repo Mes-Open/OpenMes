@@ -237,12 +237,16 @@ actions, the API, the ERP and machine messages. Finished batches do not change.
 
 No step of a cancelled or rejected order can be started, finished or skipped.
 
+Cancelling a single batch (through the API) follows the same rules, but for good: a
+cancelled batch cannot be reopened. What it used is included in the order's release
+document.
+
 Reopening the order takes the returned material again, from the same lots where they
 still have it. It is refused when there is not enough material and negative stock is
 blocked, or when the released lots cannot cover it.
 
-Orders cancelled before this version are not changed: any material they still hold stays
-reserved.
+Orders and batches cancelled before this version are not changed. Any material those
+orders still hold stays reserved.
 
 ### Importing data (Admin → Import)
 

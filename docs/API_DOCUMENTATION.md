@@ -598,6 +598,19 @@ GET /api/v1/batches/{id}
 Authorization: Bearer <token>
 ```
 
+#### Cancel Batch
+
+```http
+POST /api/v1/batches/{id}/cancel
+Authorization: Bearer <token>
+```
+
+Requires the right to change the order. The batch keeps what it has used, and the rest
+goes back to stock, by the same rules as for a whole order (see
+[Cancelling and reopening](admin-guide.md#cancelling-and-reopening)). A cancelled batch
+cannot be reopened. Returns `422` when the batch is already finished or cancelled, or
+when its location does not hold what the batch used and negative stock is blocked.
+
 ---
 
 ### Batch Steps
@@ -2159,9 +2172,10 @@ order, for a running one it is the change request's reason.
 
 When a running order is cancelled, OpenMES keeps what its unfinished batches have used
 and returns the rest to stock (see [Cancelling and reopening](admin-guide.md#cancelling-and-reopening)).
-What it used is in the order's `consumption` section (`?include=consumption`). No release document is created
-for a cancelled order, so book that usage in the ERP before its next stock sync:
-OpenMES takes the ERP's figure as it is, and would otherwise bring the used material back.
+What it used is in the order's `consumption` section (`?include=consumption`). No release
+document is created for a cancelled order, so book that usage in the ERP before its next
+stock sync: OpenMES takes the ERP's figure as it is, and would otherwise bring the used
+material back.
 
 ```json
 // 200 — not started, cancelled at once

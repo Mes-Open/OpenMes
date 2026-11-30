@@ -421,26 +421,12 @@ class MaterialAllocationService
         DB::transaction(function () use ($workOrder) {
             $allocations = $this->inUnfinishedBatches($workOrder)
                 ->where('status', MaterialAllocation::STATUS_ALLOCATED)
-                ->with(['batch', 'batchStep'])
                 ->get();
 
             foreach ($allocations as $allocation) {
-                $consumed = $this->consumedSoFar($allocation);
-                $used = $consumed + (float) $allocation->scrap_qty;
-                $released = $this->settle($allocation, $consumed, 'Batch #:batch — order called off, unused material returned to stock');
-                $lots = $this->lotPicking->returnUnusedForAllocation($allocation, $used);
+                $released = $this->returnUnused($allocation, 'Batch #:batch — order called off, unused material returned to stock');
 
-                $allocation->update([
-                    'status' => $used > 0 ? MaterialAllocation::STATUS_CONSUMED : MaterialAllocation::STATUS_RETURNED,
-                    'consumed_qty' => $consumed,
-                    'consumed_at' => $used > 0 ? now() : null,
-                    'returned_qty' => (float) $allocation->returned_qty + $released,
-                    'released_qty' => $released,
-                    'released_lots' => $lots ?: null,
-                    ...$this->priceSnapshot($allocation, $consumed),
-                ]);
-
-                $this->writeGenealogy($allocation->load('lotPicks'));
+                $allocation->update(['released_qty' => $released['qty'], 'released_lots' => $released['lots'] ?: null]);
             }
         });
     }
@@ -502,40 +488,24 @@ class MaterialAllocationService
         });
     }
 
+    /**
+     * The batch was cancelled: it keeps what it has used, and the rest goes back
+     * to stock and to its lots, as when its order is called off. For good, as a
+     * cancelled batch does not start again.
+     *
+     * Call it in the transaction that cancels the batch, with its order locked:
+     * starting and finishing steps lock it as well.
+     */
     public function returnForBatch(Batch $batch): void
     {
         DB::transaction(function () use ($batch) {
-            $allocations = MaterialAllocation::where('batch_id', $batch->id)
+            $allocations = $this->lockedByMaterial()
+                ->where('batch_id', $batch->id)
                 ->where('status', MaterialAllocation::STATUS_ALLOCATED)
-                ->lockForUpdate()
-                ->with('material')
                 ->get();
 
             foreach ($allocations as $allocation) {
-                if ($allocation->material) {
-                    $this->stockMovements->record(
-                        $allocation->material,
-                        StockMovement::TYPE_RETURN,
-                        (float) $allocation->allocated_qty,
-                        sourceType: StockMovement::SOURCE_BATCH,
-                        sourceId: $allocation->batch_id,
-                        reason: StockMovementReason::make('Batch #:batch cancelled — return to stock', ['batch' => $allocation->batch_id]),
-                    );
-                    $this->releaseReservation($allocation->material, (float) $allocation->allocated_qty);
-                }
-
-                // Give back anything already taken off the location: a cancelled batch
-                // consumed nothing, so a location that was debited by an operator's
-                // entry must be made whole again.
-                $this->consumptionLocation->reverse($allocation);
-
-                // Lot tracking: return picked qty back to each lot.
-                $this->lotPicking->returnPicksForAllocation($allocation);
-
-                $allocation->update([
-                    'status' => MaterialAllocation::STATUS_RETURNED,
-                    'returned_qty' => $allocation->allocated_qty,
-                ]);
+                $this->returnUnused($allocation, 'Batch #:batch cancelled — return to stock');
             }
         });
     }
@@ -850,21 +820,53 @@ class MaterialAllocationService
     }
 
     /**
-     * Allocations of the order's unfinished batches, locked. By material, so two
-     * orders called off at the same time lock their materials in the same order.
+     * Allocations to settle, locked. By material, so two batches or orders
+     * called off at the same time lock their materials in the same order.
      *
      * @return \Illuminate\Database\Eloquent\Builder<MaterialAllocation>
      */
-    private function inUnfinishedBatches(WorkOrder $workOrder): \Illuminate\Database\Eloquent\Builder
+    private function lockedByMaterial(): \Illuminate\Database\Eloquent\Builder
     {
         return MaterialAllocation::query()
+            ->orderBy('material_id')->orderBy('id')
+            ->lockForUpdate()
+            ->with(['material', 'lotPicks', 'batch', 'batchStep']);
+    }
+
+    /** @return \Illuminate\Database\Eloquent\Builder<MaterialAllocation> */
+    private function inUnfinishedBatches(WorkOrder $workOrder): \Illuminate\Database\Eloquent\Builder
+    {
+        return $this->lockedByMaterial()
             ->whereIn('batch_id', Batch::query()
                 ->where('work_order_id', $workOrder->id)
                 ->whereNotIn('status', [Batch::STATUS_DONE, Batch::STATUS_CANCELLED])
-                ->select('id'))
-            ->orderBy('material_id')->orderBy('id')
-            ->lockForUpdate()
-            ->with(['material', 'lotPicks']);
+                ->select('id'));
+    }
+
+    /**
+     * Settle an allocation whose batch stops before it is finished: what it has
+     * used stays used and traceable, and the rest goes back to stock and its lots.
+     *
+     * @return array{qty: float, lots: list<array{material_lot_id: int, qty: float, strategy: string}>} what went back
+     */
+    private function returnUnused(MaterialAllocation $allocation, string $reason): array
+    {
+        $consumed = $this->consumedSoFar($allocation);
+        $used = $consumed + (float) $allocation->scrap_qty;
+        $returned = $this->settle($allocation, $consumed, $reason);
+        $lots = $this->lotPicking->returnUnusedForAllocation($allocation, $used);
+
+        $allocation->update([
+            'status' => $used > 0 ? MaterialAllocation::STATUS_CONSUMED : MaterialAllocation::STATUS_RETURNED,
+            'consumed_qty' => $consumed,
+            'consumed_at' => $used > 0 ? now() : null,
+            'returned_qty' => (float) $allocation->returned_qty + $returned,
+            ...$this->priceSnapshot($allocation, $consumed),
+        ]);
+
+        $this->writeGenealogy($allocation->load('lotPicks'));
+
+        return ['qty' => $returned, 'lots' => $lots];
     }
 
     /**

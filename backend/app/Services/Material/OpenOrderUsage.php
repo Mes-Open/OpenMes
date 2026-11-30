@@ -13,7 +13,7 @@ use Illuminate\Database\Eloquent\Builder;
 /**
  * Material open orders have taken, which a figure from another system still
  * includes: it learns what an order used only once the order is finished. That
- * covers the order's finished batches as well as the running ones.
+ * covers the order's finished and cancelled batches as well as the running ones.
  *
  * "Taken" is what is off the available stock. "Booked" is the part of it that
  * is also off a warehouse's balance, which only happens when the consumption is
@@ -45,7 +45,7 @@ class OpenOrderUsage
             ->select('id');
 
         // The movements themselves: an allocation can be booked off several
-        // warehouses. A correction or a cancelled batch is a movement back.
+        // warehouses, and a correction down is a movement back.
         return -(float) StockMovement::query()
             ->where('warehouse_id', $warehouseId)
             ->where('material_id', $materialId)

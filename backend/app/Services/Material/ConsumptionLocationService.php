@@ -187,17 +187,6 @@ class ConsumptionLocationService
     }
 
     /**
-     * Give back everything this allocation took off its location(s) — used when a
-     * batch is cancelled after consumption had already been booked.
-     *
-     * @return array<int, StockMovement>
-     */
-    public function reverse(MaterialAllocation $allocation, ?User $user = null): array
-    {
-        return $this->deduct($allocation, 0, $user);
-    }
-
-    /**
      * Which location this allocation's material comes off.
      *
      * Once something has been deducted the answer is frozen on the allocation: a

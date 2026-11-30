@@ -196,30 +196,6 @@ class LotPickingService
     }
 
     /**
-     * Return lots to stock when an allocation is cancelled. Re-opens
-     * depleted lots back to available status.
-     */
-    public function returnPicksForAllocation(MaterialAllocation $allocation): void
-    {
-        DB::transaction(function () use ($allocation) {
-            $picks = $allocation->lotPicks()->with('lot')->lockForUpdate()->get();
-
-            foreach ($picks as $pick) {
-                if (! $pick->lot) {
-                    continue;
-                }
-                $pick->lot->increment('quantity_available', (float) $pick->picked_qty);
-                if ($pick->lot->status === MaterialLot::STATUS_CONSUMED && (float) $pick->lot->fresh()->quantity_available > 0) {
-                    $pick->lot->update(['status' => MaterialLot::STATUS_RELEASED]);
-                }
-                \App\Sync\CollectionBroadcaster::flush($pick->lot); // increment bypasses model events
-            }
-
-            $allocation->lotPicks()->delete();
-        });
-    }
-
-    /**
      * Return only part of an allocation's picked quantity to its lots (#99) —
      * used when the operator hands back surplus mid-batch. Walks the picks
      * newest-first (LIFO), restoring each lot's available quantity and reopening
@@ -266,7 +242,8 @@ class LotPickingService
     }
 
     /**
-     * Put back what an allocation did not use, when its order is called off.
+     * Put back what an allocation did not use, when its batch or order is called
+     * off. A lot that had run out can be picked again.
      *
      * Each lot keeps its share of what was used, in proportion to what was picked
      * from it. That is how the locations were charged, and a lot that may have

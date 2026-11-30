@@ -24,8 +24,8 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\TestCase;
 
 /**
- * Calling off an order puts back what its unfinished batches have not used, and
- * reopening it takes exactly that again.
+ * Calling off an order, or cancelling one of its batches, puts back what has not
+ * been used. Reopening the order takes exactly that again.
  */
 class CalledOffOrderMaterialTest extends TestCase
 {
@@ -423,6 +423,88 @@ class CalledOffOrderMaterialTest extends TestCase
 
         $this->expectExceptionMessage(__('Production is stopped for this work order.'));
         app(BatchService::class)->completeStep($this->step, $this->admin);
+    }
+
+    private function cancelBatch(int $status = 200): \Illuminate\Testing\TestResponse
+    {
+        return $this->actingAs($this->admin, 'sanctum')
+            ->postJson("/api/v1/batches/{$this->batch->id}/cancel")->assertStatus($status);
+    }
+
+    public function test_cancelling_a_batch_puts_back_only_what_was_not_used(): void
+    {
+        $this->allocations->recordConsumption($this->allocate(), 2, 1);
+
+        $this->cancelBatch();
+
+        $this->assertStock(available: 7, reserved: 0);
+        $this->assertSame(Batch::STATUS_CANCELLED, $this->batch->fresh()->status);
+        $allocation = $this->allocation();
+        $this->assertSame(MaterialAllocation::STATUS_CONSUMED, $allocation->status);
+        $this->assertEqualsWithDelta(2, (float) $allocation->consumed_qty, 0.0001);
+        $this->assertEqualsWithDelta(1, (float) $allocation->returned_qty, 0.0001);
+
+        // Once, and for good: the order being cancelled and reopened changes nothing.
+        $this->cancelBatch(422);
+        $this->send('cancel');
+        $this->send('reopen');
+        $this->assertStock(available: 7, reserved: 0);
+        $this->assertSame(MaterialAllocation::STATUS_CONSUMED, $this->allocation()->status);
+    }
+
+    public function test_cancelling_a_batch_without_a_record_counts_the_pieces_dealt_with(): void
+    {
+        $this->setting('lot_tracking_enabled', true);
+        $this->lot('A', 1, '2027-01-01');
+        $this->lot('B', 9, '2027-06-01');
+        $this->allocate();
+        $this->step->update(['passed_qty' => 1, 'scrap_qty' => 1]);
+
+        $this->cancelBatch();
+
+        $this->assertStock(available: 8, reserved: 0);
+        $this->assertSame(['A' => 0.5, 'B' => 7.5], $this->lots());
+        $this->assertEqualsWithDelta(2, (float) BatchStepLotConsumption::sum('quantity_consumed'), 0.0001);
+    }
+
+    public function test_cancelling_the_batch_of_a_called_off_order_returns_nothing_twice(): void
+    {
+        $this->allocations->recordConsumption($this->allocate(), 3);
+        $this->send('cancel');
+        $this->cancelBatch();
+        $this->assertStock(available: 7, reserved: 0);
+
+        // Reopened, the cancelled batch takes nothing again.
+        $this->send('reopen');
+        $this->assertStock(available: 7, reserved: 0);
+    }
+
+    public function test_a_batch_stays_when_its_location_cannot_cover_what_it_used(): void
+    {
+        $store = Warehouse::create(['code' => 'RAW', 'name' => 'Raw', 'kind' => Warehouse::KIND_RAW_MATERIAL, 'is_default' => true, 'is_active' => true]);
+        WarehouseStock::create(['warehouse_id' => $store->id, 'material_id' => $this->steel->id, 'quantity' => 1]);
+        $this->allocate();
+        $this->step->update(['passed_qty' => 3]);
+        $this->setting('block_negative_stock', true);
+
+        foreach ([fn () => $this->cancelBatch(422), fn () => $this->send('cancel', 422)] as $cancel) {
+            $this->assertStringContainsString('RAW', $cancel()->json('message'));
+            $this->assertStock(available: 6, reserved: 4);
+            $this->assertSame(Batch::STATUS_IN_PROGRESS, $this->batch->fresh()->status);
+            $this->assertSame(WorkOrder::STATUS_IN_PROGRESS, $this->order->fresh()->status);
+        }
+    }
+
+    public function test_only_people_who_may_change_the_order_can_cancel_its_batch(): void
+    {
+        $this->allocate();
+        $this->postJson("/api/v1/batches/{$this->batch->id}/cancel")->assertUnauthorized();
+
+        $operator = User::factory()->create();
+        $operator->assignRole('Operator');
+        $this->actingAs($operator, 'sanctum')->postJson("/api/v1/batches/{$this->batch->id}/cancel")->assertForbidden();
+
+        $this->assertStock(available: 6, reserved: 4);
     }
 
     public function test_only_people_who_may_change_the_order_can_cancel_it(): void
