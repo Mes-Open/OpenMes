@@ -118,7 +118,7 @@ class FiniteScheduler
      *     staffing: array{shifts: list<array<string, mixed>>, absences: list<array<string, mixed>>},
      *     inputs_fingerprint: string,
      *     staffing_fingerprint: ?string,
-     *     material_fingerprint: ?string
+     *     material_digests: ?array<int, string>
      * }
      */
     public function schedule(SchedulingRequest $request): array
@@ -234,7 +234,7 @@ class FiniteScheduler
             'inputs_fingerprint' => $this->inputsFingerprint($orders->pluck('id')->all(), $request->start, $request->end),
             // A run that ignored people did not read them, so nothing there can make it stale.
             'staffing_fingerprint' => $request->respectWorkforce ? $this->staffingFingerprint($request->start, $request->end) : null,
-            'material_fingerprint' => $request->respectMaterial ? $this->planned->outsideFingerprint($orders->modelKeys()) : null,
+            'material_digests' => $request->respectMaterial ? $this->planned->outsideDigests($orders->modelKeys()) : null,
         ];
     }
 

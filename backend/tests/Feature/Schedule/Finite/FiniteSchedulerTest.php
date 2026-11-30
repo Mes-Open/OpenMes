@@ -320,6 +320,16 @@ class FiniteSchedulerTest extends TestCase
         \App\Models\WorkOrder::whereKey($other->id)->update(['produced_qty' => 2, 'status' => \App\Models\WorkOrder::STATUS_IN_PROGRESS]);
         $this->assertNull($service->staleReason($draft->fresh()));
 
+        // Nor does an order that is done, or one that uses other material.
+        \App\Models\WorkOrder::whereKey($other->id)->update(['status' => \App\Models\WorkOrder::STATUS_DONE]);
+        $this->order($order->line, [['estimated_duration_minutes' => 60]], [
+            'status' => \App\Models\WorkOrder::STATUS_IN_PROGRESS,
+            'process_snapshot' => ['steps' => [], 'bom' => [['material_id' => Material::factory()->create()->id, 'quantity_per_unit' => 1]]],
+        ]);
+        $this->assertNull($service->staleReason($draft->fresh()));
+        \App\Models\WorkOrder::whereKey($other->id)->update(['status' => \App\Models\WorkOrder::STATUS_IN_PROGRESS, 'priority' => 50]);
+        $this->assertSame('inputs', $service->staleReason($draft->fresh())['code']);
+
         // A run that ignored material, and a draft from before this check, carry no digest.
         $draft = $service->generate($request(false), $user);
         \App\Models\WorkOrder::whereKey($other->id)->update(['planned_qty' => 12]);

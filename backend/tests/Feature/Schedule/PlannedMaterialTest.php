@@ -124,6 +124,28 @@ class PlannedMaterialTest extends TestCase
         $this->assertSame([$nextYear->id], array_keys($this->shortages()));
     }
 
+    public function test_a_week_at_new_year_may_belong_to_the_next_or_previous_year(): void
+    {
+        foreach ([
+            // Imported on 30 December for the coming week 1, with the year of that day.
+            ['2026-12-30 08:00:00', 1, 2026, '2026-12-31'],
+            // And on 1 January for week 53, which began in December.
+            ['2027-01-01 08:00:00', 53, 2027, '2026-12-20'],
+        ] as [$now, $week, $year, $earlier]) {
+            Carbon::setTestNow($now);
+            $byWeek = $this->order(60, ['week_number' => $week, 'production_year' => $year]);
+            $first = $this->order(60, ['due_date' => $earlier]);
+            $last = $this->order(60, ['due_date' => Carbon::parse($now)->addMonths(2)->toDateString()]);
+
+            $this->assertSame([$byWeek->id, $last->id], collect($this->shortages())->keys()->sort()->values()->all(), $now);
+            $this->steel->update(['stock_quantity' => 120]);
+            $this->assertSame([$last->id], array_keys($this->shortages()), $now);
+
+            $this->steel->update(['stock_quantity' => 100]);
+            WorkOrder::whereKey([$byWeek->id, $first->id, $last->id])->delete();
+        }
+    }
+
     public function test_a_changed_shift_counts_over_the_start_left_by_the_drop_but_not_over_a_minute_plan(): void
     {
         foreach ([['06:00', '14:00'], ['14:00', '22:00'], ['22:00', '06:00']] as $i => [$start, $end]) {
@@ -227,6 +249,8 @@ class PlannedMaterialTest extends TestCase
         $this->assertSame([], $this->shortages());
         $this->assertEquals([$this->steel->id => 60], app(PlannedMaterialService::class)->claims());
         $this->assertEquals(100, app(MaterialAllocationService::class)->producible([$this->bomLine($this->steel), $sub])['quantity']);
+        // Nor is it listed as if there were enough of it.
+        $this->assertSame(['STEEL'], array_column(app(MaterialAllocationService::class)->previewForWorkOrder(WorkOrder::sole()), 'material_code'));
     }
 
     public function test_unplanned_orders_are_each_measured_against_what_the_plan_leaves(): void

@@ -62,7 +62,7 @@ class ScheduleSimulationService
                     'staffing' => $result['staffing'],
                     'inputs_fingerprint' => $result['inputs_fingerprint'],
                     'staffing_fingerprint' => $result['staffing_fingerprint'],
-                    'material_fingerprint' => $result['material_fingerprint'],
+                    'material_digests' => $result['material_digests'],
                 ],
                 'created_by_id' => $user->id,
             ]);
@@ -198,8 +198,8 @@ class ScheduleSimulationService
         }
         // …and the orders it left material to, if it did. Every order of the run
         // is in the summary, also one with no operation left to place.
-        $material = $simulation->summary['material_fingerprint'] ?? null;
-        if ($material !== null && $material !== $this->planned->outsideFingerprint($fingerprints->keys()->all())) {
+        $material = $simulation->summary['material_digests'] ?? null;
+        if ($material !== null && $this->planned->outsideChanged($material, $fingerprints->keys()->all())) {
             return ['code' => 'inputs', 'message' => __('Planned work, shifts, maintenance or changeover rules changed after this schedule was generated. Generate it again.')];
         }
         // …and the people it counted, when it counted them. Drafts saved before

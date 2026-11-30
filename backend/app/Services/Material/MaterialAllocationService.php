@@ -345,6 +345,8 @@ class MaterialAllocationService
     private function previewBom(array $bom, float $quantity): array
     {
         $preview = [];
+        // No material is taken for lines that refer to another product.
+        $bom = array_filter($bom, fn (array $item) => ($item['component_kind'] ?? 'material') !== 'product_type');
 
         // Bulk load materials referenced by the BOM to avoid N+1. The
         // preview is read-only, so we deliberately skip lockForUpdate

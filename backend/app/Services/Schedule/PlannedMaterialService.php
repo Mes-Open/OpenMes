@@ -87,23 +87,42 @@ class PlannedMaterialService
     }
 
     /**
-     * A digest of the orders a run leaves material to. Only what planning
-     * changes is in it, not stock or progress, so ordinary work on those orders
-     * does not make a draft stale.
+     * The orders a run leaves material to that use any of the run's own
+     * materials, each with a digest of what planning decides about it. Stock and
+     * progress are not in it, so work going on does not make a draft stale.
      *
      * @param  list<int>  $runIds
+     * @return array<int, string> work order id => digest
      */
-    public function outsideFingerprint(array $runIds): string
+    public function outsideDigests(array $runIds): array
     {
+        $materials = fn (WorkOrder $order) => collect($order->process_snapshot['bom'] ?? [])
+            ->map(fn (array $item) => $item['material_id'] ?? $item['material_code'] ?? null)->filter();
+        $used = WorkOrder::whereKey($runIds)->get(['id', 'process_snapshot'])->flatMap($materials)->flip();
         $columns = $this->columns();
         $lineIds = $this->activeLineIds();
 
-        return md5(json_encode($this->outside($runIds)->sortBy('id')->map(fn (WorkOrder $order) => [
-            $order->id,
-            (float) $order->planned_qty,
-            $order->process_snapshot['bom'] ?? [],
-            $this->startsAt($order, $columns, $lineIds),
-        ])->values()->all()));
+        return $this->outside($runIds)
+            ->filter(fn (WorkOrder $order) => $materials($order)->contains(fn ($material) => $used->has($material)))
+            ->mapWithKeys(fn (WorkOrder $order) => [$order->id => md5(json_encode([
+                (float) $order->planned_qty,
+                (int) $order->priority,
+                $order->process_snapshot['bom'],
+                $this->startsAt($order, $columns, $lineIds),
+            ]))])
+            ->all();
+    }
+
+    /**
+     * Has an order joined the ones a run leaves material to, or changed in the
+     * plan? One that has gone only leaves more for the run.
+     *
+     * @param  array<int, string>  $digests  from {@see outsideDigests()}, when the run was made
+     * @param  list<int>  $runIds
+     */
+    public function outsideChanged(array $digests, array $runIds): bool
+    {
+        return array_diff_assoc($this->outsideDigests($runIds), $digests) !== [];
     }
 
     /**
@@ -222,15 +241,22 @@ class PlannedMaterialService
         return BoardCells::window($columns, $date, min(max(1, (int) $shift), count($columns)))[0];
     }
 
-    /** Without its year, a week number means the one nearest to today. */
+    /**
+     * Without its year, a week number means the one nearest to today. Its year
+     * is a calendar year, and around New Year the week can belong to the one
+     * next to it: there too, the nearer one is meant.
+     */
     private function weekStart(int $week, ?int $year): Carbon
     {
-        if ($year) {
-            return now()->startOfDay()->setISODate($year, $week);
-        }
+        $years = match (true) {
+            ! $year => [now()->isoWeekYear - 1, now()->isoWeekYear, now()->isoWeekYear + 1],
+            $week === 1 => [$year, $year + 1],
+            $week >= 52 => [$year - 1, $year],
+            default => [$year],
+        };
 
-        return collect([-1, 0, 1])
-            ->map(fn (int $offset) => now()->startOfDay()->setISODate(now()->isoWeekYear + $offset, $week))
+        return collect($years)
+            ->map(fn (int $isoYear) => now()->startOfDay()->setISODate($isoYear, $week))
             ->sortBy(fn (Carbon $monday) => abs($monday->diffInDays(now())))
             ->first();
     }
