@@ -36,8 +36,10 @@ class BatchStep extends Model
         'config',
         'instruction',
         'requires_confirmation',
+        'quantity_entry',
         'passed_qty',
         'scrap_qty',
+        'rework_held_qty',
         'workstation_id',
         'workstation_type_id',
         'estimated_duration_minutes',
@@ -57,6 +59,8 @@ class BatchStep extends Model
         'actual_elapsed_minutes',
         'actual_setup_minutes',
         'actual_run_minutes',
+        'actual_labor_minutes',
+        'actual_machine_minutes',
         'assigned_by_id',
         'assigned_at',
     ];
@@ -67,6 +71,7 @@ class BatchStep extends Model
             'step_number' => 'integer',
             'passed_qty' => 'decimal:2',
             'scrap_qty' => 'decimal:2',
+            'rework_held_qty' => 'decimal:2',
             'estimated_duration_minutes' => 'integer',
             'setup_time_minutes' => 'integer',
             'run_time_per_unit_minutes' => 'decimal:2',
@@ -81,6 +86,8 @@ class BatchStep extends Model
             'actual_elapsed_minutes' => 'integer',
             'actual_setup_minutes' => 'integer',
             'actual_run_minutes' => 'integer',
+            'actual_labor_minutes' => 'integer',
+            'actual_machine_minutes' => 'integer',
         ];
     }
 
@@ -171,7 +178,22 @@ class BatchStep extends Model
         return [
             [BatchStepDocument::class, 'batch_step_id'],
             [BatchStepOutputValue::class, 'batch_step_id'],
+            [BatchStepTimeEntry::class, 'batch_step_id'],
+            [ReworkOperation::class, 'source_batch_step_id'],
+            [ReworkOperation::class, 'target_batch_step_id'],
         ];
+    }
+
+    /** Rework operations holding pieces at this step (#400). */
+    public function heldReworks(): HasMany
+    {
+        return $this->hasMany(ReworkOperation::class, 'source_batch_step_id');
+    }
+
+    /** Operator (labor) and machine time recorded against this step (#400). */
+    public function timeEntries(): HasMany
+    {
+        return $this->hasMany(BatchStepTimeEntry::class);
     }
 
     /** Checklist-item completions recorded against this step (who/when). */
@@ -285,20 +307,22 @@ class BatchStep extends Model
         $this->refresh();
     }
 
-    /**
-     * Whether this step's sequence prerequisites are met (so it may move from
-     * PENDING to READY): the first step, any step when sequential enforcement is
-     * off, or a step whose immediate predecessor is DONE/SKIPPED. Does NOT factor
-     * in work-order blocking — that's re-checked at start time.
-     */
     public function isPacking(): bool
     {
         return $this->kind === TemplateStep::KIND_PACKING;
     }
 
+    /**
+     * Whether this step's sequence prerequisites are met (so it may move from
+     * PENDING to READY): any step when sequential enforcement is off, else a
+     * step whose earlier steps are all DONE or SKIPPED. Every earlier step, not
+     * only the one before: an optional step skipped ahead of time must not open
+     * the step after it while the steps before it are still to be done. Does
+     * NOT factor in work-order blocking — that's re-checked at start time.
+     */
     public function prerequisitesMet(): bool
     {
-        if (! config('openmmes.force_sequential_steps', true)) {
+        if (! \App\Support\ProductionRules::forceSequentialSteps()) {
             return true;
         }
 
@@ -311,15 +335,33 @@ class BatchStep extends Model
             return $this->inflowClosed() || $this->availableQty() > 0;
         }
 
-        if ($this->step_number === 1) {
-            return true;
+        return $this->firstOpenEarlierStep() === null;
+    }
+
+    /**
+     * The first earlier step of the batch that is neither DONE nor SKIPPED - what
+     * sequential enforcement waits for - or null. Reads the batch's loaded steps
+     * when the caller holds them (promoteReadySteps, the operator panel).
+     */
+    public function firstOpenEarlierStep(): ?self
+    {
+        if ($this->step_number <= 1) {
+            return null;
         }
 
-        $previousStep = $this->batch->steps()
-            ->where('step_number', $this->step_number - 1)
-            ->first();
+        $closed = [self::STATUS_DONE, self::STATUS_SKIPPED];
+        if ($this->batch->relationLoaded('steps')) {
+            return $this->batch->steps
+                ->filter(fn (self $step) => $step->step_number < $this->step_number && ! in_array($step->status, $closed, true))
+                ->sortBy('step_number')
+                ->first();
+        }
 
-        return $previousStep && in_array($previousStep->status, [self::STATUS_DONE, self::STATUS_SKIPPED], true);
+        return $this->batch->steps()
+            ->where('step_number', '<', $this->step_number)
+            ->whereNotIn('status', $closed)
+            ->reorder('step_number')
+            ->first();
     }
 
     // ── Quantity ledger ───────────────────────────────────────────────────
@@ -353,14 +395,18 @@ class BatchStep extends Model
         return $previous ? (float) $previous->passed_qty : (float) $this->batch->target_qty;
     }
 
-    /** Pieces that reached this step and have neither passed it nor been scrapped. */
+    /**
+     * Pieces that reached this step and have neither passed it nor been
+     * scrapped, less the pieces held here by open rework (#400) — those may not
+     * move on until the rework is accepted.
+     */
     public function availableQty(): float
     {
         if ($this->status === self::STATUS_SKIPPED) {
             return 0.0;
         }
 
-        return max(0.0, round($this->incomingQty() - (float) $this->passed_qty - (float) $this->scrap_qty, 2));
+        return max(0.0, round($this->incomingQty() - (float) $this->passed_qty - (float) $this->scrap_qty - (float) $this->rework_held_qty, 2));
     }
 
     /** True once nothing more can arrive: the feeding step is closed (or there is none). */
@@ -402,6 +448,14 @@ class BatchStep extends Model
      */
     public function completionBlocker(): ?string
     {
+        // Both flows: pieces held here by open rework (#400) must come back
+        // (accepted or scrapped) or the rework be cancelled first.
+        if ((float) $this->rework_held_qty > 0) {
+            return __(':qty pieces are held in rework at this step — finish or cancel the rework first.', [
+                'qty' => rtrim(rtrim(number_format((float) $this->rework_held_qty, 2, '.', ''), '0'), '.'),
+            ]);
+        }
+
         if (! ProductionFlow::isTransfer()) {
             return null;
         }
@@ -451,12 +505,22 @@ class BatchStep extends Model
 
     /**
      * Can this step be skipped? Only optional steps or members of a variant
-     * group, and only while still pending/in progress.
+     * group, and only while still pending/in progress. Never the last variant
+     * of its group: one has to be done ({@see Batch::allStepsComplete()}), so
+     * with all of them skipped the batch could not finish.
      */
     public function canSkip(): bool
     {
         return in_array($this->status, [self::STATUS_PENDING, self::STATUS_READY, self::STATUS_IN_PROGRESS], true)
-            && ($this->is_optional || $this->variant_group !== null);
+            && ($this->is_optional || $this->variant_group !== null)
+            && ! $this->isLastVariant();
+    }
+
+    /** In a variant group whose other members are all skipped. */
+    public function isLastVariant(): bool
+    {
+        return $this->variant_group !== null
+            && ! $this->variantSiblings()->where('status', '!=', self::STATUS_SKIPPED)->exists();
     }
 
     /** Other steps in the same variant group within this batch (excludes self). */

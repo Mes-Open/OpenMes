@@ -77,11 +77,21 @@ class SoftDeleteRegistry
         'work_order_eans' => Models\WorkOrderEan::class,
         'batches' => Models\Batch::class,
         'batch_steps' => Models\BatchStep::class,
+        // Operator and machine time per step (#400). Leave with their step.
+        'batch_step_time_entries' => Models\BatchStepTimeEntry::class,
+        // Rework routing (#400). Leaves with its source or target step.
+        'rework_operations' => Models\ReworkOperation::class,
         'additional_costs' => Models\AdditionalCost::class,
         'scrap_entries' => Models\ScrapEntry::class,
         'work_order_shift_entries' => Models\WorkOrderShiftEntry::class,
         'issues' => Models\Issue::class,
         'pallets' => Models\Pallet::class,
+        // Scan-to-load verification (#400). Items and scans leave with their shipment.
+        'shipments' => Models\Shipment::class,
+        'shipment_items' => Models\ShipmentItem::class,
+        'shipment_scans' => Models\ShipmentScan::class,
+        // Production Planner insight acknowledgements — undo is a soft delete.
+        'planning_insight_acknowledgements' => Models\PlanningInsightAcknowledgement::class,
         'attachments' => Models\Attachment::class,
 
         // Warehousing (#212). Balances (warehouse_stocks) are derived data and
@@ -112,7 +122,7 @@ class SoftDeleteRegistry
     /** Attributes tried (in order) to label a trashed row in the Trash UI. */
     private const LABEL_ATTRIBUTES = [
         'name', 'title', 'lot_number', 'order_no', 'pallet_no', 'ean',
-        'serial_no', 'code', 'email', 'topic', 'key', 'original_filename',
+        'serial_no', 'shipment_no', 'identifier', 'scanned_code', 'code', 'email', 'topic', 'key', 'original_filename', 'alias',
     ];
 
     /** @return list<string> */

@@ -30,9 +30,12 @@ use Illuminate\Support\Collection;
  *
  * The *crew* axis ({@see crewCapacity()}) supplies labor capacity: available
  * hours from each crew's workers (their line's shifts minus approved absences
- * and crew break windows), planned hours from the forward labor demand of the
- * lines the crew staffs (explicit crew↔line assignment, else derived from
- * worker → workstation → line), weighted by each order's required operators.
+ * and crew break windows; a shift's minutes count on the date it starts and
+ * absences are checked on that date, so a night shift is the evening's — the
+ * same convention the finite scheduler uses), planned hours from the forward
+ * labor demand of the lines the crew staffs (explicit crew↔line assignment,
+ * else derived from worker → workstation → line), weighted by each order's
+ * required operators.
  * See {@see crewCapacity()} for the demand model.
  *
  * Every cell carries both figures: `calendar_h` (what the shift calendar
@@ -716,25 +719,26 @@ class CapacityService
     /**
      * Pre-index active shift minutes by line and ISO weekday, so per-day
      * availability is an O(1) lookup instead of re-scanning every shift for
-     * every (resource, bucket, day). Global shifts (line_id null) are kept
-     * separately and added to every line.
+     * every (resource, bucket, day). Shifts that run on every line are kept
+     * separately and added to every line; a shift set for a group of lines
+     * (Shift::coverage) is counted on each of them.
      *
      * @return array{global: array<int, int>, line: array<int, array<int, int>>}
      */
     private function buildShiftIndex(Collection $shifts): array
     {
-        $index = ['global' => [], 'line' => []];
+        // 'line' is an object so the per-line memo survives the index being
+        // passed around by value.
+        $index = ['shifts' => $shifts->values(), 'global' => [], 'line' => new \ArrayObject];
 
         foreach ($shifts as $shift) {
+            if ($shift->lineIds() !== null) {
+                continue;
+            }
             $minutes = $this->shiftMinutes($shift);
             for ($dow = 1; $dow <= 7; $dow++) {
-                if (! $this->shiftRunsOn($shift, $dow)) {
-                    continue;
-                }
-                if ($shift->line_id === null) {
+                if ($this->shiftRunsOn($shift, $dow)) {
                     $index['global'][$dow] = ($index['global'][$dow] ?? 0) + $minutes;
-                } else {
-                    $index['line'][$shift->line_id][$dow] = ($index['line'][$shift->line_id][$dow] ?? 0) + $minutes;
                 }
             }
         }
@@ -743,15 +747,25 @@ class CapacityService
     }
 
     /**
-     * Shift minutes available to a given line on an ISO weekday: global shifts
-     * plus that line's own shifts. A null line resolves to global shifts only.
+     * Shift minutes available to a given line on an ISO weekday: the shifts
+     * that really run on it (Shift::effectiveOn) — global ones plus its own
+     * and its group's, where a narrower shift replaces a broader one it
+     * overlaps instead of adding to it. A null line resolves to global shifts
+     * only. Worked out once per line and weekday.
      */
     private function shiftMinutesForLine(array $index, ?int $lineId, int $isoDow): int
     {
-        $global = $index['global'][$isoDow] ?? 0;
-        $line = $lineId !== null ? ($index['line'][$lineId][$isoDow] ?? 0) : 0;
+        if ($lineId === null) {
+            return $index['global'][$isoDow] ?? 0;
+        }
 
-        return $global + $line;
+        $key = $lineId.':'.$isoDow;
+        if (! $index['line']->offsetExists($key)) {
+            $index['line'][$key] = (int) Shift::effectiveOn($lineId, $index['shifts'], plantWide: true, isoDow: $isoDow)
+                ->sum(fn (Shift $shift) => $this->shiftMinutes($shift));
+        }
+
+        return $index['line'][$key];
     }
 
     /**
@@ -792,6 +806,9 @@ class CapacityService
      * Labor-minutes a crew supplies within a bucket: for each active,
      * non-absent worker, their line's shift minutes on each working day, less
      * the crew's break windows for that day (floored at zero per worker-day).
+     * A shift's full minutes count on the weekday it starts, and that date's
+     * absences apply — a night shift crossing midnight belongs to the evening
+     * it began, as {@see WorkforceProvider::absentWorkerIds()} defines.
      *
      * @param  array<string, array<int>>  $absentByDay  per-day absent-worker cache (by reference)
      */

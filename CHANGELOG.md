@@ -7,6 +7,524 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+## [0.30.0] - 2026-11-30
+
+### Added
+
+- **A module can set a shift for a group of lines (one plant's shifts).** A shift with a
+  line still runs on that line, and one without still runs on every line. Through the
+  new `shifts.coverage` filter, a module can narrow a shift with no line to a group of
+  lines. Everything that asks which shift runs on a line goes through one place
+  (`Shift::coverage()` / `runsOnLine()`):
+  - the current shift;
+  - shift windows;
+  - capacity and the finite scheduler;
+  - staffing;
+  - OEE;
+  - the shift columns on the operator station.
+
+  When shifts with different coverage run at the same time on a line, the narrowest is
+  that line's shift: its own, then its group's, then the one for every line.
+  Shifts only clash with shifts set for the same lines. The shift form takes module
+  fields (`display.admin.shifts.form.fields`, `validation.admin.shifts`,
+  `persist.admin.shifts`; it runs inside the save's transaction, before the overlap check,
+  so its listeners only write to the database). The shift list can name such a group in its Line column
+  (`admin.shifts.coverage_column`). Shift validation moved to a Form Request.
+
+- **Extension points for dividing one installation into scopes (several plants).** Core
+  still has no notion of a plant. A module can now answer a new `ScopeProvider` contract
+  (`App\Extension\Contracts`); without one, nothing changes. The contract covers:
+  - the header switcher (`scopeSwitcher` page prop);
+  - narrowing synced-collection snapshots;
+  - partitioned live channels. A changed row is also published on
+    `col.{tenant}@{partition}.{collection}`. A row that moves out of a partition is
+    deleted there.
+
+  Also new:
+  - module form fields on the production-line form and the ERP API key form, through the
+    same hooks as the user form (`display.admin.lines.form.fields`,
+    `validation.admin.lines`, `persist.admin.lines`,
+    `display.settings.api_keys.form.fields`, `validation.api_keys`, `persist.api_keys`,
+    plus `api_keys.labels` for tags on a key's row);
+  - a `checkbox-group` module field type;
+  - a `settings.value` filter on the production targets (scrap rate, first-pass yield).
+    Settings → System keeps editing the installation's own values.
+
+- **Rework routing (#400).** From an issue, a supervisor sends affected pieces back to an
+  earlier step (*Issues → Rework*), with quantity, reason and the step to redo. Until the
+  rework ends, the pieces are held at the step where the defect was found: they can't move
+  on or count as produced, and that step can't be completed.
+  - **On the operator panel:** the operator starts the rework, clocks on and runs the
+    machine for it, then completes it. Accepted pieces return to their step; scrapped
+    pieces are booked as scrap there.
+  - **Cancelling** releases the pieces unchanged.
+  - **Unchanged:** the original step's quantities, times and material. No material is
+    allocated again.
+  - **Time:** the rework records its own operator and machine time.
+  - **REST:** `/api/v1/issues/{id}/rework-operations` and `/api/v1/rework-operations/…`.
+- **Separate operator and machine time per operation (#400).** A running step now records
+  operator (labor) time and machine time independently. On the operator panel, the operator
+  taps **Clock on** / **Clock off**, and **Start machine** / **Stop machine** for the
+  machine. A machine keeps running unattended after its operator clocks off to work
+  elsewhere. Time is never counted twice:
+  - clocking onto another step closes the open one;
+  - a machine cannot run for two steps at once;
+  - time a supervisor enters afterwards may not overlap time already recorded;
+  - totals merge any overlapping intervals.
+
+  On a connected machine, the workstation's *Running* state records machine time on the step
+  in progress there. Completing a step closes its open time. The step's start, completion,
+  elapsed, setup and run times are unchanged. REST endpoints:
+  - `GET /api/v1/batch-steps/{id}/time-entries`;
+  - `POST …/labor/start|stop`, `…/machine/start|stop`;
+  - manual entry and delete for supervisors;
+  - `GET /api/v1/work-orders/{id}/operation-times`;
+  - the ERP `?include=operations` section.
+
+  Costing is unchanged: labor cost still comes from logged work time.
+- **Icons, access tabs and supervisor entries for module menu items.** `MenuRegistry::addItem()`
+  and `addGroupItem()` take an optional Lucide `icon` and a `tab`; an entry with a tab is hidden
+  from users who do not hold it, instead of leading them to a 403. `addSupervisorItem()` adds
+  an entry to the supervisor sidebar (orders, production, reports), which never showed module
+  entries before.
+- **Dashboard widgets that stay current.** `WidgetRegistry::register()` also takes a
+  callable, called on every dashboard render and returning the card (or null for none). A
+  count or status built in a module's `boot()` used to keep the value of the moment the
+  Octane worker started.
+- **Workstation devices: operator panels.** *Admin → Workstation devices* now also lists
+  every browser running the operator panel. While an operator is logged in, the panel
+  reports itself every 20 seconds; the roster shows its status (**Active** / **Inactive**),
+  **who** is logged in, the IP address and the selected line. A panel that
+  is hidden, closed or logged out is shown inactive at once, and one that sends nothing for
+  over a minute is inactive too (the window for Workstation clients is now 60 s as well).
+  A **Type** column (Operator panel / Workstation client) with a filter and an
+  *Active: n / total* counter sit on top. Admins can **rename** a station (e.g. "Tablet –
+  Line 2, assembly"); the panel never overwrites that name. Panel rows not seen for
+  30 days move to the trash daily (`workstation-devices:prune-panels`,
+  `WORKSTATION_PANEL_PRUNE_DAYS`, 0 disables); Workstation client rows are never pruned.
+- **Modules can add a card to Settings.** Display hook `display.settings.index.cards`
+  (title, description, link; asked with the signed-in user) puts a module's own settings
+  page in the list on *Settings*, next to Profile and Password, so it can be found without
+  knowing its address. No module listening – no change.
+- **Modules can refuse a step start.** Filter `production.step_start_blockers` runs in
+  `BatchService::startStep()` after core's own checks, with the step and the user; a reason a
+  listener returns stops the start and is shown to the operator (422 in the API). Lets a
+  module enforce e.g. a valid welder qualification for the step. No listener – no change.
+- **Quality holds in the scheduler.** An order held back by quality — an open quality
+  control whose trigger is blocking, or an open or acknowledged issue that blocks the work
+  order — is no longer placed by *Automatic scheduling*. Its operations get the new status
+  *Infeasible — quality hold* with the control or issue named in the reason, and the next order
+  takes the freed slot; a step already running stays pinned and only later steps are held. A
+  material shortage still wins over a quality hold. A new **Quality holds** checkbox (on by
+  default, saved with each simulation as `respect_quality`) lets a planner plan as if the holds
+  were lifted. The *Production Planner* flags a held order already on the visible plan with an
+  amber **QC** marker in its shift and a new *Quality* insight (filter *Quality*) that names the
+  hold and links to *Quality tasks* or *Issues*; performing the control or resolving the issue
+  clears it, and an acknowledged insight reopens when a new hold appears.
+- **Scan-to-load verification (#400).** A shipment (one truck / load) now carries the list
+  of pallets and cartons it must take, and the dock scans every label against that list
+  before the truck leaves. Supervisors and admins plan loads under *Warehouses → Shipments*
+  (supervisors: *Logistics → Shipments*) by pasting label numbers — one per line, pallet or
+  carton detected or chosen — or uploading a CSV. Operators open the new **Loading terminal**
+  (`/logistics/loading`): one large input for a keyboard-wedge scanner answers each scan at
+  once without leaving the page — green *loaded*, amber *duplicate*, red *not on this load*,
+  *unknown code* or *blocked* (pallet still open, failed or not released by quality, held
+  units, a carton on a pallet not released by quality, already shipped, already loaded on
+  another truck — a carton and its pallet never go on two trucks). A carton riding on a
+  listed pallet is reported, not counted twice; labels scanned faster than the answers come
+  back are queued, never dropped. Every scan is written to an append-only scan log, a mistaken scan can be
+  undone (logged as *removed*), and the expected / loaded / missing list updates live on every
+  screen watching the load. Scans lock the shipment and then the unit, so a label scanned at
+  two terminals or two docks at once is loaded once. *Confirm loading* re-checks every loaded
+  unit and ships all or nothing: pallets become *shipped* (their units follow) and loose
+  cartons are stamped shipped with their units. A short load can only be confirmed by a supervisor
+  or admin, with a reason. Confirmed and cancelled shipments reject further scans.
+  REST: `/api/v1/shipments` (list, show, create with `items[]`, scan, unload, confirm). ERP:
+  `POST /api/v1/erp/shipments` (scope `erp:shipments:write`; re-sending a planned load
+  replaces it) and `GET /api/v1/erp/shipments/{shipment_no}` plus a `?since=` feed (scope
+  `erp:shipments:read`) return the load result — loaded units with counts, missing,
+  unexpected, who confirmed and when. A new webhook event, `shipment.confirmed`, sends the
+  same result. Shipments, their items and scans are soft-deleted (the load ID can be reused
+  after a delete). See [docs/shipment-loading.md](docs/shipment-loading.md).
+- **Planning insights in the Production Planner.** *Scheduler → Production Planner* (weekly
+  and daily views) now shows, in every line × shift cell, a staffing badge: people available
+  over people the planned work needs, green with people to spare, amber with exactly enough,
+  red when short, *not tracked* on a line nobody is assigned to. A person assigned to two lines
+  is counted once, exactly as automatic scheduling counts them. Work-order blocks in a short
+  shift get a red marker, and a day header shows how many people are away. A new **Insights**
+  button with the number of open insights opens a drawer on the right: how many need action,
+  how many to watch and how many were resolved today, filters *All / People / Skills / Plan*,
+  and one card per problem — a shift short of people (naming who is absent), an operator shared
+  with another line and booked there at the same time, a skill only one person on the line
+  holds (when qualifications are recorded), work on a line nobody is assigned to, and an order
+  whose staffing changed after it was planned (an operator taken off its line, a new absence).
+  Each card explains why with the numbers, lists the affected orders with their due date and
+  whether they would be late, and suggests actions ranked by their effect, the best one marked:
+  *Move order to* the first shift with enough people, *Bring in* a free operator from another
+  line (assigns them to the line after a confirmation), *Open in Automatic scheduling*,
+  *Assign operators*, *Acknowledge*. *Show on plan* outlines the cells on the board. Whatever
+  was done is listed under *Resolved today* with who did it and an **Undo** that puts the order
+  back or takes the operator off the line again — refused once the order was edited since, so
+  it never clobbers a later change. A moved order keeps its length in real shifts (shiftless
+  columns and weekends do not count). When two planners act on the same card, the second is
+  told who already handled it and nothing of theirs is applied. An acknowledged card stays
+  resolved in the weekly and the daily view alike. The drawer updates live when orders, line
+  assignments or acknowledgements change. An **Insights** tab fixed to the right edge of the
+  screen (red when something needs action, amber when only something to watch) is always in
+  reach; clicking a red or amber badge, or a card's warning marker, opens the drawer on its
+  explanation; `I` opens and closes it; and on the first visit of a session it opens by itself
+  when something needs action (*Don't open automatically* turns that off). Admins and
+  Supervisors with the Schedule tab see it; operators never do. See *Planning insights* in
+  [docs/finite-capacity-scheduling.md](docs/finite-capacity-scheduling.md).
+- **Auto-schedule staffing breakdown.** After *Simulate* on *Scheduler → Automatic
+  scheduling*, a *Staffing by shift* grid shows, per line and per day and shift, the people
+  available over the people the draft needs (e.g. *2/3*), in the same colours as the planner,
+  one week at a time; who is absent and who is busy on another line is in the cell and its
+  tooltip. A step that people pushed past the slot its machines allowed now says so:
+  *"Delayed by staffing: 12.10 06:00 → 13.10 06:00 — Needs 3 operators, 2 available (1 absent:
+  Jan Kowalski)."* — its status stays *Scheduled* / *Scheduled late*. An *Absences in this
+  horizon* list names each absent person with the work orders their absence delayed or
+  blocked. The same data is in the simulation API as `staffing` and as the
+  `delayed_by_staffing` reason.
+- **Auto-schedule explains people shortfalls.** When *Scheduler → Automatic scheduling*
+  cannot place a step for lack of people, the simulation now says how many it needs and how
+  many there were: *"Needs 3 operators, 2 available (1 absent: Jan Kowalski)."*, plus how many
+  were busy with other work and which window was checked. A qualification shortfall also names
+  the skills. The same numbers (`required`, `available`, `in_use`, `window_start`/`window_end`,
+  `absent_workers`, `required_skills`) are in the reason JSON of the finite-schedule API. A
+  new *Staffing* panel lists the operators assigned per line. A line nobody is assigned to is
+  flagged *"Staffing not tracked — scheduled on machine capacity only"*, with a link to assign
+  operators, and its steps carry a *staffing not tracked* chip. The simulation's `workforce`
+  section reports the same per line.
+- **Quantity entry per process step** (process template → step → *Quantity entry*, used by
+  the transfer flow). *Record quantities* (the default) has the operator type good and scrap
+  counts, with a small *+1* for a single piece and *All n good*. *+1 per piece* replaces the
+  fields with one large *+1* per good piece and one per scrapped piece, for a station that
+  hands pieces on one at a time. The choice is frozen into the order like the rest of the
+  routing.
+
+### Changed
+
+- **Modules hear about a change only once it is committed.** `ResourceChanged` now waits for the
+  database commit, as webhooks and live broadcasts already did. A write that is rolled back no
+  longer reaches a module listener, for example a shift refused for overlapping another.
+  Outside a transaction it still fires at once. The listener gets the model as that write left
+  it, so `getOriginal()` and `wasChanged()` still describe that write even when a later save in
+  the same transaction changed it again.
+
+- **Flash messages float instead of pushing the page down.** "Step completed.", "Saved." and
+  every other message after a redirect now appears as a floating notice, so nothing on the
+  screen jumps. On operator screens it is larger and centred just under the top bar; on
+  desk screens it sits top-right. Each kind has its own colour, icon and time on screen —
+  success 4 s, info 6 s, warning 8 s — and an **error stays until the operator closes it**.
+  A countdown bar shows the time left, and pointing at a notice pauses it. The same message
+  twice replaces the one on screen instead of stacking.
+
+- **A step waiting for an earlier one says why.** On *Scheduler → Automatic scheduling*, a
+  step that cannot run because an earlier step of its order had too few people now reads
+  *"Waits for step 10, which is short of operators (needs 3, 2 available)."* instead of *"An
+  earlier step of this order could not be scheduled."*; other causes name the step too.
+- Assigning an operator to a line or taking them off it — on *Admin → Lines → Operators*
+  or through the REST API (`/api/v1/lines/{line}/users`, `/api/v1/users/{user}/lines`) —
+  now refreshes open planners live.
+- **Redesigned operator screens.** Queue and Workstation now share one shell:
+  - a top bar with the line, the shift, the view switch, connection, a Light / Dark switch
+    and the operator;
+  - a shift strip: in progress, made this shift, blocked, due today, workstations, and how far
+    through the shift the clock is.
+
+  The **Queue** lists orders grouped as Running / Blocked / Paused / Up next / Done, with
+  search and status filters. A **workstation picker** replaces the row of station buttons and
+  now appears on the Workstation view too. Stations can be searched by code or name, are grouped
+  by station type (or code family) in natural order, and each shows how many orders are waiting
+  at it. With a station picked, the list shows only that station's orders. The **Workstation** table is grouped the same way. Each row has a
+  *Log output* control: pick the shift, type the pieces, Add.
+
+  Selecting an order opens an **execution panel** beside the list, or a drawer on tablets.
+  It shows the order's figures, its process steps, and the current step's instructions,
+  media, read-confirmation and checklist, with the button that starts or completes the step.
+  Anything the panel has no form for (documents, typed outputs, quantity logs, new batches)
+  links to the order page on that step. The earlier table and card views are still available
+  from the view switch. The Report issue dialog now shows whether the chosen issue type stops
+  the order.
+
+- **Redesigned SN Label Station.** The scans sit in a panel on the left and the line's recent
+  units fill the right.
+  - **Scans:** each scan is a numbered step with a large field. The step the scanner is filling
+    is outlined and marked *Scan*; a filled step turns its number into a tick. The outcome of the
+    last scan stays in a fixed slot under the steps, and a counter shows how many scans went
+    through and how many were refused this sitting.
+  - **Recent units:** search by SN, PSN or order, status chips with counts, and the row actions
+    (label, components, block, release, scrap) as icon buttons.
+  - **Dialogs:** blocking a unit lists the error codes as choices instead of a dropdown;
+    release, scrap, re-bind and removing a component ask for the reason in a text box; a batch
+    is sized with large − / + buttons. A refusal stays in the dialog, and a done block,
+    release, scrap or removal shows as a toast.
+
+- **Redesigned Packing Station.** The packer's bench sits in a panel on the left and the
+  station's work fills the right; the header shows what was packed this shift, the plan, the
+  backlog and the completion.
+  - **Bench:** one large scan field takes a PSN or a serial number, and *Pack into* says where
+    the unit goes. A step that weighs units adds a weight field. The outcome of the last scan
+    stays in a fixed slot under the button, next to a count of packed and refused scans.
+  - **My carton and My pallet:** what is being filled, with a slot per piece from the step's
+    capacities. A pallet counts its closed cartons. Close, print, put down and resume stay on
+    the card; a pallet for an order is opened from chips, or a searchable list above six orders.
+  - **Tabs:** *Packing steps* expand to the step's packaging, per unit, carton and pallet, with
+    *Pick packaging* choosing the lots. *Open pallets* shows who is filling each one, with
+    *Take over* and *Resume*. EAN scanning has its own tab where the line uses it.
+
+- **Redesigned operator work order page.**
+  - **Header:** one row with the order, product, priority, due date (with days overdue),
+    produced / planned with what is left, and the Print label, Scrap, Report issue and
+    Create batch buttons. The page now fills the screen: the tabs and the sidebar scroll on
+    their own.
+  - **Material banner:** a shortage now reads as one line ("n of m components short · can build
+    x of y") with a link to the materials.
+  - **Tabs:** the body is split into Batches, Materials, Instructions and Serial units.
+    - Each batch shows its route as a row of steps grouped into segments, with what each
+      started step passed out of what it received. Below it is one card for the step on show:
+      the current one, or any step picked on the route. *Your station* and *All steps* lay out
+      the station's steps, or every step, as cards grouped by station.
+    - On the current step's card, the left side holds the instructions, the label and media
+      buttons, and a *Before completing* list (read confirmation, checklist, documents to
+      validate, outputs). The right side holds the step's incoming / waiting / passed / scrap
+      figures, the quantity log and *Complete step* with
+      the reason it is not ready yet.
+    - The routing graph is one click away, and the station the operator works at can be
+      cleared from the card.
+    - The Materials tab lists every BOM line against stock: need, have, missing, on hand and
+      reserved by other batches. You can filter it to the short lines and search by code. The
+      recipe table is kept below it.
+  - **Sidebar:** Issues, Scrap and Order details. On lines that record scrap per step, the
+    Scrap buttons say so instead of being hidden. Below 1280 px it moves under the order's
+    work instead of squeezing the step card.
+- **Operator Queue and Workstation remember the view and status filter per operator**, not
+  per browser, so the next shift on a shared tablet starts unfiltered. When a filter or a
+  search hides every order, the list says so with *Clear filters*. The station picker's
+  per-station counts now update live. A packing station with EAN goods and no serialised
+  packing step opens on its EAN tab.
+
+### Fixed
+
+- **User administration no longer gives more rights than the editor has.** Someone who is
+  not an administrator but can open Admin → Users could give any role or quality
+  permission, and change an account with more rights than their own. They can now give
+  only roles and permissions they hold themselves, and edit, delete or unlink only
+  accounts with no more rights than theirs. Only an administrator can give the Admin
+  role, change an administrator's account or change their own role. The form lists only
+  the roles and permissions that can be given. Administrators see no difference.
+- **Workstation routing works across lines on the operator screens.** With routing on,
+  the queue of a workstation listed orders of another line whose steps run there, but
+  the execution panel ("Could not load this work order"), the order page, creating a
+  batch and every step action refused them as "not on the selected line". A workstation
+  now opens such an order, creates its batches and works the steps assigned to it. It
+  still cannot act on steps of other workstations. The reach across lines needs routing
+  on and a workstation the operator may work at: a workstation account's own, or one on
+  a line they are assigned to (any for Admins and Supervisors). Picking another line's
+  workstation in the station picker opens nothing, and an operator with an assigned
+  workstation reaches across lines only from that one. A link that names the
+  workstation (`?workstation=`) opens the order too. Such a workstation's queue and the
+  routed order's page also refresh live: a change to the order, its batches or any of
+  its steps now nudges the lines of all the workstations it routes through, including
+  those assigned to a step later, and the order page listens on that workstation's line.
+- **Optional steps can be skipped from the operator screens.** The server accepted a skip
+  of an optional or variant step, but neither the execution panel nor the order page
+  offered one, so operators had to start and finish a step that was not done. Both now
+  show *Skip* on such steps, also on one still waiting for an earlier step, and ask for an
+  optional reason, which is kept on the step. The skip messages are translated.
+- **Skipping a step no longer leaves a batch stuck or half-closed.** The last variant of
+  a group cannot be skipped, as the batch could then never finish. Skipping the last open
+  step of a whole-batch order now books its quantity and material like finishing it does
+  (not when every step was skipped). Operator and machine time still running on a skipped
+  step, or on an alternative dropped when choosing a variant, now stops.
+- **A skipped step no longer opens the steps after it too early.** With sequential steps
+  on, a step waited only for the step right before it. A step skipped ahead of time (or
+  the skipped sibling of a default variant) therefore opened the next step while earlier
+  ones were still to be done.
+  A step now waits until every earlier step is done or skipped, and a refused start names
+  the first step still open.
+- **Skipping a step ahead no longer undoes an order's acceptance.** An order whose batch had
+  not started yet was put back from *Accepted* to *Pending* whenever its status was
+  recalculated, which a skip does. An accepted order now stays accepted until it starts.
+- **Process segments use the current design.** The detail page and the create and edit
+  forms were still in the old style. A segment is now added from the list, and edited on
+  its detail page, in a drawer. The list shows the translated segment type, a segment's
+  workstation type can be cleared, and the form has an Active switch.
+- **Editing a process segment no longer deactivates it.** The edit form never sent the
+  Active flag and the server read that as "off". A save without the flag now keeps it.
+- **Whole-plant screens show the plant's shift again, not one line's.** With a shift set
+  for one line next to a plant-wide one, the shift board, plant overview, shift KPIs and
+  schedule could take the line's shift as "the current shift" of the whole plant. With no
+  line given, the broadest shift now comes first.
+- **Overlapping shifts of a line are planned once.** Where a line's own shift overlaps its
+  plant's shift (or a plant's shift the global one), the narrower one replaces the
+  broader one instead of adding to it. This applies to OEE planned time, capacity, the
+  finite scheduler and the operator station's shift columns.
+- **Which shift replaces which is worked out on the real days.** A night shift is compared
+  with the next morning's shifts, a shift replaced on one weekday still runs on the others,
+  a shift that itself gave way no longer removes a broader one, and a shift of no length
+  replaces nothing. Before, capacity, the scheduler and OEE could lose working hours or
+  count them twice. Recalculating OEE for a day also removes that day's records of
+  replaced shifts, so reports no longer add the same hours twice. Run
+  `php artisan oee:calculate --date=` for an older day to clean it up too.
+- **Smaller shift fixes.** An overlapping shift can be switched off, and clearing
+  `sort_order` over the API keeps the stored value instead of failing.
+- **A failed custom-field upload no longer loses or leaves files.** Files stored before the
+  one that failed are deleted, and the ones being replaced stay.
+- **The operator station only books output under a shift of the order's line.** Any
+  other shift id is refused (new `ShiftEntryRequest`).
+- **The shift API checks overlaps and takes module fields like the admin form.**
+  `POST`/`PATCH /api/v1/shifts` refuse an overlapping shift with a 422, accept the fields
+  a module adds (`validation.admin.shifts`) and fire `persist.admin.shifts`. Validation
+  moved to a Form Request, and a non-admin gets a 403 before validation.
+- **Saving a shift with custom fields is one write.** Modules hear one `created`, and the
+  persist hook sees the custom fields. Files a refused new shift uploaded are removed.
+- A module's `shifts.coverage` filter may return the lines as a Collection. An unusable
+  answer keeps the shift's own coverage instead of breaking every shift lookup. A shift's
+  rank follows its coverage, not its `line_id`. The overlap message now says "on the
+  same lines".
+- **The site switcher's arrow sits inside its border.**
+- **Admin pages no longer scroll the whole window.** Screen-reader-only text in the page
+  content (e.g. the severity of a *Needs action* row on the dashboard) escaped the scroll
+  area and stretched the document, so scrolling moved the sidebar and page away and left a
+  grey band at the bottom. The content area now contains it.
+- **"x minutes ago" and live status are no longer an hour off.** Rows that load from live
+  sync carry UTC timestamps without a time zone, and relative times read them as the
+  browser's local time. East of UTC a panel that had just reported in showed as
+  *Inactive*, "1 hour ago", until its next heartbeat. Relative times now read these
+  values as UTC and use each language's plural forms ("5 godzin temu", not "5 hours temu").
+- **An order between two batches stays in progress.** In whole-batch flow, finishing a
+  batch that left the order short of its plan put it back to `PENDING`. An order that had
+  already made parts could then be deleted or rejected through the API, could not be
+  paused, and MRP planned its whole material demand again (a 40%-done order of 100 at
+  2 per unit showed a shortage of 200). A finished batch now keeps the order
+  `IN_PROGRESS`, as the transfer flow already did. Unblocking an order whose pre-block
+  status was never recorded uses the same rule.
+- **The stale-draft warning in Automatic scheduling appears when you come back to the tab.** A change made elsewhere (an operator taken off a line in another tab) showed only after a reload or an Apply; the page now asks a cheap status endpoint when the tab regains focus or becomes visible.
+- **Only a badge an insight is about opens the drawer.** An amber "exactly enough" badge (or a shift that is over) shows its tooltip only, instead of opening the drawer on nothing.
+- **The insights drawer says why it is empty and names the range it shows**: "Nothing needs attention in this week: every shift has the people its work needs.", with "Week 07.12 – 13.12" or "Day 24.11" in its header instead of always "This week".
+- **Esc closes the insights drawer** (not while a confirm dialog is open — Esc closes the dialog first).
+- **The Planner's badges and insights follow line-operator changes live, for Admins and Supervisors.** The board watched `lines_active` for a change of `updated_at`, a column that collection does not carry, so an operator assigned or taken off a line only showed up with the drawer's minute poll — or not at all with the drawer closed. A new `lines_staffing` collection (line ids and `updated_at`, readable with the Schedule tab) carries the touch every assignment makes, and the Planner re-reads its badges and drawer on it.
+- **A draft stored before the upgrade keeps the shortfall it recorded.** Its staffing grid turned a red 3/4 into a green 3/2, because a step the people could not staff was never booked and only the booked peak was read. The grid now adds the stored shortfall, as the server does.
+- **Plural and Polish wording fixes.** "1 work order could not be fully scheduled and kept its placement.", "Kitting Cell 1 · 1 operator assigned" (the browser now has a `transChoice()` like Laravel's `trans_choice()`), Polish numbers take their Polish plural form ("2 miejsca zostają nieobsadzone", "5 miejsc zostaje nieobsadzonych"), and Polish strings no longer decline people's names ("Ściągnij: Adam Nowak").
+- **"Resolved today" is shown in the language of whoever reads it.** The title and summary are kept as a translation key with its values and worded when read; entries stored before keep their text.
+- **No insights for shifts that are over.** Their badges stay on the board, but they no longer count under *Needs action* or *To watch*.
+- **"Bring in substitute" on an insight with several places missing says "Covers 1 of N missing"**, and once the substitute is assigned the insight re-opens under *Needs action* while places stay empty, instead of staying resolved.
+- **Planning insights list each affected order once** — an order on two lines of a group was listed (and counted) twice.
+- **An overbooked group of lines sharing people is raised as the shortfall it is, even when only one of its lines ends short.** Two lines needing four people between three used to read "Shared operator holds back …" under *To watch* next to a red badge. The insight is now "<line> short of shared people on <shift>", "Need 4, 3 covered", under *Needs action*, and its explanation gives every line of the group its count. "Shared operator holds back" stays for a line short while its group as a whole has enough people.
+- **The auto-schedule grid and the Planner now agree on an order dropped onto a shift.** A drop saves the shift start to the midnight after the end date; the scheduler booked that whole stretch, so the evening shifts of the same day looked busy and short in the grid while the Planner showed them empty. Midnight is an exclusive end: the scheduler now books the cells the order was dropped on, as the Planner does.
+- **The auto-schedule staffing grid no longer shows a false shortage when lines sharing one person get their work one after another.** A step that waited for the shared person and moved to a later shift was counted as people missing in the shift it left, so a cell with one order for one person read 1/2 and an idle line 0/1. Only people a step lacks with nothing else running (an absence, too few qualified) now count against the shift it left.
+- **Employee schedule: night blocks across midnight.** An activity whose end time is earlier than its start (22:00–06:00) now ends the next day instead of being refused, and the day, team and month views show each part on the day it falls on. Adding or removing an activity shows its confirmation again, and the form validates through a Form Request.
+- **Lines that share operators no longer all show short when together they need more people than they have.** Each line used to count as if the other lines got the shared people first, so two lines needing four people between three showed three missing and raised a mirror-image warning on each line. The shortfall is now counted once, on the line actually left short, and the insight says what the lines need together and have.
+- **"Schedule applied to 1 work order."** The confirmation after applying a schedule is singular for one order.
+- **Automatic scheduling no longer shows "undefined/undefined" in the staffing grid for a draft generated before the upgrade.** A draft stored by an earlier version keeps its older staffing fields; the grid now reads them, and a cell without a count shows a dash.
+- **The staffing breakdown no longer counts a shared operator on two lines at once.** In the
+  auto-schedule *Staffing by shift* view, someone assigned to two lines showed as present on
+  both, so a shift could look covered while the other line's work held the only person. They
+  are now counted once, and the cell names who is busy where. A step that only waited within
+  its own shift (for a shared person to finish elsewhere) no longer shows that shift as short.
+- **Auto-schedule no longer books one operator on two lines at once.** An operator assigned
+  to several lines (Admin → Lines → Operators, or as a worker on another line's station) is
+  now counted as one person across those lines. Work on line B waits while the people it
+  shares with line A are busy there, and its reason says why: *"Waited for operators busy on
+  Line A."* An unplaced step names the line too: *"1 busy with other work on Line A."*
+  Capacity providers that only return counts behave as before; providers can name their
+  people through the new optional `WorkforceRosterAware` contract.
+- **Auto-schedule no longer books one multi-skilled operator on two skilled steps at once.**
+  When the only person holding both *Welding* and *Painting* is on a Welding step, a Painting
+  step on another machine now starts after it instead of alongside it. People are matched to
+  every step running at the same moment, each step to people holding its skills, so someone
+  with two skills counts once. The step's reason says why it waited: *"Waited: only 1
+  qualified operator for Painting (Jan Kowalski), busy with other work."* — with *"on CNC
+  Turning"* added when another line holds them. A step that cannot be
+  placed for lack of qualified people now names the scarcest skill and who holds it:
+  *"Painting is held only by Jan Kowalski."* The *Staffing* panel flags every required skill
+  only one person on a line holds, on the lines where a step needing it can run — *"Painting — single qualified operator: Jan Kowalski"* —
+  and the simulation's `workforce` section lists them as `single_holder_skills`. When several
+  machines of one line would finish a step at the same time, it now goes to the one only
+  people held back, so its reason shows the real cause; the order's own line still wins over
+  another line. Steps already in the plan keep holding the people with their skills when the
+  planner generates again. Providers that only return counts, or that do not
+  record skills, behave as before.
+
+- **Absences no longer block the night shift that started the evening before.** An absence
+  recorded for a date now takes the worker out of the shifts that *start* on that date, the
+  payroll convention. With a 22:00–06:00 night shift and the only operator away on Tuesday,
+  *Scheduler → Automatic scheduling* now plans an 8 h step Monday 22:00 → Tuesday 06:00,
+  instead of starting it Wednesday 00:00 in the middle of a shift and splitting it across two
+  nights. A Monday absence still blocks Monday's night shift. After a staffing conflict the
+  scheduler retries at the next shift start as well as an hour later, so back-to-back shifts
+  no longer get work started mid-shift. A draft also goes stale on an absence the day before
+  its horizon when a shift crosses midnight. The workforce contracts' docblocks now state this
+  meaning for providers outside core; the capacity grid's crew axis already counted night
+  shifts this way.
+- **Auto-schedule drafts go stale when staffing changes.** A simulation generated with
+  *Respect operator availability* now notices when, after *Generate*, an operator is assigned
+  to or removed from a line, a worker moves station, is deactivated or flagged logistics, a
+  crew's lines change, or someone on a line is reported absent on a day of the horizon. The
+  page shows *"Staffing changed since this draft was generated — generate it again."* above
+  the simulation, before *Apply* is clicked, and *Apply* refuses with the same message. Any
+  other stale reason (changed orders, shifts, maintenance) is flagged there the same way.
+- **Batches are checked on the server as well as in the Create batch dialog** (operator
+  screen and API). A batch may not plan more than the order still needs unless
+  *Settings → Production → Allow overproduction* is on. A finished short batch frees what it
+  did not make, an open batch holds its whole target and a cancelled one holds nothing. The
+  saved setting is now read; before, only the `ALLOW_OVERPRODUCTION` environment value counted.
+  Done, rejected and cancelled orders take no new batch. The dialog prefills and caps with the
+  same figure, and *Create batch* is hidden once the batches cover the order.
+- **Whole pieces for products counted in pieces.** Good, scrap, a correction or a batch
+  target of 1.5 is refused for a product measured in pcs (or `szt`, `ea`, … or no unit).
+  Products measured in kg, m, l and similar still take fractions.
+- **The *Create batch* dialog says why it refuses.** A quantity over what the order still needs,
+  or a fraction of a product counted in pieces, is explained under the field and *Create Batch*
+  stays disabled. Before, the first showed only the browser's own tooltip and the second closed
+  the dialog with an error at the top of the page.
+- **A process serial in the wrong format is refused in words.** *Start unit on PSN* now says
+  "The process serial number does not match the configured format." instead of "The psn field
+  format is invalid."
+- **Serial unit actions stay on the operator's line.** Blocking, releasing, scrapping,
+  starting, labelling and binding components are refused for a unit of another line's order,
+  even by a hand-made request. The station's unit list shows the line's own units only.
+  Admins act on any line.
+- **Edits that would strand a running order are refused** (admin, supervisor and API edit).
+  Planned below what was already produced is refused. So is moving the order to another line
+  while a batch is still open there, and changing the product (supervisor form) after
+  production has started.
+- **Packing counts every unit on the packing step, or refuses it.** A unit used to be packed
+  and marked done even when the routing's packing step could not count it, with nothing said.
+  This happened when the step was not reached yet, had nothing waiting, the order was blocked,
+  or the order had no batch. The scan is now refused with the reason. Orders without a packing
+  step pack as before.
+- **Operator screens on tablets.**
+  - The queue list fits at 768 px, with the step under the order number until there is room
+    for its own column. Before, the Open / Start buttons were cut off.
+  - The SN station's unit list keeps the serial number and the actions pinned while the
+    other columns scroll. Below 1280 px the action buttons show only their icons. Block and
+    Scrap are red as intended.
+  - The Workstation table keeps its actions pinned and shows one row of controls. The
+    four-line hint under a disabled *+1* is gone; *Record output* beside it opens the order.
+- **Routing graph on the order page** follows the step on show and its neighbours instead
+  of shrinking a long routing to unreadable size. Its zoom controls are no longer blank white
+  boxes in dark mode.
+- **Execution panel:** in the transfer flow, steps already running after the current one
+  show as running instead of greyed out like steps not reached yet.
+- `@openmes/ui` DataTable: a column can be pinned to the left or right edge with
+  `meta.sticky`.
+- **A unit scrapped after packing leaves its box's count.** The carton and pallet piece counts
+  drop by one and the carton label no longer lists it. The pallet's quality is re-read. The unit
+  keeps its carton and pallet link, so the packing list and the trace still show where it was
+  scrapped from.
+- **No new output on a stopped order from the Workstation view.** *Add quantity* and the
+  per-shift output used to accept pieces for a blocked, paused, held, rejected or cancelled
+  order, which the order's steps already refused. They now refuse it with the same reason
+  ("Resolve the blocking issues…" / "Production is stopped…"), and the Workstation table
+  shows such an order's shift cells read-only. Correcting an entry already recorded still
+  works.
+- **Report issue from the Queue and Workstation panels asks for the issue's custom fields**,
+  as the work order page does. A required custom field used to refuse the report with
+  nothing on screen to fill in.
+
 ## [0.29.3] - 2026-11-18
 
 ### Changed
@@ -157,6 +675,16 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Changed
 
+- **Settings look the same everywhere.** *Settings → Custom fields* uses the standard black
+  *New* button and icon buttons for Edit / Activate / Delete instead of the old blue button
+  and text links, and the field form has the same labels, inputs and buttons as every other
+  form. The example-company picker on *System → Data* uses the design's radio instead of the
+  browser's blue one, *Tab Access* has the usual back link, and the ERP key form's *Scopes*
+  label matches the other labels. Every on/off switch on *System Settings* can now be flipped
+  by clicking its name or description too, and its rows share one spacing; sub-headings use
+  one style, the *Material availability* options no longer touch, and the *Labor costing*
+  fields line up.
+
 - **Webhook receivers: the signature now covers the timestamp.** `X-OpenMES-Signature` keeps
   its `sha256=<hex>` format but is computed as `HMAC-SHA256(secret, "{X-OpenMES-Timestamp}.{body}")`
   instead of over the body alone. **Existing endpoints are not affected yet:** the upgrade
@@ -195,6 +723,43 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
 - **Work-order import picks the newest active process template.** With several active
   versions of a product's process template, the CSV and ERP work-order imports took an
   unspecified one; they now take the newest active version, like the rest of OpenMES.
+- **Custom fields: Number fields take decimals.** A custom field of type *Number* refused a
+  value like 12.5 in the browser ("nearest valid values are 12 and 13"), which blocked the
+  whole form from saving. The *Min* and *Max* of a Number field can now be decimals too.
+- **Custom fields: no more Site and Area entities.** *Settings → Custom fields* offered
+  *Site* and *Area* as entities, but OpenMES has no sites or areas, so fields defined for
+  them never appeared anywhere. They are no longer offered.
+- **Two-factor login works in the browser.** The code entered on the 2FA challenge was never
+  sent, so accounts with 2FA turned on could not sign in to the web app.
+- **Quick PIN is 6 digits everywhere.** Settings accepted a 4–6 digit PIN that the login form
+  (6 digits only) then refused.
+- **Settings → System: a rejected save always says so.** Saving no longer fails silently when
+  a field that is not on screen (another tab, or the hidden correction window) holds an
+  invalid value; the page shows "Settings were not saved." with the reasons. The stored
+  correction window is kept when another correction policy is chosen.
+- **Settings import restores the production targets** (max scrap rate, min first-pass yield)
+  on an installation where they were never saved.
+- **The system settings API validates every production setting.** The tracking mode,
+  correction policy and window, scanner mode, workstation routing, default pay type and rate
+  and standard weekly hours used to accept any value.
+- **Finished goods by pallet:** closing a pallet at the packing station, or when it fills up,
+  now creates its finished-goods receipt in Drafts/Posted mode.
+- **Sample data lots can be picked.** Material lots in the example companies are created as
+  released, so lot tracking can use them.
+- **Serial and process-serial patterns:** an invalid pattern is reported by the field's name,
+  and a malformed value no longer causes a server error.
+- **API Tokens lists only your own, unexpired tokens.** Other users' tokens were listed with a
+  Revoke button that failed with "Forbidden".
+- **ERP API key expiry is stored at the exact moment sent** when it carries a timezone
+  (e.g. "…Z"); it used to be off by the plant's UTC offset.
+- **Modules:** switching off Materials & tracing now also blocks Material Types, and switching
+  off Company structure blocks Workstation Devices. Switching off Warehouses no longer hides
+  Materials, Material Types, Material Lots and Pallets from the menu.
+- **Dates west of UTC:** the planner, schedule and operator screens no longer show a calendar
+  date one day early.
+- **Profile, password, PIN and API-token messages are translated.**
+- **Admin → Trash names deleted unit aliases** by their alias instead of their id.
+- Removed the *Setup Wizard* card from Settings; it only led back to the dashboard.
 
 ## [0.29.0] - 2026-11-16
 

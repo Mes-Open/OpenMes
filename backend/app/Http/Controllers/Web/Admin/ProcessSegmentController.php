@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Web\Admin;
 
+use App\Http\Controllers\Concerns\StaysOnList;
 use App\Http\Controllers\Controller;
 use App\Models\ProcessSegment;
 use App\Models\WorkstationType;
@@ -11,6 +12,8 @@ use Inertia\Inertia;
 
 class ProcessSegmentController extends Controller
 {
+    use StaysOnList;
+
     /**
      * Display a listing of process segments.
      */
@@ -25,6 +28,7 @@ class ProcessSegmentController extends Controller
 
         return Inertia::render('admin/process-segments/Index', [
             'workstationTypeNames' => $workstationTypeNames,
+            'formOptions' => Inertia::optional(fn () => $this->formOptions()),
         ]);
     }
 
@@ -47,19 +51,10 @@ class ProcessSegmentController extends Controller
 
         return Inertia::render('admin/process-segments/Show', [
             'segment' => [
-                'id' => $processSegment->id,
-                'code' => $processSegment->code,
-                'name' => $processSegment->name,
-                'description' => $processSegment->description,
-                'segment_type' => $processSegment->segment_type,
-                'is_active' => $processSegment->is_active,
-                'estimated_duration_minutes' => $processSegment->estimated_duration_minutes,
-                'required_operators' => $processSegment->required_operators,
-                'standard_instruction' => $processSegment->standard_instruction,
-                'parameters' => $processSegment->parameters,
+                ...$this->formRecord($processSegment),
                 'workstation_type_name' => $processSegment->workstationType?->name,
-                'created_at' => $processSegment->created_at?->format('d M Y'),
-                'updated_at' => $processSegment->updated_at?->diffForHumans(),
+                'created_at' => $processSegment->created_at?->toIso8601String(),
+                'updated_at' => $processSegment->updated_at?->toIso8601String(),
                 'created_by_name' => $processSegment->createdBy?->name,
             ],
             'usingSteps' => $usingSteps->map(fn ($step) => [
@@ -77,6 +72,7 @@ class ProcessSegmentController extends Controller
                 'id' => $id,
                 'name' => $name,
             ])->values(),
+            'formOptions' => Inertia::optional(fn () => $this->formOptions()),
         ]);
     }
 
@@ -86,9 +82,7 @@ class ProcessSegmentController extends Controller
     public function create()
     {
         return Inertia::render('admin/process-segments/Create', [
-            'workstationTypes' => WorkstationType::where('is_active', true)->orderBy('name')->get(['id', 'name']),
-            'skills' => $this->workforce()->skillOptions(),
-            'segmentTypes' => ProcessSegment::TYPES,
+            'formOptions' => $this->formOptions(),
         ]);
     }
 
@@ -103,8 +97,8 @@ class ProcessSegmentController extends Controller
 
         ProcessSegment::create($validated);
 
-        return redirect()->route('admin.process-segments.index')
-            ->with('success', __('Process segment created successfully.'));
+        return $this->saved($request, redirect()->route('admin.process-segments.index'),
+            __('Process segment created successfully.'));
     }
 
     /**
@@ -113,14 +107,8 @@ class ProcessSegmentController extends Controller
     public function edit(ProcessSegment $processSegment)
     {
         return Inertia::render('admin/process-segments/Edit', [
-            'segment' => $processSegment->only(
-                'id', 'code', 'name', 'description', 'segment_type', 'workstation_type_id',
-                'estimated_duration_minutes', 'required_operators', 'standard_instruction', 'required_skill_ids'
-            ),
-            'parameters_raw' => $processSegment->parameters ? json_encode($processSegment->parameters, JSON_PRETTY_PRINT) : '',
-            'workstationTypes' => WorkstationType::where('is_active', true)->orderBy('name')->get(['id', 'name']),
-            'skills' => $this->workforce()->skillOptions(),
-            'segmentTypes' => ProcessSegment::TYPES,
+            'segment' => $this->formRecord($processSegment),
+            'formOptions' => $this->formOptions(),
         ]);
     }
 
@@ -130,12 +118,13 @@ class ProcessSegmentController extends Controller
     public function update(Request $request, ProcessSegment $processSegment)
     {
         $validated = $this->validatePayload($request, $processSegment);
-        $validated['is_active'] = $request->boolean('is_active', false);
+        // A save that doesn't mention the flag leaves it alone.
+        $validated['is_active'] = $request->boolean('is_active', $processSegment->is_active);
 
         $processSegment->update($validated);
 
-        return redirect()->route('admin.process-segments.show', $processSegment)
-            ->with('success', __('Process segment updated successfully.'));
+        return $this->saved($request, redirect()->route('admin.process-segments.show', $processSegment),
+            __('Process segment updated successfully.'));
     }
 
     /**
@@ -160,6 +149,25 @@ class ProcessSegmentController extends Controller
     }
 
     // ── Shared validation + form data ─────────────────────────────────────
+
+    /** Everything the form binds, so an edit never saves back a field it wasn't given. */
+    private function formRecord(ProcessSegment $segment): array
+    {
+        return $segment->only(
+            'id', 'code', 'name', 'description', 'segment_type', 'workstation_type_id',
+            'estimated_duration_minutes', 'required_operators', 'standard_instruction',
+            'required_skill_ids', 'parameters', 'is_active'
+        );
+    }
+
+    private function formOptions(): array
+    {
+        return [
+            'workstationTypes' => WorkstationType::where('is_active', true)->orderBy('name')->get(['id', 'name']),
+            'skills' => $this->workforce()->skillOptions(),
+            'segmentTypes' => ProcessSegment::TYPES,
+        ];
+    }
 
     private function validatePayload(Request $request, ?ProcessSegment $segment = null): array
     {

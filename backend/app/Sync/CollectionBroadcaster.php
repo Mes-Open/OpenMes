@@ -41,6 +41,7 @@ class CollectionBroadcaster
             'issues_all' => [Models\Issue::class, null],
             'lines_active' => [Models\Line::class, fn ($m) => (bool) $m->is_active],
             'lines_all' => [Models\Line::class, null],
+            'lines_staffing' => [Models\Line::class, fn ($m) => (bool) $m->is_active],
             'issue_types' => [Models\IssueType::class, fn ($m) => (bool) $m->is_active],
             'issue_types_all' => [Models\IssueType::class, null],
             'oee_records_recent' => [Models\OeeRecord::class, fn ($m) => (string) $m->record_date >= now()->subDay()->toDateString()],
@@ -56,6 +57,7 @@ class CollectionBroadcaster
             'shifts' => [Models\Shift::class, null],
             'users' => [Models\User::class, null],
             'workers' => [Models\Worker::class, null],
+            'planning_insight_acknowledgements' => [Models\PlanningInsightAcknowledgement::class, null],
             'materials' => [Models\Material::class, null],
             'serial_units' => [Models\SerialUnit::class, null],
             'data_imports' => [Models\CsvImport::class, fn ($m) => $m->created_at === null || $m->created_at->gte(now()->subDays(\App\Sync\Shapes\DataImportsRecentShape::DAYS))],
@@ -64,6 +66,11 @@ class CollectionBroadcaster
             'lot_sequences' => [Models\LotSequence::class, null],
             'pallets' => [Models\Pallet::class, null],
             'pallet_movements' => [Models\PalletMovement::class, null],
+            // Scan-to-load verification (#400): the terminal and a second screen
+            // at the dock must see every scan as it happens.
+            'shipments' => [Models\Shipment::class, null],
+            'shipment_items' => [Models\ShipmentItem::class, null],
+            'shipment_scans' => [Models\ShipmentScan::class, null],
             'process_segments' => [Models\ProcessSegment::class, null],
             'view_templates' => [Models\ViewTemplate::class, null],
             'inspection_plans' => [Models\InspectionPlan::class, null],
@@ -128,8 +135,25 @@ class CollectionBroadcaster
                 continue;
             }
             $op = ($member !== null && ! $member($fresh)) ? 'delete' : 'upsert';
-            self::safeBroadcast($name, $op, $row, $tenant);
+            self::safeBroadcast($name, $op, $row, $tenant, self::partitions($name, $fresh->getTable(), $fresh->getAttributes()));
         }
+    }
+
+    /**
+     * The partitions a row belongs to, as the installed ScopeProvider sees it.
+     * Keys that could not form a valid channel name are dropped — a malformed
+     * key must never turn into a channel nobody is authorised for.
+     *
+     * @return list<string>
+     */
+    private static function partitions(string $name, string $table, array $attributes): array
+    {
+        $keys = app(\App\Extension\Contracts\ScopeProvider::class)->rowPartitions($name, $table, $attributes);
+
+        return array_values(array_unique(array_filter(
+            array_map('strval', $keys),
+            fn (string $key) => preg_match('/^[A-Za-z0-9_-]+$/', $key) === 1,
+        )));
     }
 
     /** Column allowlist per collection, resolved once per request. */
@@ -197,13 +221,13 @@ class CollectionBroadcaster
      * would otherwise push a row that never existed into every open list, and
      * nothing would ever take it back out.
      */
-    private static function safeBroadcast(string $name, string $op, array $row, $tenant): void
+    private static function safeBroadcast(string $name, string $op, array $row, $tenant, array $partitions = [], bool $base = true): void
     {
-        if (self::$muted > 0) {
+        if (self::$muted > 0 || (! $base && $partitions === [])) {
             return;
         }
 
-        $event = new CollectionChanged($name, $op, self::project($name, $row), $tenant);
+        $event = new CollectionChanged($name, $op, self::project($name, $row), $tenant, $partitions, $base);
 
         DB::afterCommit(function () use ($event) {
             try {
@@ -236,10 +260,21 @@ class CollectionBroadcaster
                 $model::{$event}(function ($m) use ($collections, $event) {
                     $row = $m->attributesToArray();
                     $tenant = $m->getAttribute('tenant_id');
+                    $table = $m->getTable();
 
                     foreach ($collections as $name => $member) {
                         $op = ($event === 'deleted' || ($member !== null && ! $member($m))) ? 'delete' : 'upsert';
-                        self::safeBroadcast($name, $op, $row, $tenant);
+                        $partitions = self::partitions($name, $table, $m->getAttributes());
+                        self::safeBroadcast($name, $op, $row, $tenant, $partitions);
+
+                        // A row that moved out of a partition (a line handed to
+                        // another plant) has to disappear from the screens
+                        // watching only that partition. During `updated` the
+                        // original attributes still hold the previous values.
+                        if ($event === 'updated') {
+                            $left = array_values(array_diff(self::partitions($name, $table, $m->getRawOriginal()), $partitions));
+                            self::safeBroadcast($name, 'delete', $row, $tenant, $left, base: false);
+                        }
                     }
                 });
             }

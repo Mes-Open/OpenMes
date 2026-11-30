@@ -642,6 +642,153 @@ Content-Type: application/json
 
 This also creates an Issue linked to the work order.
 
+#### Operator and Machine Time
+
+A running step records **operator (labor) time** and **machine time** independently.
+The two never constrain each other, so a machine can keep running unattended after its
+operator clocks off to work elsewhere. The step's own `started_at`, `completed_at`,
+`duration_minutes` and confirmed `actual_elapsed/setup/run_minutes` keep their meaning.
+
+Time is never counted twice:
+
+- An operator has at most one open labor entry. Clocking onto another step closes the
+  open one at the same instant.
+- A workstation has at most one open machine entry. Starting it for a second step is a
+  `422`.
+- An entry entered afterwards may not overlap time already recorded for the same operator
+  or workstation (`422`).
+- Totals merge each operator's and each workstation's intervals before summing.
+
+Completing the step closes its open entries. On a connected machine, the workstation's
+`RUNNING` state opens and closes machine time (`source: "machine"`) on the one step in
+progress there. Nothing is recorded when no step is running on it, or when several are.
+
+```http
+POST /api/v1/batch-steps/{batchStepId}/time-entries/labor/start     # clock the caller on
+POST /api/v1/batch-steps/{batchStepId}/time-entries/labor/stop      # clock the caller off
+POST /api/v1/batch-steps/{batchStepId}/time-entries/machine/start   # {"workstation_id": 4} optional, defaults to the step's
+POST /api/v1/batch-steps/{batchStepId}/time-entries/machine/stop
+GET  /api/v1/batch-steps/{batchStepId}/time-entries                 # entries + totals
+```
+
+These calls work only on a step `IN_PROGRESS` (`422` otherwise). They are available to
+anyone who may view the work order.
+
+```json
+{
+    "data": [
+        {
+            "id": 12, "batch_step_id": 81, "kind": "machine", "source": "operator",
+            "user": null, "workstation": {"id": 4, "code": "LT-01", "name": "Lathe 1"},
+            "started_at": "2026-11-23T08:00:00+00:00", "ended_at": null,
+            "minutes": 42, "note": null, "created_by_id": 7, "ended_by_id": null
+        }
+    ],
+    "totals": {
+        "labor_minutes": 15, "machine_minutes": 42,
+        "recorded_labor_minutes": 15, "recorded_machine_minutes": null
+    }
+}
+```
+
+The two pairs of totals differ in what they count:
+
+- `labor_minutes` and `machine_minutes` count open entries up to now.
+- `recorded_*` are the totals stored on the step (`actual_labor_minutes`,
+  `actual_machine_minutes`), which count closed entries only. They are `null` while
+  nothing has been recorded.
+
+**Supervisor / Admin only:**
+
+```http
+POST   /api/v1/batch-steps/{batchStepId}/time-entries
+DELETE /api/v1/batch-step-time-entries/{entryId}
+```
+
+```json
+{ "kind": "labor", "user_id": 7, "started_at": "2026-11-23 06:00", "ended_at": "2026-11-23 07:30", "note": "Forgot to clock on" }
+```
+
+`kind: "machine"` takes `workstation_id` instead of `user_id`. `ended_at` must be after
+`started_at` and not in the future. A delete is a soft delete and refreshes the step's
+totals.
+
+#### Operation Times of a Work Order
+
+```http
+GET /api/v1/work-orders/{workOrderId}/operation-times
+```
+
+Returns every step of every batch, for costing and reporting. Each row carries:
+
+- the step: `batch_number`, `step_number`, `name`, `status`, `workstation`;
+- the standard times: `standard_setup_minutes`, `standard_run_minutes_per_unit`;
+- the recorded wall-clock time: `duration_minutes`;
+- the operator-confirmed times: `actual_elapsed_minutes`, `actual_setup_minutes`,
+  `actual_run_minutes`;
+- the recorded `actual_labor_minutes` and `actual_machine_minutes`.
+
+`totals` sums labor and machine minutes. The same rows are available to an ERP as
+`?include=operations` on the ERP work-order export.
+
+#### Rework
+
+Pieces of a non-conformance (an issue) found at a step can be sent back to that step
+or an earlier one in the same batch.
+
+**What happens to the pieces:**
+
+- While the rework is `open` or `in_progress`, its quantity is **held** at the step where
+  the defect was found (`rework_held_qty` on the step).
+- Held pieces cannot be passed on or counted as produced.
+- That step cannot be completed until every rework holding pieces there ends (`422`).
+
+**How a rework ends:**
+
+- **Completed:** the `accepted_qty` pieces return to the step where the defect was found
+  and continue as normal. The `scrapped_qty` pieces are booked there as scrap, with a
+  scrap entry.
+- **Cancelled:** every held piece is released unchanged.
+
+**What stays unchanged:** the step being redone keeps its own record, including
+quantities, times and materials. No step is restarted and no material is allocated again.
+
+**Time spent on the rework:** operator and machine time is recorded on the step being
+redone, tagged with the rework (`rework_operation_id`). It counts on the rework
+(`actual_labor_minutes`, `actual_machine_minutes`), never on that step's own totals. The
+rules against counting time twice still apply across steps and reworks: an operator
+clocked onto a rework is clocked off their step.
+
+```http
+POST /api/v1/issues/{issueId}/rework-operations            # Supervisor / Admin
+{ "quantity": 3, "reason": "Burr on the edge", "target_batch_step_id": 41, "source_batch_step_id": 42 }
+```
+
+`source_batch_step_id` defaults to the issue's step.
+
+The request is refused (`422`) when:
+
+- the quantity is more than is waiting at the source step;
+- the quantity would push the issue's rework past its `non_conforming_qty`;
+- the target step is a later step, a skipped step, or in another batch;
+- the issue already has a disposition other than `pending` or `rework`.
+
+A `pending` disposition becomes `rework`.
+
+```http
+GET  /api/v1/rework-operations?status=open,in_progress&work_order_id=&batch_id=&issue_id=
+GET  /api/v1/rework-operations/{id}                       # + live_totals and time_entries
+GET  /api/v1/work-orders/{workOrderId}/rework-operations
+POST /api/v1/rework-operations/{id}/start
+POST /api/v1/rework-operations/{id}/time/{labor|machine}/{start|stop}   # {"workstation_id": 4} optional for machine
+POST /api/v1/rework-operations/{id}/complete               # { "accepted_qty": 2, "scrapped_qty": 1, "scrap_reason_id": 3, "notes": "…" }
+POST /api/v1/rework-operations/{id}/cancel                 # Supervisor / Admin, { "reason": "…" }
+```
+
+`accepted_qty + scrapped_qty` must equal the rework's quantity. Starting, timing and
+completing are available to anyone who may view the work order; the list shows only work
+orders the caller may see.
+
 ---
 
 ### Serial Units and Test Runs
@@ -1664,6 +1811,8 @@ Content-Type: application/json
 | `erp:masterdata:read` | Read lines, warehouses and product types (codes, names, activity) |
 | `erp:stock:read` | Read warehouse balances and the stock-document backlog |
 | `erp:stock:write` | Sync warehouse balances, acknowledge stock documents |
+| `erp:shipments:write` | Send shipments (loads) with the pallets / cartons each must carry |
+| `erp:shipments:read` | Read shipment load results — loaded, missing, unexpected |
 | `erp:webhooks:manage` | Register and manage the key's own outgoing webhooks |
 
 A key sees only its own tenant's data. Missing, inactive or expired key → `401`; key
@@ -2073,10 +2222,10 @@ other exports (`limit` 1–500, `cursor`, `meta.next_cursor`). Filters: `since`
 Send `Accept: application/json` on every call so validation errors come back as a
 JSON `422` instead of a redirect.
 
-#### Settling a work order: `?include=consumption,scrap,costs`
+#### Settling a work order: `?include=consumption,scrap,costs,operations`
 
 `GET /work-orders/{id}` and `GET /production/completions` accept an optional
-`include` — a comma-separated subset of `consumption`, `scrap`, `costs`. Each value
+`include` — a comma-separated subset of `consumption`, `scrap`, `costs`, `operations`. Each value
 adds one section to every work-order object, so an ERP can close a production order
 (materials with lots, scrap, costs) from a single call with the API key alone.
 
@@ -2173,6 +2322,7 @@ Where the numbers come from:
 | `consumption` | The order's material allocations — where consumption is recorded on the work-order page (**Materials → Record consumption**). Only allocations with a consumed or scrapped quantity are listed. `lots` are the lots picked for the allocation; `quantity` is the **picked** quantity (lot tracking is opt-in, so `lots` may be empty). Consumption booked directly against a lot without an allocation (`POST /material-lots/{id}/consume`, genealogy only) is not included. |
 | `scrap` | The order's scrap entries (deleted ones excluded). `reason` and `step` are `null` when not set; the reporting person is deliberately not exported. |
 | `costs` | The same calculation as the **Production Cost** report. `materials` prices recorded consumption (`source: "actual"`); a material with no recorded consumption is estimated from the BOM × produced quantity (`source: "bom"`). `labor` is priced from logged work time and pay rates (worker code only, no names). `additional` lists manually booked costs. `mixed_currency: true` means some item is in a different currency than `currency` — amounts are summed without FX conversion. OpenMES has no machine-cost model, so no machine cost is reported. |
+| `operations` | Every batch step with its standard times, the operator-confirmed elapsed / setup / run minutes and the recorded operator (`actual_labor_minutes`) and machine (`actual_machine_minutes`) minutes — see [Operator and Machine Time](#operator-and-machine-time). Labor and machine minutes are `null` when no time was recorded on the step. |
 
 ### Master Data
 
@@ -2636,6 +2786,68 @@ Records the ERP's own document number and stamps `erp_synced_at`, which takes th
 document off the `unsynced_only` backlog. `erp_reference` is optional. Unknown id (or
 another tenant's document) → `404`.
 
+### Shipments (ERP)
+
+Scan-to-load verification — see [Shipment Loading Verification](shipment-loading.md) for
+the dock workflow. Requires the Packaging module.
+
+```http
+POST /api/v1/erp/shipments                                        # scope: erp:shipments:write
+Content-Type: application/json
+
+{
+  "shipment_no": "SO-4711/1",
+  "erp_reference": "SO-4711",
+  "carrier": "Fast Freight",
+  "vehicle_no": "WX 12345",
+  "destination": "Berlin DC",
+  "planned_at": "2026-11-19T06:00:00Z",
+  "items": [
+    { "unit_type": "pallet", "identifier": "PAL-000012" },
+    { "identifier": "CTN-000301" }
+  ]
+}
+```
+
+`unit_type` is `pallet` or `carton`; without it the type is detected from the label.
+`shipment_no` and every `identifier`: up to 64 characters, letters, digits and `- _ / .`.
+At most 500 items. A new `shipment_no` → `201`. Re-sending a `shipment_no` that is still
+`planned` replaces its header and expected list → `200`; once the dock has started
+loading (or the load is confirmed / cancelled) → `409`. The status is checked on the
+locked shipment row the replace writes, so a dock starting the load at the same moment
+gets either the old list or the new one, never half of each. Two identical creates sent
+at the same instant (an ERP retry) resolve to one shipment: one `201`, the other `200`.
+
+```http
+GET /api/v1/erp/shipments/{shipment_no}                           # scope: erp:shipments:read
+GET /api/v1/erp/shipments?since=2026-11-18T00:00:00Z&status=confirmed&limit=50
+```
+
+`shipment_no` may contain `/` (URL-encode it as `%2F`). The list is cursor-paginated
+(`meta.next_cursor`), filtered by `updated_at >= since` and optionally by `status`
+(`planned`, `loading`, `confirmed`, `cancelled`). Each entry is the load result:
+
+```json
+{
+  "shipment_no": "SO-4711/1",
+  "status": "confirmed",
+  "started_at": "2026-11-19T06:02:11+00:00", "started_by": "Anna Nowak",
+  "confirmed_at": "2026-11-19T06:41:52+00:00", "confirmed_by": "Jan Kowalski",
+  "short_reason": "Second pallet not ready",
+  "totals": { "expected": 2, "loaded": 1, "missing": 1, "loaded_units": 48,
+              "unexpected_scans": 1, "duplicate_scans": 0, "blocked_scans": 0 },
+  "loaded": [ { "unit_type": "pallet", "identifier": "PAL-000012", "unit_count": 48,
+                "loaded_at": "2026-11-19T06:05:40+00:00", "loaded_by": "Anna Nowak" } ],
+  "missing": [ { "unit_type": "carton", "identifier": "CTN-000301" } ],
+  "unexpected": [ { "scanned_code": "PAL-000099", "unit_type": "pallet", "result": "unexpected",
+                    "message": "PAL-000099 is not on this shipment.",
+                    "scanned_at": "2026-11-19T06:07:02+00:00", "scanned_by": "Anna Nowak" } ],
+  "duplicates": [], "blocked": []
+}
+```
+
+Another tenant's shipment → `404`.
+
 ### Webhooks (ERP)
 
 Instead of polling, an integration can register its own receiver and have OpenMES
@@ -2815,6 +3027,7 @@ Each attempt has a fresh timestamp and signature.
 | `quality_issue.created` | An issue is reported against a work order. | Same shape as `GET /api/v1/erp/quality/issues`. |
 | `batch.completed` | A batch reaches `DONE`. | `id`, `work_order_id`, `status`, `completed_at`. |
 | `stock_document.posted` | A warehouse document is posted. | Same shape as `GET /api/v1/erp/stock-documents`. |
+| `shipment.confirmed` | A load is confirmed at the dock. | Same shape as `GET /api/v1/erp/shipments/{shipment_no}`. |
 
 An event only reaches endpoints of the tenant that owns the entity. An issue takes its
 work order's tenant; an issue without a work order takes the reporting user's tenant (or

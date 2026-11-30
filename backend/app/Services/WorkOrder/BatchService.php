@@ -2,6 +2,7 @@
 
 namespace App\Services\WorkOrder;
 
+use App\Extension\FilterRegistry;
 use App\Models\Batch;
 use App\Models\BatchStep;
 use App\Models\QualityControlTask;
@@ -22,6 +23,22 @@ class BatchService
         protected MaterialAllocationService $allocationService,
         protected QualityTriggerService $qualityTriggerService,
     ) {}
+
+    /**
+     * Ask the `production.step_start_blockers` filter whether anything forbids this start.
+     * Each listener gets the reasons collected so far and returns them, adding its own.
+     *
+     * @throws \DomainException with the first reason, when there is one
+     */
+    private function guardModuleBlockers(BatchStep $step, User $user): void
+    {
+        $reasons = app(FilterRegistry::class)->filter('production.step_start_blockers', [], ['step' => $step, 'user' => $user]);
+        $reason = collect(is_array($reasons) ? $reasons : [])->first(fn ($r) => is_string($r) && trim($r) !== '');
+
+        if ($reason !== null) {
+            throw new \DomainException($reason);
+        }
+    }
 
     /**
      * Start a batch step.
@@ -54,6 +71,10 @@ class BatchService
             if (! $step->canStart()) {
                 $this->throwValidationError($step);
             }
+
+            // A module may refuse the start with a reason the operator reads, e.g. a
+            // qualification the step requires and the operator does not hold.
+            $this->guardModuleBlockers($step, $user);
 
             $batch = $step->batch;
             $wasPending = $batch->status === Batch::STATUS_PENDING;
@@ -227,6 +248,9 @@ class BatchService
                 'actual_run_minutes' => $actualRun,
             ]);
 
+            // Operator and machine time still running on the step ends with it (#400).
+            app(\App\Services\Production\StepTimeService::class)->closeOpenForStep($step, $user, $step->completed_at);
+
             // Update batch status
             $batch = $step->batch;
             $this->updateBatchStatus($batch);
@@ -280,7 +304,8 @@ class BatchService
             if (abs((float) $step->passed_qty - $expected) > 0.001) {
                 throw new \DomainException(__('The quantity changed. Refresh and review it before correcting.'));
             }
-            if ($good + (float) $step->scrap_qty > $step->incomingQty() + 0.001) {
+            // Pieces held here by open rework (#400) may not be passed on.
+            if ($good + (float) $step->scrap_qty + (float) $step->rework_held_qty > $step->incomingQty() + 0.001) {
                 throw new \DomainException(__('The correction exceeds the incoming quantity.'));
             }
             $downstream = $batch->steps->filter(fn ($s) => $s->step_number > $step->step_number && $s->status !== BatchStep::STATUS_SKIPPED)->sortBy('step_number');
@@ -484,7 +509,14 @@ class BatchService
             $this->guardWorkstationRouting($step, $user);
 
             if (! $step->canSkip()) {
-                throw new \Exception('This step is required and cannot be skipped.');
+                throw new \Exception($step->isLastVariant()
+                    ? __('One variant of this group has to be done, so the last one cannot be skipped.')
+                    : __('This step is required and cannot be skipped.'));
+            }
+
+            // Pieces held here by open rework (#400) must come back first.
+            if ((float) $step->rework_held_qty > 0) {
+                throw new \DomainException($step->completionBlocker());
             }
 
             $this->guardUnprocessedRouting($step);
@@ -496,11 +528,19 @@ class BatchService
                 'completed_by_id' => $user->id,
             ]);
 
+            // A started step may have operator or machine time running: it ends here.
+            app(\App\Services\Production\StepTimeService::class)->closeOpenForStep($step, $user, $step->completed_at);
+
             $this->updateBatchStatus($step->batch);
             // Skipping a step unblocks the next one (SKIPPED counts like DONE).
             $step->batch->promoteReadySteps();
             if (ProductionFlow::isTransfer()) {
                 $this->rollUpProducedQty($step->batch);
+            }
+            // Skipping the last open step closes the batch just like completing it.
+            // In whole-batch flow one with every step skipped made nothing, so it
+            // must not book its target quantity as produced.
+            if (ProductionFlow::isTransfer() || $step->batch->steps()->where('status', BatchStep::STATUS_DONE)->exists()) {
                 $this->finishBatchIfComplete($step->batch, $step, $user);
             }
             $this->workOrderService->updateWorkOrderStatus($step->batch->workOrder);
@@ -539,6 +579,11 @@ class BatchService
 
             // Activate the chosen variant, skip every sibling not already done.
             $step->update(['status' => BatchStep::STATUS_PENDING, 'skip_reason' => null]);
+
+            // Time still running on a started alternative ends when it is skipped.
+            $time = app(\App\Services\Production\StepTimeService::class);
+            $step->variantSiblings()->where('status', BatchStep::STATUS_IN_PROGRESS)->get()
+                ->each(fn (BatchStep $sibling) => $time->closeOpenForStep($sibling, $user));
 
             $step->variantSiblings()
                 ->where('status', '!=', BatchStep::STATUS_DONE)
@@ -793,15 +838,8 @@ class BatchService
         }
 
         // Check sequential enforcement
-        if (config('openmmes.force_sequential_steps', true) && $step->step_number > 1) {
-            $previousStep = $step->batch->steps()
-                ->where('step_number', $step->step_number - 1)
-                ->first();
-
-            if (! $previousStep || ! in_array($previousStep->status, [BatchStep::STATUS_DONE, BatchStep::STATUS_SKIPPED])) {
-                $prevNum = $step->step_number - 1;
-                throw new \Exception(__('Complete step :step before starting this step.', ['step' => $prevNum]));
-            }
+        if (\App\Support\ProductionRules::forceSequentialSteps() && ($open = $step->firstOpenEarlierStep())) {
+            throw new \Exception(__('Complete step :step before starting this step.', ['step' => $open->step_number]));
         }
 
         throw new \Exception('Step cannot be started');

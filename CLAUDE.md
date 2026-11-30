@@ -60,12 +60,12 @@ docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d   # dev ove
 - Config-driven CRUD: `ResourceTable` (list, fed by a synced collection) + `ResourceForm` (create/edit via Inertia `useForm`). Custom forms only when those don't fit.
 - React escaping is the XSS defense — `dangerouslySetInnerHTML` is effectively banned.
 - **Telling the user a write worked** — three mechanisms, pick by whether the page navigates:
-  - **Redirecting (the usual CRUD case) → flash.** `->with('success'|'error', …)` on the
-    redirect; `FlashMessages` in `AppLayout` renders it. The page needs no code. This is what
-    ~86 controllers already do. It sits in the document flow, so it shifts the page down —
-    fine after a navigation, wrong under a rapid in-place interaction.
-  - **Staying on the page → `useToast()`** (`@openmes/ui`, provider already in `AppLayout`;
-    `Snackbar` is its native twin). Portaled, auto-dismisses, no layout shift. For actions
+  - **Redirecting (the usual CRUD case) → flash.** `->with('success'|'error'|'warning'|'info', …)`
+    on the redirect; `FlashToasts` (in both `AppLayout` and `OperatorLayout`) turns it into a
+    floating toast. The page needs no code. This is what ~86 controllers already do. It never
+    shifts the page; an `error` stays until dismissed, the others time out.
+  - **Staying on the page → `useToast()`** (`@openmes/ui`, provider already in both layouts;
+    `Snackbar` is its native twin). Same floating stack as the flash. For actions
     that write over `fetch`/`apiCall` — typically because the rows are a synced collection
     and the screen updates itself.
     **A toast does not survive an Inertia visit**: the visit remounts `AppLayout` and the
@@ -78,7 +78,7 @@ docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d   # dev ove
 ## Workflow
 
 - Branch from `develop`; PRs target `develop`. `main` is release-only (merged from develop, tagged `vX.Y.Z`).
-- **Pre-commit hook runs the CI test gate** (`.githooks/pre-commit`, enabled by `composer install` via `core.hooksPath`): the same suite as `.github/workflows/tests.yml`, with `--stop-on-failure`. Skip once with `git commit --no-verify` (all hooks) or `SKIP_TESTS=1 git commit` (tests only) — but CI will still gate the PR.
+- **Pre-commit hook runs the CI test gate** (`.githooks/pre-commit`, enabled by `composer install` via `core.hooksPath`): the same suite as `.github/workflows/tests.yml`, with `--stop-on-failure`. Without `php`/`npm` on the host it runs them in Docker (`ghcr.io/mes-open/openmes`, `node:20`). Skip once with `git commit --no-verify` (all hooks) or `SKIP_TESTS=1 git commit` (tests only) — but CI will still gate the PR.
 - Update `CHANGELOG.md` under the unreleased/current version heading for user-visible changes.
 - Versioning: PATCH = fixes/UI, MINOR = new feature, MAJOR = breaking change.
 - Commits: imperative, conventional-style prefixes (`feat:`, `fix:`, `i18n:`, `chore:`).

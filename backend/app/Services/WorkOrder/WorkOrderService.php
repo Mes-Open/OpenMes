@@ -8,9 +8,11 @@ use App\Models\ProcessTemplate;
 use App\Models\ProductType;
 use App\Models\WorkOrder;
 use App\Support\ProductionFlow;
+use App\Support\ProductionRules;
 use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Collection as EloquentCollection;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
 
 class WorkOrderService
 {
@@ -692,6 +694,63 @@ class WorkOrderService
     }
 
     /**
+     * Quantity a new batch may still take: planned minus what the existing
+     * batches already account for. A finished batch counts what it produced
+     * (a short batch frees the rest for a replacement), an open one its full
+     * target, a cancelled one nothing.
+     */
+    public function remainingBatchCapacity(WorkOrder $workOrder): float
+    {
+        return max(0.0, (float) $workOrder->planned_qty - ProductionRules::batchedQty($workOrder));
+    }
+
+    /**
+     * Refuse a batch a user asks for when the order is closed or the batch would
+     * plan more than the order still needs (unless overproduction is allowed in
+     * Settings → Production). The planner and importers create batches through
+     * createBatch() directly and are not subject to this check. Callers that
+     * must not race another batch run it under the work-order row lock.
+     *
+     * @throws \DomainException when the order is closed (message meant for the user)
+     * @throws ValidationException on `target_qty`: a fraction of a piece, or more than the order still needs
+     */
+    public function assertCanCreateBatch(WorkOrder $workOrder, float $targetQty): void
+    {
+        if (in_array($workOrder->status, WorkOrder::TERMINAL_STATUSES, true)) {
+            throw new \DomainException(__('Work order :order is :status — no new batches can be created.', [
+                'order' => $workOrder->order_no,
+                'status' => __(ucfirst(strtolower($workOrder->status))),
+            ]));
+        }
+
+        $productType = $workOrder->productType;
+        if ($productType?->isCountedInPieces() && abs($targetQty - round($targetQty)) > 0.000001) {
+            throw ValidationException::withMessages(['target_qty' => __('Enter whole pieces — :product is counted in :unit.', [
+                'product' => $productType->name,
+                'unit' => $productType->unit_of_measure ?: 'pcs',
+            ])]);
+        }
+
+        if (self::overproductionAllowed()) {
+            return;
+        }
+
+        $remaining = $this->remainingBatchCapacity($workOrder);
+        if ($targetQty - $remaining > 0.0001) {
+            throw ValidationException::withMessages(['target_qty' => __('Batch quantity :qty exceeds what the order still needs (:remaining). Allow overproduction in Settings → Production to plan more.', [
+                'qty' => rtrim(rtrim(number_format($targetQty, 4, '.', ''), '0'), '.'),
+                'remaining' => rtrim(rtrim(number_format($remaining, 4, '.', ''), '0'), '.'),
+            ])]);
+        }
+    }
+
+    /** Settings → Production "Allow overproduction" — see ProductionRules. */
+    public static function overproductionAllowed(): bool
+    {
+        return ProductionRules::allowOverproduction();
+    }
+
+    /**
      * Create a new batch for a work order.
      */
     public function createBatch(WorkOrder $workOrder, float $targetQty, ?int $workstationId = null, ?string $lotNumber = null): Batch
@@ -775,6 +834,7 @@ class WorkOrderService
                 'config' => $stepData['config'] ?? null,
                 'instruction' => $stepData['instruction'] ?? null,
                 'requires_confirmation' => $stepData['requires_confirmation'] ?? false,
+                'quantity_entry' => $stepData['quantity_entry'] ?? \App\Models\TemplateStep::QUANTITY_ENTRY_QUANTITIES,
                 'workstation_id' => $stepData['workstation_id'] ?? null,
                 // ISA-95 (#52): carry the required Equipment Class + planning times
                 // down from the snapshot so pool dispatch and the actual-vs-standard
@@ -824,19 +884,23 @@ class WorkOrderService
             return;
         }
 
-        // A finished transfer batch can leave a shortfall (including 100% scrap).
-        // The order has started and still needs replacement production.
-        $hasFinishedTransferBatch = ProductionFlow::isTransfer() && $workOrder->batches()
+        // A finished batch means the order has started, in either flow: between
+        // two batches, or after one that fell short (including 100% scrap), it is
+        // still on the floor. Back at PENDING it could be deleted or rejected with
+        // parts already made, could not be paused, and MRP would plan its whole
+        // material demand again.
+        $hasFinishedBatch = $workOrder->batches()
             ->where('status', Batch::STATUS_DONE)->exists();
-        if ($hasInProgressBatch || $hasFinishedTransferBatch) {
+        if ($hasInProgressBatch || $hasFinishedBatch) {
             $workOrder->update(['status' => WorkOrder::STATUS_IN_PROGRESS]);
 
             return;
         }
 
-        // Otherwise keep as pending
-        if ($workOrder->status !== WorkOrder::STATUS_PENDING &&
-            $workOrder->status !== WorkOrder::STATUS_DONE) {
+        // Nothing run yet: back to waiting - but an order a supervisor already
+        // accepted stays accepted (skipping an optional step ahead of time must
+        // not undo the acceptance).
+        if (! in_array($workOrder->status, [WorkOrder::STATUS_PENDING, WorkOrder::STATUS_ACCEPTED, WorkOrder::STATUS_DONE], true)) {
             $workOrder->update(['status' => WorkOrder::STATUS_PENDING]);
         }
     }

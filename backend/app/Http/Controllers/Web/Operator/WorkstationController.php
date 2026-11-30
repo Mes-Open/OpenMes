@@ -135,8 +135,10 @@ class WorkstationController extends Controller
         // Build all available columns: system fields + extra_data keys
         $allColumns = $this->buildAllColumns($workOrders, $line);
 
-        // Load active shifts for shift columns
-        $shifts = Shift::active()->get();
+        // Shift columns: the shifts that run on this line — a shift another
+        // line (or another plant's group of lines) owns is no column here, nor
+        // a broader shift that this line's own shift overlaps and replaces.
+        $shifts = Shift::effectiveOn((int) $lineId);
 
         // Load today's shift entries for these work orders
         $today = now()->toDateString();
@@ -175,8 +177,15 @@ class WorkstationController extends Controller
             ],
         );
 
+        $shiftSummary = app(\App\Services\Production\OperatorShiftSummary::class)->forLine((int) $lineId);
+        // The toolbar's workstation picker; a cumulative line does not route work to stations.
+        $stationPicker = $trackingMode === 'cumulative' ? [] : app(\App\Services\Production\OperatorStationPicker::class)->forLine((int) $lineId);
+
+        // The panel's Report issue asks for the issue custom fields too.
+        $issueCustomFields = app(\App\Services\CustomFieldService::class)->clientConfig('issue');
+
         return Inertia::render('operator/Workstation', compact(
-            'hooks',
+            'hooks', 'shiftSummary', 'stationPicker', 'issueCustomFields',
             'workOrders', 'line', 'availableWeeks', 'weekFilter', 'search',
             'issueTypes', 'allColumns', 'shifts', 'shiftEntries', 'today', 'trackingMode',
             'qtyEditPolicy', 'qtyEditWindowMinutes', 'labelTemplates',
@@ -363,6 +372,10 @@ class WorkstationController extends Controller
             return back()->with('error', 'Work order is already completed.');
         }
 
+        if ($reason = $this->outputStopped($workOrder)) {
+            return back()->with('error', $reason);
+        }
+
         if (! $workOrder->allowsOperatorEntry()) {
             return back()->with('error', 'This work order is machine-counted; quantities are recorded automatically from the machine.');
         }
@@ -374,6 +387,10 @@ class WorkstationController extends Controller
         $addedQty = (float) $validated['produced_qty'];
         $newProduced = (float) $workOrder->produced_qty + $addedQty;
         $planned = (float) $workOrder->planned_qty;
+
+        if (\App\Support\ProductionRules::exceedsPlan($workOrder, $newProduced)) {
+            return back()->with('error', \App\Support\ProductionRules::exceedsPlanMessage($planned - (float) $workOrder->produced_qty));
+        }
 
         $updates = ['produced_qty' => $newProduced];
 
@@ -396,9 +413,27 @@ class WorkstationController extends Controller
     }
 
     /**
+     * Why new output may not be recorded on this order, if anything: the same
+     * stops as a step of the step ledger (BatchStep::productionBlocker()). A
+     * paused, held, rejected or cancelled order, or one with an open blocking
+     * issue, takes no new pieces. Correcting an earlier shift entry stays open.
+     */
+    private function outputStopped(WorkOrder $workOrder): ?string
+    {
+        if (in_array($workOrder->status, [...WorkOrder::TERMINAL_STATUSES, WorkOrder::STATUS_PAUSED, WorkOrder::STATUS_CHANGE_HOLD], true)) {
+            return __('Production is stopped for this work order.');
+        }
+        if ($workOrder->status === WorkOrder::STATUS_BLOCKED || $workOrder->isBlocked()) {
+            return __('Resolve the blocking issues before recording production.');
+        }
+
+        return null;
+    }
+
+    /**
      * Record production quantity for a specific shift.
      */
-    public function shiftEntry(Request $request, WorkOrder $workOrder)
+    public function shiftEntry(\App\Http\Requests\Web\Operator\ShiftEntryRequest $request, WorkOrder $workOrder)
     {
         return \Illuminate\Support\Facades\DB::transaction(function () use ($request, $workOrder) {
             $current = WorkOrder::whereKey($workOrder->id)->lockForUpdate()->firstOrFail();
@@ -407,7 +442,7 @@ class WorkstationController extends Controller
         });
     }
 
-    private function shiftEntryLocked(Request $request, WorkOrder $workOrder)
+    private function shiftEntryLocked(\App\Http\Requests\Web\Operator\ShiftEntryRequest $request, WorkOrder $workOrder)
     {
         $workOrder->assertProductionAvailable();
 
@@ -425,17 +460,25 @@ class WorkstationController extends Controller
             return back()->with('error', 'Work order is already completed.');
         }
 
+        if ($reason = $this->outputStopped($workOrder)) {
+            return back()->with('error', $reason);
+        }
+
         if (! $workOrder->allowsOperatorEntry()) {
             return back()->with('error', 'This work order is machine-counted; quantities are recorded automatically from the machine.');
         }
 
-        $validated = $request->validate([
-            'shift_id' => 'required|exists:shifts,id',
-            'quantity' => 'required|numeric|min:1',
-        ]);
+        $validated = $request->validated();
 
         $today = now()->toDateString();
         $qty = (float) $validated['quantity'];
+
+        // Against everything produced, not only the shift entries: quantities
+        // added directly (complete()) count towards the same plan.
+        $produced = (float) $workOrder->produced_qty;
+        if (\App\Support\ProductionRules::exceedsPlan($workOrder, $produced + $qty)) {
+            return back()->with('error', \App\Support\ProductionRules::exceedsPlanMessage((float) $workOrder->planned_qty - $produced));
+        }
 
         // Find or create shift entry for today, then add quantity
         $entry = WorkOrderShiftEntry::firstOrCreate(
@@ -453,9 +496,9 @@ class WorkstationController extends Controller
         $entry->increment('quantity', $qty);
         $entry->update(['user_id' => auth()->id()]);
 
-        // Recalculate total produced from all shift entries
-        $totalProduced = WorkOrderShiftEntry::where('work_order_id', $workOrder->id)
-            ->sum('quantity');
+        // Add to the stored total rather than re-summing the shift entries,
+        // which would drop quantities added directly (complete()).
+        $totalProduced = $produced + $qty;
 
         $planned = (float) $workOrder->planned_qty;
         $updates = ['produced_qty' => $totalProduced];

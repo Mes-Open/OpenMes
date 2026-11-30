@@ -1,70 +1,91 @@
-import { Head, router, usePage } from '@inertiajs/react';
 import { useMemo } from 'react';
+import { Head, Link, router } from '@inertiajs/react';
+import { Badge, Button, Icon } from '@openmes/ui';
 import AppDataTable from '../../../components/AppDataTable';
 import AppLayout from '../../../layouts/AppLayout';
+import PageTrail from '../../../components/PageTrail';
+import ResourceFormDrawer, { useResourceDrawer } from '../../../components/ResourceFormDrawer';
+import { ActiveBadge } from '../../../components/ResourceTable';
 import useConfirm from '../../../components/useConfirm';
-import { __ } from '../../../lib/i18n';
+import { processSegmentFields, processSegmentInitial, segmentTypeLabel } from './fields';
+import { __, formatDate, formatDateTime } from '../../../lib/i18n';
 
-const TYPE_COLORS = {
-    production:  'bg-om-chip text-om-accent',
-    inspection:  'bg-om-downtime-bg text-om-downtime',
-    maintenance: 'bg-om-downtime-bg text-om-downtime',
-    setup:       'bg-om-chip text-om-muted',
-    cleaning:    'bg-om-running-bg text-om-running',
-    transport:   'bg-om-chip text-om-ink',
-    other:       'bg-om-chip text-om-muted',
-};
+const MICRO_LABEL = 'font-mono text-[9.5px] uppercase tracking-[0.1em] text-om-faint';
 
-export default function ProcessSegmentShow() {
-    const { segment, usingSteps = [], requiredSkills = [] } = usePage().props;
+function Card({ title, count, subtitle, children, flush = false }) {
+    return (
+        <section className="min-w-0 overflow-hidden rounded-om border border-om-line bg-om-card">
+            <div className="px-5 pt-4 pb-3">
+                <h2 className="text-[15px] font-semibold text-om-ink">
+                    {title}
+                    {count != null && <span className="ml-2 font-mono text-[11px] font-normal text-om-faint">{count}</span>}
+                </h2>
+                {subtitle && <p className="mt-1 text-[12.5px] text-om-muted">{subtitle}</p>}
+            </div>
+            <div className={flush ? '' : 'px-5 pb-5'}>{children}</div>
+        </section>
+    );
+}
+
+function Fact({ icon, label, children }) {
+    return (
+        <div className="flex min-w-0 items-start gap-3 rounded-om border border-om-line bg-om-card px-[18px] py-4">
+            <Icon name={icon} size={17} className="mt-0.5 shrink-0 text-om-faint" />
+            <div className="min-w-0">
+                <dt className={`${MICRO_LABEL} mb-1.5`}>{label}</dt>
+                <dd className="text-[14px] font-medium text-om-ink break-words">{children}</dd>
+            </div>
+        </div>
+    );
+}
+
+function Row({ label, mono = false, children }) {
+    return (
+        <div className="flex items-baseline justify-between gap-4 border-t border-om-line2 py-2.5 text-[13px] first:border-t-0 first:pt-0 last:pb-0">
+            <dt className={`shrink-0 text-om-muted ${mono ? 'font-mono text-[12px]' : ''}`}>{label}</dt>
+            <dd className={`min-w-0 text-right text-om-ink break-words ${mono ? 'font-mono text-[12px]' : ''}`}>{children}</dd>
+        </div>
+    );
+}
+
+const Nothing = () => <p className="text-[13px] text-om-faint">{__('— None —')}</p>;
+
+const paramValue = (v) => (v !== null && typeof v === 'object' ? JSON.stringify(v) : String(v));
+
+export default function ProcessSegmentShow({ segment, usingSteps = [], requiredSkills = [], formOptions }) {
     const { confirm, dialog } = useConfirm();
+    const drawer = useResourceDrawer();
 
-    const typeColor = TYPE_COLORS[segment.segment_type] ?? 'bg-om-chip text-om-muted';
     const usageCount = usingSteps.length;
+    const parameters = Object.entries(segment.parameters ?? {});
 
-    const handleDelete = () => {
-        confirm({ title: __('Delete this process segment?') }, () => {
-            router.delete(`/admin/process-segments/${segment.id}`, { preserveScroll: false });
-        });
-    };
+    const handleDelete = () => confirm(
+        { title: __('Delete this process segment?'), confirmLabel: __('Delete') },
+        () => router.delete(`/admin/process-segments/${segment.id}`),
+    );
 
     const usageColumns = useMemo(() => [
         {
-            id: 'product',
-            accessorFn: (r) => r.product_type_name,
-            header: __('Product'),
-            cell: ({ row }) => <span className="text-om-muted">{row.original.product_type_name ?? '—'}</span>,
-        },
-        {
-            id: 'template',
-            accessorFn: (r) => r.template_name,
+            accessorKey: 'template_name',
             header: __('Template'),
-            cell: ({ row }) => (
-                row.original.template_url ? (
-                    <a href={row.original.template_url} className="text-om-accent hover:underline">
-                        {row.original.template_name}
-                    </a>
-                ) : (
-                    <span className="text-om-muted">{row.original.template_name ?? '—'}</span>
-                )
+            cell: ({ row: { original: r } }) => (
+                <span className="block min-w-0">
+                    {r.template_url
+                        ? <Link href={r.template_url} className="font-medium text-om-ink hover:underline">{r.template_name}</Link>
+                        : <span className="font-medium text-om-ink">{r.template_name ?? '—'}</span>}
+                    {r.product_type_name && <span className="block text-[12px] text-om-muted">{r.product_type_name}</span>}
+                </span>
             ),
         },
         {
-            id: 'step_number',
             accessorKey: 'step_number',
             header: __('Step #'),
             meta: { align: 'right' },
-            cell: ({ row }) => <span className="text-om-muted">{row.original.step_number}</span>,
+            cell: ({ row }) => <span className="font-mono text-om-muted">{row.original.step_number}</span>,
         },
+        { accessorKey: 'name', header: __('Step name') },
         {
-            id: 'name',
-            accessorKey: 'name',
-            header: __('Step name'),
-            cell: ({ row }) => <span className="text-om-ink">{row.original.name}</span>,
-        },
-        {
-            id: 'workstation',
-            accessorFn: (r) => r.workstation_name,
+            accessorKey: 'workstation_name',
             header: __('Workstation'),
             cell: ({ row }) => <span className="text-om-muted">{row.original.workstation_name ?? '—'}</span>,
         },
@@ -73,182 +94,124 @@ export default function ProcessSegmentShow() {
     return (
         <>
             <Head title={`${__('Process Segment')} — ${segment.name}`} />
+            <PageTrail append={segment.name} />
 
-            <div className="max-w-5xl mx-auto">
-                {/* Header */}
-                <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 mb-6">
-                    <div>
-                        <div className="flex items-center gap-2 flex-wrap">
-                            <span className="font-mono text-sm text-om-muted">{segment.code}</span>
-                            <span className={`px-2 py-0.5 rounded-full text-xs font-medium ${typeColor}`}>
-                                {__(capitalize(segment.segment_type))}
+            <div className="w-full px-4 py-5 sm:px-6 sm:py-6">
+                <header className="mb-5 flex flex-col justify-between gap-4 xl:flex-row">
+                    <div className="min-w-0">
+                        <h1 className="text-[26px] font-semibold tracking-[-0.02em] text-om-ink break-words">{segment.name}</h1>
+                        <div className="mt-2 flex flex-wrap items-center gap-2">
+                            <span className="rounded-[5px] border border-om-line px-2 py-0.5 font-mono text-[10.5px] tracking-[0.08em] text-om-muted">
+                                {segment.code}
                             </span>
-                            {segment.is_active ? (
-                                <span className="px-2 py-0.5 rounded-full text-xs bg-om-running-bg text-om-running">{__('Active')}</span>
-                            ) : (
-                                <span className="px-2 py-0.5 rounded-full text-xs bg-om-chip text-om-muted">{__('Inactive')}</span>
-                            )}
+                            <Badge>{segmentTypeLabel(segment.segment_type)}</Badge>
+                            <ActiveBadge active={segment.is_active} />
                         </div>
-                        <h1 className="text-3xl font-bold text-om-ink mt-1">{segment.name}</h1>
                         {segment.description && (
-                            <p className="text-om-muted mt-1">{segment.description}</p>
+                            <p className="mt-3 max-w-3xl text-[13.5px] text-om-muted whitespace-pre-wrap">{segment.description}</p>
                         )}
                     </div>
-                    <div className="flex gap-2">
-                        <a href={`/admin/process-segments/${segment.id}/edit`} className="btn-touch btn-secondary">
-                            {__('Edit')}
-                        </a>
-                        <button
-                            type="button"
-                            onClick={handleDelete}
-                            disabled={usageCount > 0}
-                            className={`btn-touch ${usageCount > 0 ? 'bg-om-chip text-om-faint cursor-not-allowed' : 'bg-om-blocked-bg text-om-blocked hover:bg-om-blocked-bg'}`}
-                        >
-                            {__('Delete')}
-                        </button>
+
+                    <div className="shrink-0">
+                        <div className="flex flex-wrap items-start gap-2 xl:justify-end">
+                            <Link
+                                href="/admin/process-segments"
+                                className="inline-flex items-center justify-center gap-2 rounded-om-sm border border-om-line px-3 py-2 text-[12px] font-semibold text-om-ink transition-colors hover:bg-om-chip"
+                            >
+                                <Icon name="arrow-left" size={14} />
+                                {__('Back')}
+                            </Link>
+                            <Button size="sm" variant="outline" leftIcon={<Icon name="pencil" size={14} />} onClick={() => drawer.edit(segment)}>
+                                {__('Edit')}
+                            </Button>
+                            <Button
+                                size="sm"
+                                variant="danger"
+                                leftIcon={<Icon name="trash-2" size={14} />}
+                                onClick={handleDelete}
+                                disabled={usageCount > 0}
+                                aria-describedby={usageCount > 0 ? 'segment-delete-blocked' : undefined}
+                            >
+                                {__('Delete')}
+                            </Button>
+                        </div>
+                        {usageCount > 0 && (
+                            <p id="segment-delete-blocked" className="mt-2 text-[12px] text-om-muted xl:text-right">
+                                {__('Cannot delete — used by :n template step(s).', { n: usageCount })}
+                            </p>
+                        )}
                     </div>
-                </div>
+                </header>
 
-                <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-                    <div className="lg:col-span-2 space-y-4">
+                <dl className="mb-4 grid grid-cols-1 gap-3 sm:grid-cols-3">
+                    <Fact icon="factory" label={__('Workstation type')}>{segment.workstation_type_name ?? '—'}</Fact>
+                    <Fact icon="clock" label={__('Estimated duration')}>
+                        {segment.estimated_duration_minutes != null ? `${segment.estimated_duration_minutes} ${__('min')}` : '—'}
+                    </Fact>
+                    <Fact icon="users" label={__('Required operators')}>{segment.required_operators}</Fact>
+                </dl>
 
-                        {/* Definition */}
-                        <section className="card">
-                            <h2 className="text-sm font-semibold text-om-muted uppercase tracking-wide mb-4">{__('Definition')}</h2>
-                            <dl className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                                <div>
-                                    <dt className="text-xs text-om-muted uppercase tracking-wide">{__('Code')}</dt>
-                                    <dd className="mt-1 font-mono text-om-ink">{segment.code}</dd>
-                                </div>
-                                <div>
-                                    <dt className="text-xs text-om-muted uppercase tracking-wide">{__('Type')}</dt>
-                                    <dd className="mt-1">
-                                        <span className={`px-2 py-0.5 rounded-full text-xs font-medium ${typeColor}`}>
-                                            {__(capitalize(segment.segment_type))}
-                                        </span>
-                                    </dd>
-                                </div>
-                                {segment.description && (
-                                    <div className="sm:col-span-2">
-                                        <dt className="text-xs text-om-muted uppercase tracking-wide">{__('Description')}</dt>
-                                        <dd className="mt-1 text-om-muted whitespace-pre-wrap">{segment.description}</dd>
-                                    </div>
-                                )}
-                                {segment.standard_instruction && (
-                                    <div className="sm:col-span-2">
-                                        <dt className="text-xs text-om-muted uppercase tracking-wide">{__('Standard instruction')}</dt>
-                                        <dd className="mt-1 text-om-muted whitespace-pre-wrap p-3 bg-om-panel rounded">
-                                            {segment.standard_instruction}
-                                        </dd>
-                                    </div>
-                                )}
-                            </dl>
-                        </section>
+                <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-3">
+                    <div className="min-w-0 space-y-4 lg:col-span-2">
+                        <Card title={__('Standard instruction')}>
+                            {segment.standard_instruction
+                                ? <p className="max-w-3xl text-[13.5px] leading-relaxed text-om-ink whitespace-pre-wrap">{segment.standard_instruction}</p>
+                                : <Nothing />}
+                        </Card>
 
-                        {/* Execution */}
-                        <section className="card">
-                            <h2 className="text-sm font-semibold text-om-muted uppercase tracking-wide mb-4">{__('Execution')}</h2>
-                            <dl className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                                <div>
-                                    <dt className="text-xs text-om-muted uppercase tracking-wide">{__('Workstation type')}</dt>
-                                    <dd className="mt-1 text-om-ink">{segment.workstation_type_name ?? '—'}</dd>
-                                </div>
-                                <div>
-                                    <dt className="text-xs text-om-muted uppercase tracking-wide">{__('Estimated duration')}</dt>
-                                    <dd className="mt-1 text-om-ink">
-                                        {segment.estimated_duration_minutes != null
-                                            ? `${segment.estimated_duration_minutes} ${__('min')}`
-                                            : '—'}
-                                    </dd>
-                                </div>
-                                <div>
-                                    <dt className="text-xs text-om-muted uppercase tracking-wide">{__('Required operators')}</dt>
-                                    <dd className="mt-1 text-om-ink">{segment.required_operators}</dd>
-                                </div>
-
-                                <div className="sm:col-span-3">
-                                    <dt className="text-xs text-om-muted uppercase tracking-wide mb-1">{__('Required skills')}</dt>
-                                    <dd>
-                                        {requiredSkills.length === 0 ? (
-                                            <span className="text-sm text-om-faint">{__('— None —')}</span>
-                                        ) : (
-                                            <div className="flex flex-wrap gap-1">
-                                                {requiredSkills.map((skill) => (
-                                                    <span key={skill.id} className="px-2 py-0.5 rounded bg-indigo-50 text-indigo-700 text-xs font-medium">
-                                                        {skill.code} · {skill.name}
-                                                    </span>
-                                                ))}
-                                            </div>
-                                        )}
-                                    </dd>
-                                </div>
-
-                                <div className="sm:col-span-3">
-                                    <dt className="text-xs text-om-muted uppercase tracking-wide mb-1">{__('Parameters')}</dt>
-                                    <dd>
-                                        {!segment.parameters ? (
-                                            <span className="text-sm text-om-faint">{__('— None —')}</span>
-                                        ) : (
-                                            <pre className="text-xs bg-om-ink text-gray-100 p-3 rounded overflow-x-auto">
-                                                {JSON.stringify(segment.parameters, null, 2)}
-                                            </pre>
-                                        )}
-                                    </dd>
-                                </div>
-                            </dl>
-                        </section>
-
-                        {/* Usage */}
-                        <section className="card">
-                            <h2 className="text-sm font-semibold text-om-muted uppercase tracking-wide mb-1">{__('Usage')}</h2>
-                            <p className="text-xs text-om-muted mb-3">{__('Template steps that reference this segment.')}</p>
+                        <Card title={__('Usage')} count={usageCount} subtitle={__('Template steps that reference this segment.')} flush>
                             <AppDataTable
                                 data={usingSteps}
                                 columns={usageColumns}
                                 searchable={false}
                                 columnToggle={false}
                                 paginated={false}
+                                bodyMaxHeight="none"
                                 emptyLabel={__('Not used by any process template yet.')}
                             />
-                        </section>
+                        </Card>
                     </div>
 
-                    {/* Metadata sidebar */}
-                    <div className="space-y-4">
-                        <section className="card">
-                            <h2 className="text-sm font-semibold text-om-muted uppercase tracking-wide mb-3">{__('Metadata')}</h2>
-                            <ul className="space-y-2 text-sm">
-                                <li className="flex justify-between gap-2">
-                                    <span className="text-om-muted">{__('Used by')}</span>
-                                    <span className="font-medium text-om-ink">{usageCount} {__('step(s)')}</span>
-                                </li>
-                                <li className="flex justify-between gap-2">
-                                    <span className="text-om-muted">{__('Created')}</span>
-                                    <span className="text-om-muted">{segment.created_at}</span>
-                                </li>
-                                {segment.created_by_name && (
-                                    <li className="flex justify-between gap-2">
-                                        <span className="text-om-muted">{__('Created by')}</span>
-                                        <span className="text-om-muted">{segment.created_by_name}</span>
-                                    </li>
-                                )}
-                                <li className="flex justify-between gap-2">
-                                    <span className="text-om-muted">{__('Updated')}</span>
-                                    <span className="text-om-muted">{segment.updated_at}</span>
-                                </li>
-                            </ul>
-                        </section>
+                    <div className="min-w-0 space-y-4">
+                        <Card title={__('Required skills')}>
+                            {requiredSkills.length > 0 ? (
+                                <div className="flex flex-wrap gap-1.5">
+                                    {requiredSkills.map((skill) => <Badge key={skill.id}>{skill.name}</Badge>)}
+                                </div>
+                            ) : <Nothing />}
+                        </Card>
+
+                        <Card title={__('Parameters')}>
+                            {parameters.length > 0 ? (
+                                <dl>
+                                    {parameters.map(([key, value]) => <Row key={key} label={key} mono>{paramValue(value)}</Row>)}
+                                </dl>
+                            ) : <Nothing />}
+                        </Card>
+
+                        <Card title={__('Details')}>
+                            <dl>
+                                <Row label={__('Created')}>{formatDate(segment.created_at)}</Row>
+                                {segment.created_by_name && <Row label={__('Created by')}>{segment.created_by_name}</Row>}
+                                <Row label={__('Updated')}>{formatDateTime(segment.updated_at)}</Row>
+                            </dl>
+                        </Card>
                     </div>
                 </div>
             </div>
+
+            <ResourceFormDrawer
+                {...drawer.props}
+                action="/admin/process-segments"
+                fields={processSegmentFields(formOptions)}
+                initial={processSegmentInitial}
+                ensure={['formOptions']}
+                ready={formOptions !== undefined}
+                title={{ edit: __('Edit Process Segment') }}
+            />
             {dialog}
         </>
     );
 }
 
 ProcessSegmentShow.layout = (page) => <AppLayout>{page}</AppLayout>;
-
-function capitalize(str) {
-    if (!str) return '';
-    return str.charAt(0).toUpperCase() + str.slice(1);
-}

@@ -2,10 +2,11 @@ import { createContext, useContext, useEffect, useMemo, useRef, useState } from 
 import { Link, router, usePage } from '@inertiajs/react';
 import { ICONS, ICON_LUCIDE, ADMIN_LINKS, ADMIN_GROUPS } from './adminNav';
 import { SUPERVISOR_LINKS, SUPERVISOR_GROUPS } from './supervisorNav';
-import { byOrder, groupMatch, mergeChildren, mergeGroups } from '../lib/navMerge';
+import { byOrder, groupMatch, mergeChildren, mergeGroups, mergeSupervisorItems } from '../lib/navMerge';
 import { filterNavItems, flattenNavItems, groupVisible, searchResultKeys } from '../lib/navSearch';
 import LiveAlertCount from '../components/LiveAlertCount';
 import ViewAsBar from '../components/ViewAsBar';
+import FlashToasts from '../components/FlashToasts';
 import LatestAlerts from '../components/LatestAlerts';
 import Tooltip from '../components/Tooltip';
 import HoverPanel from '../components/HoverPanel';
@@ -54,6 +55,8 @@ function moduleItemToChild(item) {
         external: true,
         order: item.order,
         badge: item.badge,
+        lucide: item.icon ?? undefined,
+        tab: item.tab ?? undefined,
     };
 }
 
@@ -101,10 +104,14 @@ export function dedupeTrail(items) {
     return items.filter((item, i) => i === 0 || item.label !== items[i - 1].label);
 }
 
-function navTrailFor(path, groups, links) {
+function navTrailFor(path, groups, links, tab = null) {
     let best = null;
 
     const consider = (node, chain) => {
+        // Entries that open one tab of a shared page (Settings → System Settings
+        // → ?tab=…) all match the same path; only the open tab's entry counts,
+        // or the first of them (General) would name every tab.
+        if (node.query && node.query !== (tab || 'general')) return;
         const matches = node.match ?? (node.href ? [node.href] : []);
         // Score on the prefixes that actually matched, not the longest in the
         // array: a group lists every child's path, so scoring the whole array let
@@ -202,6 +209,11 @@ function navRoot(links) {
 // Merge module-registered hooks into ADMIN_GROUPS: inject items into built-in
 // dropdowns (by aliased key) and place any custom top-level dropdowns at the
 // position the module asked for. See lib/navMerge.js for the scale.
+/** The supervisor entries modules registered, as sidebar children per group. */
+function supervisorModuleItems(moduleNav) {
+    return Object.fromEntries(Object.entries(moduleNav?.supervisor ?? {}).map(([group, list]) => [group, (list ?? []).map(moduleItemToChild)]));
+}
+
 function mergeModuleNav(moduleNav) {
     const items = moduleNav?.items ?? {};
     const groups = moduleNav?.groups ?? [];
@@ -304,7 +316,7 @@ function useNavTree() {
         if ((! isAdmin && isSupervisor) || (isAdmin && viewAs === 'supervisor')) {
             return {
                 links: withGrantedTabs(withEnabledModules(SUPERVISOR_LINKS, enabledModules), allowedTabs),
-                groups: withGrantedTabs(withEnabledModules(SUPERVISOR_GROUPS, enabledModules), allowedTabs),
+                groups: withGrantedTabs(withEnabledModules(mergeSupervisorItems(SUPERVISOR_GROUPS, supervisorModuleItems(moduleNav)), enabledModules), allowedTabs),
                 // The supervisor tree is gated by the route group's role
                 // middleware, not the admin access matrix. Only its entries that
                 // carry a `tab` key (an admin page granted in Settings → Access)
@@ -329,6 +341,7 @@ export default function AppLayout({ children }) {
     // usePage().url is reactive across SPA navigation; strip the query string
     // so prefix matching for active-state works (e.g. /admin/work-orders?status=).
     const path = (page.url || '').split('?')[0];
+    const tab = new URLSearchParams((page.url || '').split('?')[1] || '').get('tab');
 
     const [collapsed, setCollapsed] = useState(
         () => typeof window !== 'undefined' && localStorage.getItem('sb') === '1',
@@ -337,8 +350,8 @@ export default function AppLayout({ children }) {
     // the module registered, not fall off the trail entirely.
     const { links: navLinks, groups: navGroups } = useNavTree();
     const navTrail = useMemo(
-        () => navTrailFor(path, navGroups, navLinks),
-        [path, navGroups, navLinks],
+        () => navTrailFor(path, navGroups, navLinks, tab),
+        [path, tab, navGroups, navLinks],
     );
     const [hasPageTitle, pageTitleCtx] = usePageTitlePresence(navTrail);
 
@@ -370,7 +383,10 @@ export default function AppLayout({ children }) {
         <LiveShapesProvider>
         <PageTitleContext.Provider value={pageTitleCtx}>
         {/* App-wide toast stack — the replacement for window.alert(). */}
+        {/* Flash messages arrive through the same stack (FlashToasts), so a
+            redirect's "saved" floats instead of pushing the page down. */}
         <ToastProvider dismissLabel={__('Close')}>
+        <FlashToasts />
         <div className="flex h-screen overflow-hidden bg-om-bg">
             <LiveAlertCount fallback={nav?.alertCount ?? 0}>
                 {(alertCount) => (
@@ -419,6 +435,7 @@ export default function AppLayout({ children }) {
                     <div data-page-title-slot className="flex min-w-0 items-center gap-3">
                         <NavTrail items={navTrail} show={!hasPageTitle} />
                     </div>
+                    <ScopeSwitcher className="ml-auto" />
                 </header>
 
                 {/* Desktop clock (top-right) — ported from app.blade.php's clock */}
@@ -429,11 +446,13 @@ export default function AppLayout({ children }) {
                     showNavTrail={!hasPageTitle}
                 />
 
-                <main className="flex-1 overflow-auto">
+                {/* `relative` makes <main> the containing block of absolutely
+                    positioned page content (e.g. `sr-only` text), so it stays
+                    in this scroll area instead of stretching the document. */}
+                <main className="relative flex-1 overflow-auto">
                     {/* Whatever an installed module has to say on every admin
                         screen. Renders nothing when no module listens. */}
                     <Hook name="display.admin.layout" hooks={adminHooks} />
-                    <FlashMessages />
                     {children}
                 </main>
             </div>
@@ -445,40 +464,6 @@ export default function AppLayout({ children }) {
 }
 
 /**
- * The default "that worked" for a write that redirects: any controller ending in
- * `->with('success'|'error', …)` lands here, and the page itself needs no code.
- *
- * In the document flow on purpose — it should push the page down and be read,
- * having just arrived from somewhere else. That makes it the wrong choice under
- * a rapid in-place interaction (dragging rows, say), where the shift moves what
- * you were looking at; those use `useToast()` instead.
- */
-function FlashMessages() {
-    const { flash } = usePage().props;
-    // All four kinds the server shares. `warning` and `info` are the ones that
-    // explain a redirect ("you were sent here because…"), and dropping them
-    // left the user on a page they had not asked for with no word why.
-    const shown = FLASH_KINDS.filter(([kind]) => flash?.[kind]);
-    if (shown.length === 0) return null;
-    return (
-        <div className="mb-4 space-y-2">
-            {shown.map(([kind, tone, role]) => (
-                <div key={kind} role={role} className={`p-3 rounded-om-sm border border-om-line text-[13px] ${tone}`}>
-                    {__(flash[kind])}
-                </div>
-            ))}
-        </div>
-    );
-}
-
-const FLASH_KINDS = [
-    ['success', 'bg-om-running-bg text-om-running', 'status'],
-    ['error', 'bg-om-blocked-bg text-om-blocked', 'alert'],
-    ['warning', 'bg-om-downtime-bg text-om-downtime', 'alert'],
-    ['info', 'bg-om-chip text-om-ink', 'status'],
-];
-
-/**
  * Desktop-only live clock shown top-right on every page (parity with the
  * clock the Blade app.blade.php rendered above <main>). Isolated
  * so its per-second tick only re-renders this component, not the whole layout.
@@ -488,6 +473,50 @@ const FLASH_KINDS = [
 function NavTrail({ items, show }) {
     if (!show || items.length === 0) return null;
     return <Breadcrumbs linkAs={Link} items={items} />;
+}
+
+/**
+ * Which part of the installation the page shows — e.g. one plant, or all of
+ * them — when a module divides the installation into scopes. The server sends
+ * the `scopeSwitcher` prop (App\Extension\Contracts\ScopeProvider); without
+ * such a module it is null and nothing renders.
+ *
+ * A plain form POST rather than an Inertia visit, on purpose: the choice
+ * changes which live channels every collection listens on and which rows its
+ * snapshot holds, and those live in the persistent layout. A full page load is
+ * the one way to drop them all and start again in the new scope.
+ */
+function ScopeSwitcher({ className = '' }) {
+    const { scopeSwitcher: s, csrf_token } = usePage().props;
+    const formRef = useRef(null);
+    if (!s || !Array.isArray(s.options) || s.options.length === 0) return null;
+
+    return (
+        <form ref={formRef} method="post" action={s.action} className={`flex shrink-0 items-center gap-2 ${className}`}>
+            <input type="hidden" name="_token" value={csrf_token} />
+            <label className="flex items-center gap-2 text-[13px] text-om-faint">
+                <UiIcon name="factory" size={14} />
+                <span className="hidden sm:inline">{s.label}</span>
+                {/* The native arrow sits flush against the border and can't be
+                    padded, so it is drawn here instead, with room either side. */}
+                <span className="relative inline-flex items-center">
+                    <select
+                        name="scope"
+                        data-testid="scope-switcher"
+                        aria-label={s.label}
+                        defaultValue={s.current}
+                        onChange={() => formRef.current?.submit()}
+                        className="max-w-[14rem] cursor-pointer appearance-none truncate rounded-om-sm border border-om-line bg-om-bg py-1 pl-2.5 pr-8 text-[13px] text-om-ink outline-none transition-colors hover:border-om-faintest focus:border-om-accent"
+                    >
+                        {s.options.map((o) => (
+                            <option key={o.value} value={o.value}>{o.label}</option>
+                        ))}
+                    </select>
+                    <UiIcon name="chevron-down" size={14} aria-hidden className="pointer-events-none absolute right-2.5 text-om-muted" />
+                </span>
+            </label>
+        </form>
+    );
 }
 
 function DesktopClock({ collapsed, onToggleCollapsed, navTrail = [], showNavTrail = false }) {
@@ -533,6 +562,7 @@ function DesktopClock({ collapsed, onToggleCollapsed, navTrail = [], showNavTrai
             <div data-page-title-slot className="flex min-w-0 flex-1 items-center gap-3">
                 <NavTrail items={navTrail} show={showNavTrail} />
             </div>
+            <ScopeSwitcher />
             <div className="flex shrink-0 items-center gap-2 text-[13px] text-om-faint">
                 <UiIcon name="clock" size={14} />
                 <span>{t.date}</span>

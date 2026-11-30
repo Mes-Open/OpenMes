@@ -169,6 +169,16 @@ Route::prefix('v1/erp')->middleware(['module:erp', 'auth.apikey'])->group(functi
         Route::post('/process-templates/import', [MasterDataImportController::class, 'processTemplates']);
     });
 
+    // Shipments / scan-to-load verification (#400): loads in, load results out.
+    // `module:packaging` first so a disabled Packaging module 404s for every key.
+    Route::post('/shipments', [\App\Http\Controllers\Api\V1\Erp\ShipmentController::class, 'store'])
+        ->middleware(['module:packaging', 'scope:erp:shipments:write', 'throttle:erp-import']);
+    Route::get('/shipments', [\App\Http\Controllers\Api\V1\Erp\ShipmentController::class, 'index'])
+        ->middleware(['module:packaging', 'scope:erp:shipments:read', 'throttle:erp-read']);
+    Route::get('/shipments/{shipmentNo}', [\App\Http\Controllers\Api\V1\Erp\ShipmentController::class, 'show'])
+        ->where('shipmentNo', '.+')
+        ->middleware(['module:packaging', 'scope:erp:shipments:read', 'throttle:erp-read']);
+
     // Warehouse balances (#212): ERP snapshot in, OpenMES view out.
     Route::post('/stock/import', [StockSyncController::class, 'import'])
         ->middleware(['scope:erp:stock:write', 'throttle:erp-import']);
@@ -649,6 +659,17 @@ Route::prefix('v1')->middleware('auth:sanctum')->group(function () {
         Route::delete('/label-templates/{labelTemplate}', [LabelTemplateController::class, 'destroy']);
     });
 
+    // Shipments / scan-to-load verification (#400). Roles are enforced by
+    // ShipmentPolicy through the Form Requests: supervisors plan, the dock scans.
+    Route::middleware('module:packaging')->prefix('shipments')->controller(\App\Http\Controllers\Api\V1\ShipmentController::class)->group(function () {
+        Route::get('/', 'index');
+        Route::post('/', 'store');
+        Route::get('/{shipment}', 'show');
+        Route::post('/{shipment}/scan', 'scan')->middleware('throttle:240,1');
+        Route::post('/{shipment}/items/{item}/unload', 'unload')->scopeBindings();
+        Route::post('/{shipment}/confirm', 'confirm');
+    });
+
     // Work Orders
     Route::apiResource('work-orders', WorkOrderController::class);
 
@@ -695,6 +716,37 @@ Route::prefix('v1')->middleware('auth:sanctum')->group(function () {
     // Read-confirmation: acknowledge a critical step's instructions so it can complete.
     Route::post('/batch-steps/{batchStep}/confirm-instructions', [BatchStepController::class, 'confirmInstructions']);
     Route::post('/batch-steps/{batchStep}/problem', [BatchStepController::class, 'problem']);
+
+    // Operator (labor) and machine time per step (#400): operators clock on/off
+    // and start/stop machine time; supervisors enter or remove time afterwards.
+    Route::controller(\App\Http\Controllers\Api\V1\BatchStepTimeController::class)->group(function () {
+        Route::get('/batch-steps/{batchStep}/time-entries', 'index');
+        Route::post('/batch-steps/{batchStep}/time-entries/labor/start', 'startLabor');
+        Route::post('/batch-steps/{batchStep}/time-entries/labor/stop', 'stopLabor');
+        Route::post('/batch-steps/{batchStep}/time-entries/machine/start', 'startMachine');
+        Route::post('/batch-steps/{batchStep}/time-entries/machine/stop', 'stopMachine');
+        Route::get('/work-orders/{workOrder}/operation-times', 'workOrder');
+        Route::middleware('role:Supervisor|Admin')->group(function () {
+            Route::post('/batch-steps/{batchStep}/time-entries', 'store');
+            Route::delete('/batch-step-time-entries/{timeEntry}', 'destroy');
+        });
+    });
+
+    // Rework routing (#400): pieces of a non-conformance go back to an earlier
+    // operation; supervisors send and cancel, anyone on the order runs it.
+    Route::controller(\App\Http\Controllers\Api\V1\ReworkOperationController::class)->group(function () {
+        Route::get('/rework-operations', 'index');
+        Route::get('/rework-operations/{rework}', 'show');
+        Route::get('/work-orders/{workOrder}/rework-operations', 'forWorkOrder');
+        Route::post('/rework-operations/{rework}/start', 'start');
+        Route::post('/rework-operations/{rework}/complete', 'complete');
+        Route::post('/rework-operations/{rework}/time/{kind}/{action}', 'time')
+            ->whereIn('kind', ['labor', 'machine'])->whereIn('action', ['start', 'stop']);
+        Route::middleware('role:Supervisor|Admin')->group(function () {
+            Route::post('/issues/{issue}/rework-operations', 'store');
+            Route::post('/rework-operations/{rework}/cancel', 'cancel');
+        });
+    });
 
     // Step document control: validate a mandatory document so its step can
     // complete (any production user); attaching is Supervisor/Admin only.

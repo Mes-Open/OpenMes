@@ -10,8 +10,10 @@ use App\Models\AuditLog;
 use App\Models\User;
 use App\Models\Worker;
 use App\Models\Workstation;
+use App\Support\AccountRights;
 use App\Support\InspectionPermissions;
 use Illuminate\Database\UniqueConstraintViolationException;
+use Illuminate\Http\RedirectResponse;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Validation\ValidationException;
@@ -96,7 +98,7 @@ class UserManagementController extends Controller
     {
         return [
             'hooks' => $this->moduleFields($user),
-            'roles' => Role::orderBy('name')->pluck('name'),
+            'roles' => AccountRights::assignableRoles(auth()->user(), $user),
             'workstations' => Workstation::with('line:id,name')->orderBy('name')->get(['id', 'name', 'line_id'])
                 ->map(fn ($w) => ['id' => $w->id, 'name' => $w->line ? "{$w->name} ({$w->line->name})" : $w->name]),
             // Crews, wage groups and skills are workforce administration, which
@@ -110,7 +112,8 @@ class UserManagementController extends Controller
             'linkableWorkers' => Worker::whereDoesntHave('user')->orderBy('name')->get(['id', 'code', 'name']),
             // Per-person permissions the form can grant, and which of them each
             // role already carries (so the form can show them as inherited).
-            'grantablePermissions' => InspectionPermissions::options(),
+            'grantablePermissions' => collect(InspectionPermissions::options())
+                ->filter(fn (array $option) => AccountRights::mayGrant(auth()->user(), $option['key'], $user))->values()->all(),
             'rolePermissions' => Role::with('permissions')->get()->mapWithKeys(fn (Role $role) => [
                 $role->name => $role->permissions->pluck('name')->intersect(InspectionPermissions::ALL)->values()->all(),
             ]),
@@ -223,6 +226,10 @@ class UserManagementController extends Controller
      */
     public function edit(User $user)
     {
+        if ($refused = $this->refuseStrongerAccount($user)) {
+            return $refused;
+        }
+
         $user->load(Worker::hasModuleRelation('skills') ? 'worker.skills' : 'worker');
 
         return Inertia::render('admin/users/Edit', array_merge($this->formData($user), [
@@ -362,6 +369,10 @@ class UserManagementController extends Controller
      */
     public function unlinkWorker(User $user)
     {
+        if ($refused = $this->refuseStrongerAccount($user)) {
+            return $refused;
+        }
+
         if ($user->worker_id === null) {
             return redirect()->route('admin.users.edit', $user)
                 ->with('error', __('This account has no worker profile.'));
@@ -427,6 +438,13 @@ class UserManagementController extends Controller
         }
     }
 
+    /** Back to the list when the account holds rights the signed-in person does not. */
+    private function refuseStrongerAccount(User $user): ?RedirectResponse
+    {
+        return AccountRights::mayManage(auth()->user(), $user) ? null : redirect()->route('admin.users.index')
+            ->with('error', __('This account has rights you do not have. Only an administrator can change it.'));
+    }
+
     /**
      * Remove the specified user
      */
@@ -435,6 +453,9 @@ class UserManagementController extends Controller
         if ($user->id === auth()->id()) {
             return redirect()->route('admin.users.index')
                 ->with('error', 'You cannot delete your own account.');
+        }
+        if ($refused = $this->refuseStrongerAccount($user)) {
+            return $refused;
         }
 
         $user->delete();
