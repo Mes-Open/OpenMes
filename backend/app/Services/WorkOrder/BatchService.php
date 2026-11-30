@@ -656,7 +656,7 @@ class BatchService
 
     /**
      * Cancel an unfinished batch. It keeps the material it has used and the rest
-     * goes back. In transfer flow the order's produced quantity follows along:
+     * goes back. In transfer flow an open order's produced quantity follows along:
      * what a cancelled batch has passed on no longer counts.
      *
      * @return bool false when the batch is already finished or cancelled
@@ -677,7 +677,9 @@ class BatchService
             $this->allocationService->returnForBatch($locked);
             $locked->update(['status' => Batch::STATUS_CANCELLED]);
 
-            if (ProductionFlow::isTransfer() && (float) $locked->produced_qty > 0) {
+            // A closed order keeps the quantity it was closed with.
+            if (ProductionFlow::isTransfer() && (float) $locked->produced_qty > 0
+                && ! in_array($order->status, WorkOrder::TERMINAL_STATUSES, true)) {
                 $order->update(['produced_qty' => $this->producedByBatches($order)]);
             }
 

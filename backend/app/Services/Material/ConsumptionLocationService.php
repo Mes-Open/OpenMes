@@ -241,7 +241,9 @@ class ConsumptionLocationService
      */
     private function splitByLocation(MaterialAllocation $allocation, float $delta, Warehouse $fallback): array
     {
-        $picks = $allocation->lotPicks()->with('lot')->where('picked_qty', '>', 0)->orderBy('id')->get()->keyBy('id');
+        $picks = $allocation->lotPicks()->with('lot')
+            ->where(fn ($query) => $query->where('picked_qty', '>', 0)->orWhere('location_deducted_qty', '>', 0))
+            ->orderBy('id')->get()->keyBy('id');
 
         if ($picks->isEmpty()) {
             return [$fallback->id => ['total' => $delta, 'lots' => []]];

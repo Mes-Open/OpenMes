@@ -212,37 +212,34 @@ class LotPickingService
 
         DB::transaction(function () use ($allocation, $qty) {
             $picks = $allocation->lotPicks()->with('lot')->lockForUpdate()->get()->reverse();
-            // Unless there is too little else, as when picks were made late.
-            $unused = fn ($pick) => max(0.0, (float) $pick->picked_qty - (float) $pick->location_deducted_qty);
-            $onlyUnused = $picks->sum($unused) + self::EPSILON >= $qty;
             $remaining = $qty;
 
-            foreach ($picks as $pick) {
-                if ($remaining <= self::EPSILON) {
-                    break;
-                }
-                $take = min($remaining, $onlyUnused ? $unused($pick) : (float) $pick->picked_qty);
-                if ($take <= 0) {
-                    continue;
-                }
-
-                if ($pick->lot) {
-                    $pick->lot->increment('quantity_available', $take);
-                    if ($pick->lot->status === MaterialLot::STATUS_CONSUMED && (float) $pick->lot->fresh()->quantity_available > 0) {
-                        $pick->lot->update(['status' => MaterialLot::STATUS_RELEASED]);
+            // What is unused first. Then, for rounding (what was charged has one
+            // decimal less) or picks that fall short, whatever is left.
+            foreach ([true, false] as $onlyUnused) {
+                foreach ($picks as $pick) {
+                    $charged = (float) $pick->location_deducted_qty;
+                    $take = min($remaining, (float) $pick->picked_qty - ($onlyUnused ? $charged : 0));
+                    if ($remaining <= 0 || $take <= 0) {
+                        continue;
                     }
-                    \App\Sync\CollectionBroadcaster::flush($pick->lot); // increment bypasses model events
-                }
 
-                $newPicked = (float) $pick->picked_qty - $take;
-                if ($newPicked <= self::EPSILON) {
-                    $pick->delete();
-                } else {
-                    $pick->update(['picked_qty' => $newPicked]);
-                }
+                    if ($pick->lot) {
+                        $pick->lot->increment('quantity_available', $take);
+                        if ($pick->lot->status === MaterialLot::STATUS_CONSUMED && (float) $pick->lot->fresh()->quantity_available > 0) {
+                            $pick->lot->update(['status' => MaterialLot::STATUS_RELEASED]);
+                        }
+                        \App\Sync\CollectionBroadcaster::flush($pick->lot); // increment bypasses model events
+                    }
 
-                $remaining -= $take;
+                    $pick->update(['picked_qty' => max(0, round((float) $pick->picked_qty - $take, 4))]);
+                    $remaining = round($remaining - $take, 4);
+                }
             }
+
+            // One that was charged stays, so a correction still gives it back.
+            $picks->filter(fn ($pick) => (float) $pick->picked_qty <= self::EPSILON && (float) $pick->location_deducted_qty <= 0)
+                ->each->delete();
         });
     }
 

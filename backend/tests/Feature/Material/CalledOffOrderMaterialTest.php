@@ -493,6 +493,36 @@ class CalledOffOrderMaterialTest extends TestCase
         }
     }
 
+    public function test_rounding_does_not_hand_back_a_used_lot(): void
+    {
+        $this->setting('lot_tracking_enabled', true);
+        $bom = $this->order->process_snapshot['bom'];
+        $this->order->update(['process_snapshot' => ['bom' => [['quantity_per_unit' => 0.8334] + $bom[0]]]]);
+        $this->batch = $this->batch->fresh();
+        $lots = [$this->lot('A', 1.6668, '2027-01-01'), $this->lot('B', 1.6668, '2027-06-01')];
+        foreach ($lots as $i => $lot) {
+            $this->storeWithLot('WH'.$i, $lot);
+        }
+        // Charged to three decimals: 1.667, which leaves 0.0004 less than may be returned.
+        $this->allocations->recordConsumption($this->allocate(), 1.6666);
+        $charged = fn () => (float) AllocationLotPick::sum('location_deducted_qty');
+        $this->assertEqualsWithDelta(1.667, $charged(), 0.0001);
+
+        $this->allocations->returnQuantity($this->allocation(), 1.6670, $this->admin);
+
+        $this->assertEqualsWithDelta(1.6666, array_sum($this->picks()), 0.0001);
+        $this->assertEqualsWithDelta(1.667, $charged(), 0.0001);
+        foreach ($this->picks() as $left) {
+            $this->assertEqualsWithDelta(0.8333, $left, 0.001);
+        }
+
+        // All of it can still be given back to the stores it came from.
+        $this->allocations->recordConsumption($this->allocation(), 0);
+        foreach ($lots as $lot) {
+            $this->assertEqualsWithDelta(1.667, $this->lotBalance($lot), 0.001);
+        }
+    }
+
     public function test_what_was_booked_before_the_update_is_shared_between_the_picks(): void
     {
         $migration = require database_path('migrations/2026_11_30_110000_add_location_deducted_qty_to_allocation_lot_picks.php');
@@ -599,6 +629,18 @@ class CalledOffOrderMaterialTest extends TestCase
         $this->cancelBatch();
 
         $this->assertEquals(75, (float) $this->order->fresh()->produced_qty);
+    }
+
+    public function test_a_finished_order_keeps_its_quantity_when_a_left_over_batch_is_cancelled(): void
+    {
+        $this->setting('production_flow_mode', 'transfer');
+        ProductionFlow::forget();
+        $this->batch->update(['produced_qty' => 1]);
+        $this->assertTrue(WorkOrderService::complete($this->order, 4));
+
+        $this->cancelBatch();
+
+        $this->assertEquals(4, (float) $this->order->fresh()->produced_qty);
     }
 
     private function cancelBatch(int $status = 200): \Illuminate\Testing\TestResponse
