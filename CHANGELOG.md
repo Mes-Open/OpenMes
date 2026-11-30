@@ -20,6 +20,20 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
   as a batch can still be running after its order reached the plan. In the transfer flow it
   never does. Also, two people entering time for the same operator or machine at the same
   moment, on different steps, can no longer record the same period twice.
+- **An ERP sync no longer puts back material open orders have used.** The ERP learns what
+  an order used once the order is finished. Until then its figures still include it, and
+  reading them in put it back:
+  - a warehouse balance got back the consumption already booked there, so available stock
+    was too high as well. This covers running batches and finished batches of an order
+    that is still open;
+  - a lot got back what had been picked from it, so the same material could be picked
+    again;
+  - `stock_quantity` in material imports left out running batches, but not the finished
+    batches of an open order.
+
+  All of this is now left out until the order is finished, cancelled or rejected. Send the
+  ERP's figures as they are. A physical count has to include what open orders have used
+  (see the warehouse rollout guide).
 
 ## [0.30.0] - 2026-11-30
 

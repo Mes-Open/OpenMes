@@ -6,12 +6,15 @@ use App\Exceptions\InsufficientStockException;
 use App\Models\Batch;
 use App\Models\Material;
 use App\Models\MaterialAllocation;
+use App\Models\MaterialLot;
 use App\Models\MaterialType;
 use App\Models\User;
 use App\Models\Warehouse;
 use App\Models\WarehouseStock;
 use App\Models\WorkOrder;
 use App\Services\Erp\MaterialImportService;
+use App\Services\Erp\MaterialLotImportService;
+use App\Services\Erp\StockImportService;
 use App\Services\Material\MaterialAllocationService;
 use App\Services\Material\MaterialSyncService;
 use App\Services\Warehouse\MaterialStockReconciler;
@@ -252,8 +255,179 @@ class AvailableStockTest extends TestCase
         $this->allocations->consumeForBatch($batch);
         $this->assertStock(available: 5, onHand: 5);
 
-        // With nothing running, the figure is taken as it is.
+        // The other system learns what was used only once the order is finished.
         app(MaterialImportService::class)->import([['code' => 'PART', 'stock_quantity' => 8]]);
-        $this->assertStock(available: 8, onHand: 8);
+        $this->assertStock(available: 5, onHand: 5);
+
+        $batch->workOrder->update(['status' => WorkOrder::STATUS_DONE]);
+        app(MaterialImportService::class)->import([['code' => 'PART', 'stock_quantity' => 5]]);
+        $this->assertStock(available: 5, onHand: 5);
+    }
+
+    // ── A figure from the ERP, which hears of nothing an open order has used ──
+
+    private function erpBalance(float $quantity, string $warehouse = 'RAW'): void
+    {
+        $report = app(StockImportService::class)->import([['warehouse_code' => $warehouse, 'material_code' => 'PART', 'quantity' => $quantity]]);
+        $this->assertSame([], $report['errors']);
+    }
+
+    private function erpLot(float $quantity, string $lot = 'LOT-1', ?string $warehouse = 'RAW'): void
+    {
+        $report = app(MaterialLotImportService::class)->import([array_filter([
+            'lot_number' => $lot, 'material_code' => 'PART', 'quantity_available' => $quantity, 'warehouse_code' => $warehouse,
+        ], fn ($value) => $value !== null)]);
+        $this->assertSame([], $report['errors']);
+    }
+
+    public function test_an_erp_balance_does_not_put_back_what_a_running_batch_has_booked(): void
+    {
+        $balance = $this->warehouse(6);
+        $batch = $this->take();
+        $this->allocations->recordConsumption(MaterialAllocation::where('batch_id', $batch->id)->sole(), 2);
+        $this->assertEqualsWithDelta(4, $balance->fresh()->quantity, 0.0001);
+
+        // Nothing has changed in the ERP, so nothing may change here; again neither.
+        foreach ([1, 2] as $sync) {
+            $this->erpBalance(6);
+            $this->assertEqualsWithDelta(4, $balance->fresh()->quantity, 0.0001);
+            $this->assertStock(available: 3, onHand: 6);
+        }
+
+        // A correction down is a movement back.
+        $this->allocations->recordConsumption(MaterialAllocation::where('batch_id', $batch->id)->sole(), 1);
+        $this->erpBalance(6);
+        $this->assertEqualsWithDelta(5, $balance->fresh()->quantity, 0.0001);
+
+        $this->allocations->returnForBatch($batch);
+        $batch->update(['status' => Batch::STATUS_CANCELLED]);
+        $this->erpBalance(6);
+        $this->assertEqualsWithDelta(6, $balance->fresh()->quantity, 0.0001);
+        $this->assertEqualsWithDelta(6, $this->part->fresh()->available_quantity, 0.0001);
+    }
+
+    public function test_an_erp_balance_leaves_out_finished_batches_until_their_order_is_finished(): void
+    {
+        $balance = $this->warehouse(6);
+        $order = $this->order();
+        $batch = $this->take($order);
+        $this->allocations->consumeForBatch($batch);
+        $batch->update(['status' => Batch::STATUS_DONE]);
+
+        $this->erpBalance(6);
+        $this->assertEqualsWithDelta(3, $balance->fresh()->quantity, 0.0001);
+        $this->assertStock(available: 3, onHand: 3);
+
+        // The release document has reached the ERP.
+        $order->update(['status' => WorkOrder::STATUS_DONE]);
+        $this->erpBalance(3);
+        $this->assertEqualsWithDelta(3, $balance->fresh()->quantity, 0.0001);
+        $this->assertStock(available: 3, onHand: 3);
+    }
+
+    public function test_an_erp_balance_leaves_out_only_what_was_booked_at_its_warehouse(): void
+    {
+        $this->warehouse(6);
+        Warehouse::create(['code' => 'OTHER', 'name' => 'Other', 'kind' => Warehouse::KIND_RAW_MATERIAL, 'is_default' => false, 'is_active' => true]);
+        $batch = $this->take();
+        $this->allocations->recordConsumption(MaterialAllocation::where('batch_id', $batch->id)->sole(), 2);
+
+        $this->erpBalance(6);
+        $this->erpBalance(10, 'OTHER');
+
+        $balances = WarehouseStock::with('warehouse')->get()->pluck('quantity', 'warehouse.code')->map(fn ($quantity) => (float) $quantity)->all();
+        $this->assertEquals(['RAW' => 4, 'OTHER' => 10], $balances);
+        $this->assertStock(available: 13, onHand: 16);
+    }
+
+    /** Lot tracking on, with one lot of 6 in the warehouse, and what the plant holds in step with it. */
+    private function lot(): MaterialLot
+    {
+        DB::table('system_settings')->updateOrInsert(['key' => 'lot_tracking_enabled'], ['value' => 'true']);
+        $this->warehouse(6);
+        $this->erpLot(6);
+
+        return MaterialLot::where('lot_number', 'LOT-1')->sole();
+    }
+
+    private function lotBalance(MaterialLot $lot): float
+    {
+        return (float) WarehouseStock::where('material_lot_id', $lot->id)->sole()->quantity;
+    }
+
+    public function test_an_erp_lot_list_does_not_offer_picked_material_again(): void
+    {
+        $lot = $this->lot();
+        $batch = $this->take();
+        $this->assertEqualsWithDelta(3, $lot->fresh()->quantity_available, 0.0001);
+
+        foreach ([1, 2] as $sync) {
+            $this->erpLot(6);
+            $this->assertEqualsWithDelta(3, $lot->fresh()->quantity_available, 0.0001);
+            $this->assertEqualsWithDelta(6, $this->lotBalance($lot), 0.0001);
+            $this->assertStock(available: 3, onHand: 6);
+        }
+
+        // Without a warehouse as well, and what is given back ends at the ERP's figure.
+        $this->erpLot(6, warehouse: null);
+        $this->allocations->returnForBatch($batch);
+        $this->assertEqualsWithDelta(6, $lot->fresh()->quantity_available, 0.0001);
+    }
+
+    public function test_an_erp_lot_list_leaves_out_what_open_orders_have_booked_and_used(): void
+    {
+        $lot = $this->lot();
+        $order = $this->order();
+        $batch = $this->take($order);
+        $this->allocations->recordConsumption(MaterialAllocation::where('batch_id', $batch->id)->sole(), 2);
+
+        $this->erpLot(6);
+        $this->assertEqualsWithDelta(3, $lot->fresh()->quantity_available, 0.0001);
+        $this->assertEqualsWithDelta(4, $this->lotBalance($lot), 0.0001);
+        $this->assertStock(available: 3, onHand: 6);
+
+        // Only 2 of the 3 were used; the rest is back.
+        $this->allocations->consumeForBatch($batch);
+        $batch->update(['status' => Batch::STATUS_DONE]);
+        $this->erpLot(6);
+        $this->assertEqualsWithDelta(4, $lot->fresh()->quantity_available, 0.0001);
+        $this->assertEqualsWithDelta(4, $this->lotBalance($lot), 0.0001);
+        $this->assertStock(available: 4, onHand: 4);
+
+        $order->update(['status' => WorkOrder::STATUS_DONE]);
+        $this->erpLot(4);
+        $this->assertEqualsWithDelta(4, $lot->fresh()->quantity_available, 0.0001);
+        $this->assertEqualsWithDelta(4, $this->lotBalance($lot), 0.0001);
+    }
+
+    public function test_an_erp_lot_list_shares_an_allocation_between_its_lots(): void
+    {
+        $first = $this->lot();
+        $this->erpLot(1);
+        $this->erpLot(5, 'LOT-2');
+        $second = MaterialLot::where('lot_number', 'LOT-2')->sole();
+        $batch = $this->take();
+        $left = fn () => [(float) $first->fresh()->quantity_available, (float) $second->fresh()->quantity_available];
+        $before = $left();
+        $this->assertEqualsWithDelta(3, array_sum($before), 0.0001);
+
+        $this->allocations->recordConsumption(MaterialAllocation::where('batch_id', $batch->id)->sole(), 3);
+        $this->erpLot(1);
+        $this->erpLot(5, 'LOT-2');
+
+        $this->assertEqualsWithDelta($before[0], $left()[0], 0.0001);
+        $this->assertEqualsWithDelta($before[1], $left()[1], 0.0001);
+        $this->assertEqualsWithDelta(3, $this->lotBalance($first) + $this->lotBalance($second), 0.0001);
+        $this->assertStock(available: 3, onHand: 6);
+    }
+
+    public function test_a_lot_is_never_left_below_zero_when_the_erp_already_reports_less(): void
+    {
+        $lot = $this->lot();
+        $this->take();
+
+        $this->erpLot(2);
+
+        $this->assertEqualsWithDelta(0, $lot->fresh()->quantity_available, 0.0001);
     }
 }

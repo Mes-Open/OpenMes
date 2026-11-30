@@ -183,6 +183,15 @@ Order matters: an item must exist before a lot or a balance can reference it.
    quantity.
 3. **Everything else → a balance snapshot** (`/erp/stock/import`). This is the right
    tool for materials that are not lot-tracked and for finished goods.
+
+   Send the ERP's own figures, also while orders are open. The ERP learns what an order
+   used from its release document, once the order is finished, so until then OpenMES
+   leaves out what that order's batches have taken: the running ones and the finished
+   ones. A balance leaves out the consumption already booked at that warehouse, a lot
+   what was picked from it, and `stock_quantity` in a material import both. If your ERP
+   hears of consumption earlier, or you enter a physical count, add back what open
+   orders have used before importing. Sync balances only once the ERP has booked the
+   release documents of finished orders: OpenMES no longer leaves those out.
 4. **Reconcile.** The global `stock_quantity` a material shows must equal the sum of
    its per-warehouse totals, less what running batches have taken and not yet booked as
    consumed (a warehouse balance only goes down when consumption is booked):

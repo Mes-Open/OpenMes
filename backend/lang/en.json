@@ -5872,7 +5872,7 @@
     "Price currency": "Price currency",
     "Minimum stock level": "Minimum stock level",
     "Stock quantity": "Stock quantity",
-    "The material's total, including what running batches have taken; their share is left out of the available stock. Per-warehouse balances come from warehouse stock.": "The material's total, including what running batches have taken; their share is left out of the available stock. Per-warehouse balances come from warehouse stock.",
+    "The material's total as another system shows it, including what open orders have taken or used; their share is left out of the available stock. Per-warehouse balances come from warehouse stock.": "The material's total as another system shows it, including what open orders have taken or used; their share is left out of the available stock. Per-warehouse balances come from warehouse stock.",
     "Supplier name": "Supplier name",
     "Supplier code": "Supplier code",
     "Tracking type": "Tracking type",

@@ -78,6 +78,37 @@ class MaterialAllocation extends Model
     }
 
     /**
+     * What open orders have taken: material their running batches hold and
+     * material their finished ones have used. A cancelled batch took nothing.
+     *
+     * @param  Builder<MaterialAllocation>  $query
+     */
+    public function scopeTakenByOpenOrders(Builder $query): void
+    {
+        $query->whereHas('batch', fn (Builder $batch) => $batch
+            ->where('status', '!=', Batch::STATUS_CANCELLED)
+            ->whereHas('workOrder', fn (Builder $order) => $order->whereNotIn('status', WorkOrder::TERMINAL_STATUSES)))
+            ->where(fn (Builder $taken) => $taken
+                ->where('status', self::STATUS_CONSUMED)
+                ->orWhere(fn (Builder $held) => $held->heldByRunningBatches()));
+    }
+
+    /**
+     * While the batch runs, all it was given, or what it has used if that is
+     * more. Once it has finished, what it used and scrapped: the rest went back.
+     */
+    public function takenQuantity(): float
+    {
+        $used = (float) $this->consumed_qty + (float) $this->scrap_qty;
+
+        return match ($this->status) {
+            self::STATUS_CONSUMED => $used,
+            self::STATUS_ALLOCATED => max((float) $this->allocated_qty, $used),
+            default => 0.0,
+        };
+    }
+
+    /**
      * Difference between what was actually consumed and what was expected.
      * Positive = used more than BOM said. Useful for scrap analysis.
      */

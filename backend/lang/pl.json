@@ -5879,7 +5879,7 @@
     "Price currency": "Waluta ceny",
     "Minimum stock level": "Minimalny stan magazynowy",
     "Stock quantity": "Stan magazynowy",
-    "The material's total, including what running batches have taken; their share is left out of the available stock. Per-warehouse balances come from warehouse stock.": "Łączna ilość materiału razem z tym, co pobrały trwające partie; ich część nie wlicza się do dostępnego stanu. Stany per magazyn pochodzą ze stanów magazynowych.",
+    "The material's total as another system shows it, including what open orders have taken or used; their share is left out of the available stock. Per-warehouse balances come from warehouse stock.": "Łączna ilość materiału według innego systemu, razem z tym, co pobrały lub zużyły otwarte zlecenia; ich część nie wlicza się do dostępnego stanu. Stany per magazyn pochodzą ze stanów magazynowych.",
     "Supplier name": "Nazwa dostawcy",
     "Supplier code": "Kod dostawcy",
     "Tracking type": "Typ śledzenia",

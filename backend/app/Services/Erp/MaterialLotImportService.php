@@ -8,7 +8,9 @@ use App\Models\Warehouse;
 use App\Models\WarehouseStock;
 use App\Services\Erp\Concerns\NormalizesUnits;
 use App\Services\Erp\Concerns\ReportsImportRows;
+use App\Services\Material\OpenOrderUsage;
 use App\Services\Warehouse\MaterialStockReconciler;
+use App\Services\Warehouse\WarehouseStockService;
 use App\Support\Units\UnitNormalizer;
 use Illuminate\Support\Facades\DB;
 
@@ -29,6 +31,10 @@ use Illuminate\Support\Facades\DB;
  * stock for materials that are not lot-tracked belongs to the stock import
  * endpoint instead (StockImportService).
  *
+ * The ERP's figure still includes what open orders have picked from the lot, so
+ * that is left out: offered again, the same material could be picked twice
+ * ({@see OpenOrderUsage}).
+ *
  * A lot's unit must be its material's unit (after unit aliases) — a mismatch
  * fails the row rather than storing a quantity in the wrong unit.
  */
@@ -37,7 +43,11 @@ class MaterialLotImportService
     use NormalizesUnits;
     use ReportsImportRows;
 
-    public function __construct(private MaterialStockReconciler $reconciler) {}
+    public function __construct(
+        private MaterialStockReconciler $reconciler,
+        private WarehouseStockService $warehouseStock,
+        private OpenOrderUsage $usage,
+    ) {}
 
     /**
      * @param  array<int, array<string, mixed>>  $rows
@@ -136,11 +146,19 @@ class MaterialLotImportService
             // prevent would creep back in.
             if ($existing) {
                 DB::transaction(function () use ($existing, $attributes, $quantity, $warehouse) {
+                    // The balance first, then the lot, as giving material back
+                    // and posting a document lock them.
+                    $this->syncLotBalance($existing, $warehouse, $quantity, $attributes['unit_of_measure']);
+
+                    // Picking locks the lot as well: a pick made meanwhile is
+                    // either left out here or taken off after this. Read again
+                    // under the lock, or an unchanged-looking figure is not saved.
+                    $lot = MaterialLot::whereKey($existing->getKey())->lockForUpdate()->firstOrFail();
+                    $attributes['quantity_available'] = max(0, round($quantity - $this->usage->takenFromLot($lot->id), 4));
                     // Never shrink quantity_received below what is available — the ERP
                     // may only report the free remainder of a larger receipt.
-                    $attributes['quantity_received'] = max((float) $existing->quantity_received, $quantity);
-                    $existing->update($attributes);
-                    $this->syncLotBalance($existing, $warehouse, $quantity);
+                    $attributes['quantity_received'] = max((float) $lot->quantity_received, $quantity);
+                    $lot->update($attributes);
                 });
 
                 return $this->updated();
@@ -158,7 +176,7 @@ class MaterialLotImportService
                     ...$attributes,
                 ]);
 
-                $this->syncLotBalance($lot, $warehouse, $quantity);
+                $this->syncLotBalance($lot, $warehouse, $quantity, $attributes['unit_of_measure']);
             });
 
             return $this->created();
@@ -172,26 +190,23 @@ class MaterialLotImportService
         return $report;
     }
 
-    /** Mirror the lot's available quantity into its per-warehouse balance. */
-    private function syncLotBalance(MaterialLot $lot, ?Warehouse $warehouse, float $quantity): void
+    /** The lot's per-warehouse balance: the ERP's figure less what open orders have booked. */
+    private function syncLotBalance(MaterialLot $lot, ?Warehouse $warehouse, float $quantity, string $unit): void
     {
         if (! $warehouse) {
             return;
         }
 
-        WarehouseStock::updateOrCreate(
-            [
-                'warehouse_id' => $warehouse->id,
-                'material_id' => $lot->material_id,
-                'material_lot_id' => $lot->id,
-                'product_type_id' => null,
-            ],
-            [
-                'quantity' => $quantity,
-                'unit_of_measure' => $lot->unit_of_measure,
-                'erp_synced_at' => now(),
-            ],
-        );
+        // Locked before the bookings are read, as booking locks it too.
+        $this->warehouseStock->lockOrCreate([
+            'warehouse_id' => $warehouse->id,
+            'material_id' => $lot->material_id,
+            'material_lot_id' => $lot->id,
+        ], $unit)->update([
+            'quantity' => round($quantity - $this->usage->bookedFromLotAt($lot->id, $warehouse->id), 3),
+            'unit_of_measure' => $unit,
+            'erp_synced_at' => now(),
+        ]);
     }
 
     /**
