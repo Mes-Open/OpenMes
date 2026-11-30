@@ -8,6 +8,7 @@ use App\Models\Batch;
 use App\Models\WorkOrder;
 use App\Services\Lot\BatchReleaseService;
 use App\Services\Material\MaterialAllocationService;
+use App\Services\WorkOrder\BatchService;
 use App\Services\WorkOrder\WorkOrderService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -19,6 +20,7 @@ class BatchController extends Controller
         protected WorkOrderService $workOrderService,
         protected BatchReleaseService $releaseService,
         protected MaterialAllocationService $allocationService,
+        protected BatchService $batchService,
     ) {}
 
     /**
@@ -166,21 +168,7 @@ class BatchController extends Controller
         $this->authorize('update', $batch->workOrder);
 
         try {
-            $cancelled = DB::transaction(function () use ($batch) {
-                // The order first: starting and finishing the batch's steps lock it too.
-                WorkOrder::whereKey($batch->work_order_id)->lockForUpdate()->first();
-                $locked = Batch::whereKey($batch->id)->lockForUpdate()->firstOrFail();
-
-                if (in_array($locked->status, [Batch::STATUS_DONE, Batch::STATUS_CANCELLED], true)) {
-                    return false;
-                }
-
-                // Keeps what was used and puts back the rest; no-op if nothing was allocated.
-                $this->allocationService->returnForBatch($locked);
-                $locked->update(['status' => Batch::STATUS_CANCELLED]);
-
-                return true;
-            });
+            $cancelled = $this->batchService->cancelBatch($batch);
         } catch (\DomainException $e) {
             return response()->json(['message' => $e->getMessage()], 422);
         }

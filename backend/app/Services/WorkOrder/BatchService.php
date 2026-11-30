@@ -654,6 +654,43 @@ class BatchService
         });
     }
 
+    /**
+     * Cancel an unfinished batch. It keeps the material it has used and the rest
+     * goes back. In transfer flow the order's produced quantity follows along:
+     * what a cancelled batch has passed on no longer counts.
+     *
+     * @return bool false when the batch is already finished or cancelled
+     *
+     * @throws \DomainException when its material cannot be settled
+     */
+    public function cancelBatch(Batch $batch): bool
+    {
+        return DB::transaction(function () use ($batch) {
+            // The order first: starting and finishing the batch's steps lock it too.
+            $order = WorkOrder::whereKey($batch->work_order_id)->lockForUpdate()->firstOrFail();
+            $locked = Batch::whereKey($batch->id)->lockForUpdate()->firstOrFail();
+
+            if (in_array($locked->status, [Batch::STATUS_DONE, Batch::STATUS_CANCELLED], true)) {
+                return false;
+            }
+
+            $this->allocationService->returnForBatch($locked);
+            $locked->update(['status' => Batch::STATUS_CANCELLED]);
+
+            if (ProductionFlow::isTransfer() && (float) $locked->produced_qty > 0) {
+                $order->update(['produced_qty' => $this->producedByBatches($order)]);
+            }
+
+            return true;
+        });
+    }
+
+    /** Transfer flow: what the order's batches have made, without cancelled ones. */
+    private function producedByBatches(WorkOrder $order): float
+    {
+        return (float) $order->batches()->where('status', '!=', Batch::STATUS_CANCELLED)->sum('produced_qty');
+    }
+
     private function finishBatchIfComplete(Batch $batch, BatchStep $step, User $user, array $data = []): void
     {
         // If batch is complete, update produced quantity and consume materials
@@ -742,11 +779,7 @@ class BatchService
         ]);
 
         $workOrder = $batch->workOrder;
-        $workOrder->update([
-            'produced_qty' => $workOrder->batches()
-                ->where('status', '!=', Batch::STATUS_CANCELLED)
-                ->sum('produced_qty'),
-        ]);
+        $workOrder->update(['produced_qty' => $this->producedByBatches($workOrder)]);
     }
 
     /** Serialize transfer transitions across batches before reading the order rollup. */

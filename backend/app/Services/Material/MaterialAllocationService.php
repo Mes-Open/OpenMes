@@ -373,10 +373,9 @@ class MaterialAllocationService
     public function consumeForBatch(Batch $batch): void
     {
         DB::transaction(function () use ($batch) {
-            $allocations = MaterialAllocation::where('batch_id', $batch->id)
+            $allocations = $this->lockedByMaterial()
+                ->where('batch_id', $batch->id)
                 ->where('status', MaterialAllocation::STATUS_ALLOCATED)
-                ->lockForUpdate()
-                ->with(['material', 'lotPicks'])
                 ->get();
 
             foreach ($allocations as $allocation) {
@@ -453,7 +452,8 @@ class MaterialAllocationService
                 $material = Material::whereKey($allocation->material_id)->lockForUpdate()->first();
 
                 if ($material) {
-                    if ($blockNegative && $material->available_quantity < $released) {
+                    // To three decimals, as stock is stored. Nothing to take is never too much.
+                    if ($blockNegative && $released > 0 && round($material->available_quantity - $released, 3) < 0) {
                         throw new InsufficientStockException($material, $released, $material->available_quantity);
                     }
 
@@ -873,6 +873,10 @@ class MaterialAllocationService
      * What an unfinished batch has consumed of an allocation: what was recorded.
      * If nothing was, the pieces its step has passed on or scrapped have used
      * their share (the pieces the batch made, when it has no step).
+     *
+     * Material taken at the start is for the whole batch, though it is linked to
+     * the step started first. If that one was skipped after all, or another
+     * variant was chosen, the first step that is worked on counts instead.
      */
     private function consumedSoFar(MaterialAllocation $allocation): float
     {
@@ -883,6 +887,9 @@ class MaterialAllocationService
         $allocated = (float) $allocation->allocated_qty;
         $target = (float) $allocation->batch->target_qty;
         $step = $allocation->batchStep;
+        if ($step?->status === BatchStep::STATUS_SKIPPED && $this->takenAtStart($allocation)) {
+            $step = $allocation->batch->steps()->where('status', '!=', BatchStep::STATUS_SKIPPED)->reorder('step_number')->first();
+        }
         $pieces = $step
             ? (float) $step->passed_qty + (float) $step->scrap_qty
             : (float) $allocation->batch->produced_qty;
@@ -892,6 +899,15 @@ class MaterialAllocationService
         return $target > 0
             ? round(min($allocated, max($allocated, (float) $allocation->expected_qty) * $pieces / $target), 4)
             : 0.0;
+    }
+
+    private function takenAtStart(MaterialAllocation $allocation): bool
+    {
+        return collect($allocation->batch->workOrder?->process_snapshot['bom'] ?? [])->contains(
+            fn (array $item) => $this->isStartItem($item) && (! empty($item['material_id'])
+                ? (int) $item['material_id'] === (int) $allocation->material_id
+                : ($item['material_code'] ?? null) === $allocation->material?->code)
+        );
     }
 
     /**
@@ -905,6 +921,16 @@ class MaterialAllocationService
     {
         $scrap = (float) $allocation->scrap_qty;
         $leftover = max(0, (float) $allocation->allocated_qty - $consumed - $scrap);
+
+        // Finalise the location balance against the quantity that actually
+        // stands. Deducts only the part not already booked by the operator's
+        // own entries, so a batch whose consumption was recorded step by step
+        // is not deducted twice. Scrap counts: it physically left the store
+        // too — only the leftover returned below stayed behind.
+        //
+        // Before the material is touched: recording consumption and posting
+        // documents lock the balance first too.
+        $this->consumptionLocation->deduct($allocation, $consumed + $scrap);
 
         $this->releaseReservation($allocation->material, (float) $allocation->allocated_qty);
 
@@ -929,13 +955,6 @@ class MaterialAllocationService
                 reason: StockMovementReason::make('Batch #:batch scrap qty recorded', ['batch' => $allocation->batch_id]),
             );
         }
-
-        // Finalise the location balance against the quantity that actually
-        // stands. Deducts only the part not already booked by the operator's
-        // own entries, so a batch whose consumption was recorded step by step
-        // is not deducted twice. Scrap counts: it physically left the store
-        // too — only the leftover being returned above stayed behind.
-        $this->consumptionLocation->deduct($allocation, $consumed + $scrap);
 
         return $allocation->material ? $leftover : 0.0;
     }

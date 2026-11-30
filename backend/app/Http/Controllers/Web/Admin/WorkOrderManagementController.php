@@ -649,11 +649,9 @@ class WorkOrderManagementController extends Controller
             'produced_qty' => 'required|numeric|min:0.01',
         ]);
 
-        $workOrder->update([
-            'status' => WorkOrder::STATUS_DONE,
-            'produced_qty' => $validated['produced_qty'],
-            'completed_at' => now(),
-        ]);
+        if (! WorkOrderService::complete($workOrder, (float) $validated['produced_qty'])) {
+            return redirect()->back()->with('error', 'Only IN_PROGRESS work orders can be completed.');
+        }
 
         return redirect()->back()->with('success', __('Work order :order completed with :quantity produced.', ['order' => $workOrder->order_no, 'quantity' => $validated['produced_qty']]));
     }

@@ -7,6 +7,7 @@ use App\Models\AllocationLotPick;
 use App\Models\Material;
 use App\Models\MaterialAllocation;
 use App\Models\MaterialLot;
+use App\Support\Proportion;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -200,7 +201,8 @@ class LotPickingService
      * used when the operator hands back surplus mid-batch. Walks the picks
      * newest-first (LIFO), restoring each lot's available quantity and reopening
      * a depleted lot, then shrinks or removes the pick row so
-     * Σ picked_qty stays equal to the (now reduced) allocated_qty.
+     * Σ picked_qty stays equal to the (now reduced) allocated_qty. What has
+     * already been taken off its location was used, so it is not handed back.
      */
     public function returnPartialForAllocation(MaterialAllocation $allocation, float $qty): void
     {
@@ -210,13 +212,16 @@ class LotPickingService
 
         DB::transaction(function () use ($allocation, $qty) {
             $picks = $allocation->lotPicks()->with('lot')->lockForUpdate()->get()->reverse();
+            // Unless there is too little else, as when picks were made late.
+            $unused = fn ($pick) => max(0.0, (float) $pick->picked_qty - (float) $pick->location_deducted_qty);
+            $onlyUnused = $picks->sum($unused) + self::EPSILON >= $qty;
             $remaining = $qty;
 
             foreach ($picks as $pick) {
                 if ($remaining <= self::EPSILON) {
                     break;
                 }
-                $take = min($remaining, (float) $pick->picked_qty);
+                $take = min($remaining, $onlyUnused ? $unused($pick) : (float) $pick->picked_qty);
                 if ($take <= 0) {
                     continue;
                 }
@@ -245,9 +250,9 @@ class LotPickingService
      * Put back what an allocation did not use, when its batch or order is called
      * off. A lot that had run out can be picked again.
      *
-     * Each lot keeps its share of what was used, in proportion to what was picked
-     * from it. That is how the locations were charged, and a lot that may have
-     * been used stays traceable.
+     * Each lot keeps what its location was charged. If nothing was charged, it
+     * keeps its share of what was used, in proportion to what was picked from it,
+     * so a lot that may have been used stays traceable.
      *
      * @return list<array{material_lot_id: int, qty: float, strategy: string}> what went back, for {@see pickAgainForAllocation()}
      */
@@ -263,15 +268,13 @@ class LotPickingService
                 return $returned;
             }
 
-            $remaining = $toReturn;
+            $caps = $picks->map(fn ($pick) => (float) $pick->picked_qty)->all();
+            $unused = $picks->map(fn ($pick) => max(0.0, (float) $pick->picked_qty - (float) $pick->location_deducted_qty))->all();
+            $shares = Proportion::split($toReturn, array_sum($unused) > 0 ? $unused : $caps, $caps);
 
             foreach ($picks as $index => $pick) {
-                $pickedQty = (float) $pick->picked_qty;
-                // The last one takes the remainder, so rounding cannot leave the sum off.
-                $share = $index === $picks->count() - 1
-                    ? min($pickedQty, $remaining)
-                    : min($pickedQty, round($toReturn * $pickedQty / $picked, 4));
-                $remaining = round($remaining - $share, 4);
+                $pickedQty = $caps[$index];
+                $share = $shares[$index];
 
                 if ($share <= 0) {
                     continue;

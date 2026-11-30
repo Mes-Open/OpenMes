@@ -133,16 +133,33 @@ class WorkOrderService
      */
     public static function changeStatus(WorkOrder $workOrder, string $status): void
     {
-        $wasCalledOff = in_array($workOrder->status, WorkOrder::CALLED_OFF_STATUSES, true);
-        $isCalledOff = in_array($status, WorkOrder::CALLED_OFF_STATUSES, true);
+        $materials = app(MaterialAllocationService::class);
 
-        if ($isCalledOff && ! $wasCalledOff) {
-            app(MaterialAllocationService::class)->releaseForOrder($workOrder);
-        } elseif ($wasCalledOff && ! $isCalledOff) {
-            app(MaterialAllocationService::class)->takeAgainForOrder($workOrder);
+        if (in_array($status, WorkOrder::CALLED_OFF_STATUSES, true)) {
+            $materials->releaseForOrder($workOrder);
+        } elseif (! in_array($status, WorkOrder::TERMINAL_STATUSES, true)) {
+            // Whatever the order was before: only what was put back is taken.
+            $materials->takeAgainForOrder($workOrder);
         }
 
         $workOrder->update(['status' => $status]);
+    }
+
+    /**
+     * Finish an order with the quantity it made. Checked again on the locked
+     * order, as it may be called off at the same moment.
+     */
+    public static function complete(WorkOrder $workOrder, float $producedQty): bool
+    {
+        return DB::transaction(function () use ($workOrder, $producedQty) {
+            $locked = WorkOrder::whereKey($workOrder->id)->lockForUpdate()->firstOrFail();
+
+            return $locked->status === WorkOrder::STATUS_IN_PROGRESS && $locked->update([
+                'status' => WorkOrder::STATUS_DONE,
+                'produced_qty' => $producedQty,
+                'completed_at' => now(),
+            ]);
+        });
     }
 
     private static function applyTransitionLocked(WorkOrder $workOrder, string $action): array

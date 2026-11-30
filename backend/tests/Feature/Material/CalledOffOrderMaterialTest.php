@@ -16,8 +16,10 @@ use App\Models\WarehouseStock;
 use App\Models\WorkOrder;
 use App\Services\Connectivity\ActionExecutor;
 use App\Services\Material\MaterialAllocationService;
+use App\Services\Material\OpenOrderUsage;
 use App\Services\WorkOrder\BatchService;
 use App\Services\WorkOrder\WorkOrderService;
+use App\Support\ProductionFlow;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -423,6 +425,180 @@ class CalledOffOrderMaterialTest extends TestCase
 
         $this->expectExceptionMessage(__('Production is stopped for this work order.'));
         app(BatchService::class)->completeStep($this->step, $this->admin);
+    }
+
+    /** A store holding this much of a lot. */
+    private function storeWithLot(string $code, MaterialLot $lot): Warehouse
+    {
+        $store = Warehouse::create(['code' => $code, 'name' => $code, 'kind' => Warehouse::KIND_RAW_MATERIAL, 'is_active' => true]);
+        $lot->update(['warehouse_id' => $store->id]);
+        foreach ([null, $lot->id] as $lotId) {
+            WarehouseStock::create(['warehouse_id' => $store->id, 'material_id' => $this->steel->id, 'material_lot_id' => $lotId, 'quantity' => $lot->quantity_available]);
+        }
+
+        return $store;
+    }
+
+    private function lotBalance(MaterialLot $lot): float
+    {
+        return (float) WarehouseStock::where('material_lot_id', $lot->id)->sole()->quantity;
+    }
+
+    public function test_lots_taken_on_reopening_are_charged_only_for_what_they_gave(): void
+    {
+        $this->setting('lot_tracking_enabled', true);
+        $this->setting('block_negative_stock', true);
+        $first = $this->lot('A', 4, '2027-01-01');
+        $second = $this->lot('B', 4, '2027-06-01');
+        $this->storeWithLot('WH1', $first);
+        $this->storeWithLot('WH2', $second);
+        $this->allocations->recordConsumption($this->allocate(), 2);
+
+        $this->send('cancel');
+        $this->assertSame(['A' => 2.0, 'B' => 4.0], $this->lots());
+
+        // Another order uses up the rest of A, so the batch carries on with B.
+        $first->update(['quantity_available' => 0, 'status' => MaterialLot::STATUS_CONSUMED]);
+        WarehouseStock::where('warehouse_id', $first->warehouse_id)->update(['quantity' => 0]);
+        $this->send('reopen');
+        $this->assertSame(['A' => 2.0, 'B' => 2.0], $this->picks());
+        $this->assertEqualsWithDelta(2, app(OpenOrderUsage::class)->bookedFromLotAt($first->id, $first->warehouse_id), 0.0001);
+        $this->assertEqualsWithDelta(0, app(OpenOrderUsage::class)->bookedFromLotAt($second->id, $second->warehouse_id), 0.0001);
+
+        $this->allocations->recordConsumption($this->allocation(), 4);
+        $this->assertEqualsWithDelta(0, $this->lotBalance($first), 0.0001);
+        $this->assertEqualsWithDelta(2, $this->lotBalance($second), 0.0001);
+
+        // A correction gives back to each what it was charged.
+        $this->allocations->recordConsumption($this->allocation(), 0);
+        $this->assertEqualsWithDelta(2, $this->lotBalance($first), 0.0001);
+        $this->assertEqualsWithDelta(4, $this->lotBalance($second), 0.0001);
+    }
+
+    public function test_returning_part_of_an_allocation_keeps_the_lots_that_were_used(): void
+    {
+        $this->setting('lot_tracking_enabled', true);
+        $first = $this->lot('A', 2, '2027-01-01');
+        $second = $this->lot('B', 2, '2027-06-01');
+        $this->storeWithLot('WH1', $first);
+        $this->storeWithLot('WH2', $second);
+        $this->allocations->recordConsumption($this->allocate(), 2); // 1 from each
+
+        $this->allocations->returnQuantity($this->allocation(), 2, $this->admin);
+
+        $this->assertSame(['A' => 1.0, 'B' => 1.0], $this->picks());
+        foreach ([$first, $second] as $lot) {
+            $this->assertEqualsWithDelta(1, $lot->fresh()->quantity_available, 0.0001);
+            $this->assertEqualsWithDelta(1, app(OpenOrderUsage::class)->bookedFromLotAt($lot->id, $lot->warehouse_id), 0.0001);
+        }
+    }
+
+    public function test_what_was_booked_before_the_update_is_shared_between_the_picks(): void
+    {
+        $migration = require database_path('migrations/2026_11_30_110000_add_location_deducted_qty_to_allocation_lot_picks.php');
+        $this->setting('lot_tracking_enabled', true);
+        $this->storeWithLot('WH1', $this->lot('A', 1, '2027-01-01'));
+        $this->storeWithLot('WH2', $this->lot('B', 9, '2027-06-01'));
+        $this->allocations->recordConsumption($this->allocate(), 2);
+        $booked = fn () => AllocationLotPick::orderBy('id')->pluck('location_deducted_qty')->map(fn ($qty) => (float) $qty)->all();
+        $this->assertSame([0.5, 1.5], $booked());
+
+        $migration->down();
+        $migration->up();
+
+        $this->assertSame([0.5, 1.5], $booked());
+    }
+
+    public function test_start_material_counts_on_the_step_worked_on_when_its_own_was_skipped(): void
+    {
+        $this->allocate();
+        $this->step->update(['status' => BatchStep::STATUS_SKIPPED]);
+        BatchStep::factory()->create(['batch_id' => $this->batch->id, 'step_number' => 2, 'status' => BatchStep::STATUS_DONE, 'workstation_id' => null, 'passed_qty' => 3, 'scrap_qty' => 1]);
+        BatchStep::factory()->create(['batch_id' => $this->batch->id, 'step_number' => 3, 'status' => BatchStep::STATUS_READY, 'workstation_id' => null]);
+
+        $this->send('cancel');
+
+        $this->assertStock(available: 6, reserved: 0);
+        $this->assertEqualsWithDelta(4, (float) $this->allocation()->consumed_qty, 0.0001);
+    }
+
+    public function test_material_for_a_skipped_step_was_not_used(): void
+    {
+        $bom = $this->order->process_snapshot['bom'];
+        $this->order->update(['process_snapshot' => ['bom' => [['consumed_at' => 'during', 'step_number' => 1] + $bom[0]]]]);
+        $this->allocations->allocateForStep($this->step->fresh(), $this->admin);
+        $this->assertStock(available: 6, reserved: 4);
+        $this->step->update(['status' => BatchStep::STATUS_SKIPPED]);
+        BatchStep::factory()->create(['batch_id' => $this->batch->id, 'step_number' => 2, 'status' => BatchStep::STATUS_DONE, 'workstation_id' => null, 'passed_qty' => 4]);
+
+        $this->send('cancel');
+
+        $this->assertStock(available: 10, reserved: 0);
+    }
+
+    public function test_reopening_needs_no_stock_when_there_is_nothing_to_take(): void
+    {
+        $this->allocations->recordConsumption($this->allocate(), 4);
+        $this->send('cancel');
+        $this->steel->update(['stock_quantity' => -5]);
+        $this->setting('block_negative_stock', true);
+
+        $this->send('reopen');
+        $this->assertStock(available: -5, reserved: 4);
+    }
+
+    public function test_rounding_does_not_stop_an_order_from_taking_its_own_material_again(): void
+    {
+        $bom = $this->order->process_snapshot['bom'];
+        $this->order->update(['process_snapshot' => ['bom' => [['quantity_per_unit' => 10 / 3] + $bom[0]]]]);
+        $this->batch = $this->batch->fresh();
+        $this->batch->update(['target_qty' => 3]);
+        $this->allocate();
+        $this->step->update(['passed_qty' => 2]);
+        $this->setting('block_negative_stock', true);
+
+        $this->send('cancel');
+        // Stock keeps three decimals, which PostgreSQL enforces and SQLite does not.
+        $this->assertEqualsWithDelta(3.3333, (float) $this->allocation()->released_qty, 0.00001);
+        DB::table('materials')->where('id', $this->steel->id)->update(['stock_quantity' => 3.333]);
+
+        $this->send('reopen');
+        $this->assertStock(available: 0, reserved: 10);
+    }
+
+    public function test_a_called_off_order_cannot_be_finished_without_being_reopened(): void
+    {
+        $this->allocate();
+        $this->send('cancel');
+        $this->setting('workflow_mode', 'board_status');
+        $done = \App\Models\LineStatus::create(['name' => 'Done', 'is_done_status' => true, 'sort_order' => 1, 'color' => '#000000']);
+        $operator = User::factory()->create(['force_password_change' => false]);
+        $operator->assignRole('Operator');
+        $operator->lines()->attach($this->order->line_id);
+
+        $this->actingAs($operator, 'web')->withSession(['selected_line_id' => $this->order->line_id])
+            ->post(route('operator.work-order.line-status', $this->order), ['line_status_id' => $done->id])
+            ->assertSessionHas('error', __('Production is stopped for this work order.'));
+        $this->assertFalse(WorkOrderService::complete($this->order, 4));
+        $this->assertSame(WorkOrder::STATUS_CANCELLED, $this->order->fresh()->status);
+
+        // Should one get finished anyway, reopening still takes its material.
+        WorkOrder::whereKey($this->order->id)->update(['status' => WorkOrder::STATUS_DONE]);
+        $this->send('reopen');
+        $this->assertStock(available: 6, reserved: 4);
+    }
+
+    public function test_in_transfer_flow_a_cancelled_batch_no_longer_counts_as_produced(): void
+    {
+        $this->setting('production_flow_mode', 'transfer');
+        ProductionFlow::forget();
+        Batch::factory()->create(['work_order_id' => $this->order->id, 'batch_number' => 2, 'target_qty' => 75, 'produced_qty' => 75, 'status' => Batch::STATUS_DONE]);
+        $this->batch->update(['produced_qty' => 25]);
+        $this->order->update(['produced_qty' => 100]);
+
+        $this->cancelBatch();
+
+        $this->assertEquals(75, (float) $this->order->fresh()->produced_qty);
     }
 
     private function cancelBatch(int $status = 200): \Illuminate\Testing\TestResponse

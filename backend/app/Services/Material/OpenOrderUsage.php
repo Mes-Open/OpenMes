@@ -63,13 +63,27 @@ class OpenOrderUsage
     /** What open orders have taken from a lot. */
     public function takenFromLot(int $lotId): float
     {
-        return $this->lotShare($lotId, fn (MaterialAllocation $allocation) => $allocation->takenQuantity());
+        return (float) AllocationLotPick::query()
+            ->where('material_lot_id', $lotId)
+            ->whereHas('allocation', fn (Builder $allocation) => $allocation->takenByOpenOrders())
+            ->with('allocation.lotPicks')
+            ->get()
+            ->sum(function (AllocationLotPick $pick) {
+                // Spread over the lots by how much was picked from each.
+                $picked = (float) $pick->allocation->lotPicks->sum('picked_qty');
+
+                return $picked > 0 ? $pick->allocation->takenQuantity() * (float) $pick->picked_qty / $picked : 0;
+            });
     }
 
     /** What open orders have booked off one warehouse's balance of a lot. */
     public function bookedFromLotAt(int $lotId, int $warehouseId): float
     {
-        return $this->lotShare($lotId, fn (MaterialAllocation $allocation) => (float) $allocation->location_deducted_qty, $warehouseId);
+        return (float) AllocationLotPick::query()
+            ->where('material_lot_id', $lotId)
+            ->where('consumption_warehouse_id', $warehouseId)
+            ->whereHas('allocation', fn (Builder $allocation) => $allocation->takenByOpenOrders())
+            ->sum('location_deducted_qty');
     }
 
     /**
@@ -91,26 +105,5 @@ class OpenOrderUsage
             ->get()
             ->mapWithKeys(fn ($row) => [$row->consumption_warehouse_id.':'.$row->material_id => (float) $row->booked])
             ->all();
-    }
-
-    /**
-     * An allocation's quantity is spread over its lots by how much was picked
-     * from each, as ConsumptionLocationService books it.
-     *
-     * @param  callable(MaterialAllocation): float  $quantity
-     */
-    private function lotShare(int $lotId, callable $quantity, ?int $warehouseId = null): float
-    {
-        return (float) AllocationLotPick::query()
-            ->where('material_lot_id', $lotId)
-            ->when($warehouseId, fn (Builder $query) => $query->where('consumption_warehouse_id', $warehouseId))
-            ->whereHas('allocation', fn (Builder $allocation) => $allocation->takenByOpenOrders())
-            ->with('allocation.lotPicks')
-            ->get()
-            ->sum(function (AllocationLotPick $pick) use ($quantity) {
-                $picked = (float) $pick->allocation->lotPicks->sum('picked_qty');
-
-                return $picked > 0 ? $quantity($pick->allocation) * (float) $pick->picked_qty / $picked : 0;
-            });
     }
 }

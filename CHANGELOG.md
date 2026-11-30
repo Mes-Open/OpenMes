@@ -72,8 +72,15 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
     even recorded usage. ERP imports now leave out what a cancelled batch used, as they do
     for finished ones. When the release document is based on the BOM, it lists that usage
     on separate lines, which do not take it off stock again.
+  - A cancelled or rejected order has to be reopened before it can be finished. In transfer
+    flow, what a cancelled batch has passed on no longer counts as produced.
   - Usage can no longer be recorded on material that has just been settled.
   - Orders and batches cancelled before this version are not changed.
+- **Usage is booked off the lots it came from.** How much of each picked lot had been
+  booked was worked out from the picked quantities, so returning part of an allocation
+  moved later bookings, corrections and ERP lot figures to the wrong lot and warehouse. It
+  is now kept for each picked lot, and lots that have been used are no longer handed back
+  as unused. Existing bookings are shared out as before.
 
 ## [0.30.0] - 2026-11-30
 
