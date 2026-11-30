@@ -18,7 +18,8 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
   was for and recorded nothing. A signal now goes to the one step of an open order. A
   finished order's step gets machine time only when no open order has a step running there,
   as a batch can still be running after its order reached the plan. In the transfer flow it
-  never does. Also, two people entering time for the same operator or machine at the same
+  never does. A paused, blocked or held order doesn't take the machine time of one that is
+  being worked on either. Also, two people entering time for the same operator or machine at the same
   moment, on different steps, can no longer record the same period twice.
 - **An ERP sync no longer puts back material open orders have used.** The ERP learns what
   an order used once the order is finished. Until then its figures still include it, and
@@ -33,8 +34,10 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
 
   All of this is now left out until the order is finished, cancelled or rejected. If a
   finished order is reopened, only batches that end after that are left out. Usage booked without
-  picking lots also stays off a warehouse total that a lot list rebuilds, and a lot that
-  had run out can be picked again once the ERP reports stock on it. Send the
+  picking lots also stays off a warehouse total that a lot list rebuilds. So does usage
+  that had no warehouse to be booked at, for example with the Warehouses module off. A lot
+  that had run out can be picked again when open orders' picks explain why, or the ERP
+  reports more than was ever received. Send the
   ERP's figures as they are. A physical count has to include what open orders have used
   (see the warehouse rollout guide).
 - **Saving an account no longer drops roles the form doesn't show.** The form shows one role,
@@ -44,7 +47,7 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
   was changed. People who aren't administrators can't change their own roles, and the form
   now says so.
 - **Every way of finishing an order records when it was finished.** The API and machine
-  messages didn't.
+  messages didn't. The time no longer moves when a batch is still running after that.
 - **Resolving an issue that stopped a line also releases its own order when that has moved
   to another line.** The order stayed blocked with no issue left open.
 - **The user list no longer offers Edit and Delete on accounts the server would refuse.**

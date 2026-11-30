@@ -2568,8 +2568,9 @@ POST /api/v1/erp/material-lots/import
 The ERP is authoritative about what physically exists, so `quantity_available`
 **replaces** the lot's remaining quantity, less what
 [open orders have taken](#stock-figures-and-open-orders) — re-running the sync converges
-instead of inflating stock. A lot that had run out can be picked again once it has stock,
-unless the row sets another `status`. Lots are matched by (`material_code`, `lot_number`). A lot's
+instead of inflating stock. A lot that had run out can be picked again when open orders'
+picks explain why it did, or when the quantity is more than was ever received. Otherwise
+send its `status`: the ERP may only not know yet that it is gone. Lots are matched by (`material_code`, `lot_number`). A lot's
 `unit_of_measure`, when given, must be the material's unit after
 [unit aliases](#units-of-measure) — otherwise the row fails.
 
@@ -2706,7 +2707,8 @@ taken:
 
 `GET /erp/stock` can therefore return less than you sent. That is not a failed sync, so
 don't correct the ERP to match. For a finished order that was reopened, only batches that
-end after that are left out. If you send a physical count, or your ERP hears of consumption earlier, add back
+end after that are left out. Lots consumed directly (`POST /material-lots/{id}/consume`)
+are not left out. If you send a physical count, or your ERP hears of consumption earlier, add back
 what open orders have used. See the
 [warehouse and ERP rollout guide](warehouse-erp-rollout.md).
 

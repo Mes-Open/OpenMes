@@ -734,6 +734,27 @@ class StepTimeTrackingTest extends TestCase
         $this->assertSame([$leftover->id], BatchStepTimeEntry::open()->pluck('batch_step_id')->all());
     }
 
+    public function test_a_paused_order_does_not_take_the_machine_time_of_one_that_is_running(): void
+    {
+        $order = fn (string $status) => WorkOrder::factory()->create(['line_id' => $this->workOrder->line_id, 'status' => $status]);
+        $batches = app(WorkOrderService::class);
+        $paused = $order(WorkOrder::STATUS_IN_PROGRESS);
+        $late = $order(WorkOrder::STATUS_IN_PROGRESS);
+        $this->runningStep($batches->createBatch($paused, 5));
+        $running = $this->runningStep($batches->createBatch($late, 5));
+        $paused->update(['status' => WorkOrder::STATUS_PAUSED]);
+        $states = app(WorkstationStateMachine::class);
+
+        $states->transition($this->machine, WorkstationState::RUNNING);
+        $this->assertSame([$running->id], BatchStepTimeEntry::open()->pluck('batch_step_id')->all());
+        $states->transition($this->machine, WorkstationState::IDLE);
+
+        // Its order reached the plan: either could be running, so neither gets it.
+        $late->update(['status' => WorkOrder::STATUS_DONE]);
+        $states->transition($this->machine, WorkstationState::RUNNING);
+        $this->assertSame(0, BatchStepTimeEntry::open()->count());
+    }
+
     public function test_machine_time_still_needs_a_single_step_among_open_or_among_finished_orders(): void
     {
         $order = fn (string $status) => WorkOrder::factory()->create(['line_id' => $this->workOrder->line_id, 'status' => $status]);

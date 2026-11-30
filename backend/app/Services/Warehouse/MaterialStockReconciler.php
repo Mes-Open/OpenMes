@@ -63,9 +63,10 @@ class MaterialStockReconciler
     }
 
     /**
-     * The warehouse total less what running batches have taken and not yet
-     * booked. Using more than was taken lowers the warehouse total by the excess
-     * as well; there is nothing left to leave out then, so it never goes below 0.
+     * The warehouse total less what open orders have taken and not booked: by
+     * running batches, or by finished ones that had no warehouse to book it at.
+     * Using more than was taken lowers the warehouse total by the excess as
+     * well; there is nothing left to leave out then, so it never goes below 0.
      *
      * One statement on purpose. Booking consumption changes a balance and the
      * allocation together, without locking the material: read one after the
@@ -73,12 +74,14 @@ class MaterialStockReconciler
      */
     private function stockFromWarehouses(int $materialId): float
     {
+        $taken = "(CASE WHEN status = '".MaterialAllocation::STATUS_CONSUMED."' THEN consumed_qty + scrap_qty ELSE allocated_qty END)";
         $sums = Material::whereKey($materialId)
             // Bulk rows only: lot rows are a breakdown of the same stock.
             ->selectSub(WarehouseStock::where('material_id', $materialId)->whereNull('material_lot_id')
                 ->selectRaw('COALESCE(SUM(quantity), 0)'), 'balance')
-            ->selectSub(MaterialAllocation::heldByRunningBatches()->where('material_id', $materialId)
-                ->selectRaw('COALESCE(SUM(CASE WHEN allocated_qty > location_deducted_qty THEN allocated_qty - location_deducted_qty ELSE 0 END), 0)'), 'unbooked')
+            ->selectSub(MaterialAllocation::takenByOpenOrders()->where('material_id', $materialId)
+                // Bookings are kept to three decimals; less than that is rounding.
+                ->selectRaw("COALESCE(SUM(CASE WHEN {$taken} - location_deducted_qty >= 0.0005 THEN {$taken} - location_deducted_qty ELSE 0 END), 0)"), 'unbooked')
             ->toBase()->first();
 
         return round((float) $sums->balance - (float) $sums->unbooked, 3);

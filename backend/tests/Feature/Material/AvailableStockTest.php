@@ -456,6 +456,72 @@ class AvailableStockTest extends TestCase
         $this->assertStock(available: 0, onHand: 0);
     }
 
+    public function test_a_batch_that_ends_after_its_order_is_news_once_that_is_reopened(): void
+    {
+        $this->warehouse(6);
+        $order = $this->order();
+        $late = $this->take($order);
+        Batch::factory()->create(['work_order_id' => $order->id, 'batch_number' => 2, 'status' => Batch::STATUS_DONE, 'produced_qty' => 1]);
+        $order->update(['status' => WorkOrder::STATUS_DONE, 'produced_qty' => 1]);
+        $finished = $order->fresh()->completed_at;
+
+        // Every step that starts or ends looks at the order's status again.
+        $this->travel(1)->hours();
+        $this->allocations->consumeForBatch($late);
+        $late->update(['status' => Batch::STATUS_DONE]);
+        app(\App\Services\WorkOrder\WorkOrderService::class)->updateWorkOrderStatus($order->fresh());
+        $this->assertEquals($finished, $order->fresh()->completed_at);
+
+        $order->fresh()->update(['status' => WorkOrder::STATUS_IN_PROGRESS]);
+        $this->erpBalance(6);
+        $this->assertStock(available: 3, onHand: 3);
+    }
+
+    public function test_the_release_tells_what_the_erp_knows_when_the_finish_was_not_recorded(): void
+    {
+        $this->warehouse(6);
+        $order = $this->order();
+        $batch = $this->take($order);
+        $this->allocations->consumeForBatch($batch);
+        $batch->update(['status' => Batch::STATUS_DONE]);
+        $this->travel(1)->minutes();
+        $release = \App\Models\StockDocument::factory()->create([
+            'type' => \App\Models\StockDocument::TYPE_MATERIAL_ISSUE, 'work_order_id' => $order->id,
+            'status' => \App\Models\StockDocument::STATUS_DRAFT, 'warehouse_id' => Warehouse::sole()->id,
+        ]);
+        // Finished through the API before the update, and reopened.
+        $this->assertNull($order->fresh()->completed_at);
+
+        $this->erpBalance(3);
+        $this->assertStock(available: 3, onHand: 3);
+
+        // A cancelled release told it nothing.
+        $release->update(['status' => \App\Models\StockDocument::STATUS_CANCELLED]);
+        $this->erpBalance(6);
+        $this->assertStock(available: 3, onHand: 3);
+    }
+
+    public function test_usage_of_finished_batches_counts_without_a_warehouse_to_book_it_at(): void
+    {
+        $balance = $this->warehouse(6);
+        \App\Support\ModuleRegistry::save([]);
+        $order = $this->order();
+        $batch = $this->take($order);
+
+        $this->erpBalance(6);
+        $this->assertStock(available: 3, onHand: 6);
+
+        $this->allocations->consumeForBatch($batch);
+        $batch->update(['status' => Batch::STATUS_DONE]);
+        $this->assertEqualsWithDelta(6, $balance->fresh()->quantity, 0.0001);
+        $this->erpBalance(6);
+        $this->assertStock(available: 3, onHand: 3);
+
+        $order->update(['status' => WorkOrder::STATUS_DONE]);
+        $this->erpBalance(3);
+        $this->assertStock(available: 3, onHand: 3);
+    }
+
     public function test_a_lot_list_leaves_out_what_was_booked_without_picking_lots(): void
     {
         $lot = $this->lot();
@@ -477,11 +543,24 @@ class AvailableStockTest extends TestCase
         $lot = $this->lot();
         $lot->update(['status' => MaterialLot::STATUS_CONSUMED, 'quantity_available' => 0]);
 
-        $this->erpLot(0);
+        // Reclassified or used directly: the ERP may not know yet that it is gone.
+        $this->erpLot(6);
         $this->assertSame(MaterialLot::STATUS_CONSUMED, $lot->fresh()->status);
 
-        $this->erpLot(6);
+        // More of it has come in.
+        $this->erpLot(8);
         $this->assertSame(MaterialLot::STATUS_RELEASED, $lot->fresh()->status);
+
+        // Picked by an open order, which has used less than was left.
+        $lot->update(['quantity_available' => 3]);
+        $batch = $this->take();
+        $this->assertSame(MaterialLot::STATUS_CONSUMED, $lot->fresh()->status);
+        $this->allocations->recordConsumption(MaterialAllocation::where('batch_id', $batch->id)->sole(), 1);
+        $this->allocations->consumeForBatch($batch);
+        $batch->update(['status' => Batch::STATUS_DONE]);
+        $this->erpLot(3);
+        $this->assertSame(MaterialLot::STATUS_RELEASED, $lot->fresh()->status);
+        $this->assertEqualsWithDelta(2, $lot->fresh()->quantity_available, 0.0001);
 
         // Blocked for another reason, it stays blocked.
         $lot->update(['status' => MaterialLot::STATUS_QUARANTINE]);

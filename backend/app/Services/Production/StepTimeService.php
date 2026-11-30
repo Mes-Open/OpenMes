@@ -326,10 +326,11 @@ class StepTimeService
      * A step keeps its status when its batch or order ends without it, so being
      * in progress is not enough:
      *  - on a cancelled batch, or a cancelled or rejected order, it never counts;
-     *  - on a finished order it may be a leftover, or a batch still running
-     *    after the order reached its plan. It counts only when no open order
-     *    has a step in progress here. In the transfer flow nothing is produced
-     *    on a finished order, so there it never counts.
+     *  - on a paused, blocked or held order nobody works on it, and on a
+     *    finished one it may be a leftover, or a batch still running after the
+     *    order reached its plan. These count only when no other order has a
+     *    step in progress here. In the transfer flow nothing is produced on a
+     *    finished order, so there it never counts.
      */
     private function runningStepAt(Workstation $workstation): ?BatchStep
     {
@@ -340,9 +341,12 @@ class StepTimeService
             ->limit(2)
             ->get();
 
-        $steps = $inProgress(fn ($w) => $w->whereNotIn('status', WorkOrder::TERMINAL_STATUSES));
-        if ($steps->isEmpty() && ! ProductionFlow::isTransfer()) {
-            $steps = $inProgress(fn ($w) => $w->where('status', WorkOrder::STATUS_DONE));
+        $steps = $inProgress(fn ($w) => $w->whereNotIn('status', [...WorkOrder::HELD_STATUSES, ...WorkOrder::TERMINAL_STATUSES]));
+        if ($steps->isEmpty()) {
+            $steps = $inProgress(fn ($w) => $w->whereIn('status', [
+                ...WorkOrder::HELD_STATUSES,
+                ...(ProductionFlow::isTransfer() ? [] : [WorkOrder::STATUS_DONE]),
+            ]));
         }
 
         return $steps->count() === 1 ? $steps->first() : null;

@@ -97,15 +97,24 @@ class MaterialAllocation extends Model
 
     /**
      * Used by the time the order was last finished, so in what the ERP was told
-     * then. That stays so when the order is reopened.
+     * then. That stays so when the order is reopened. The release document says
+     * when as well: orders finished before every way of finishing one recorded
+     * the time may have nothing else.
      *
      * @param  Builder<MaterialAllocation>  $query
      */
     public function scopeKnownToErp(Builder $query): void
     {
         $query->where('status', self::STATUS_CONSUMED)
-            ->whereHas('batch.workOrder', fn (Builder $order) => $order
-                ->whereColumn('work_orders.completed_at', '>=', 'material_allocations.consumed_at'));
+            ->where(fn (Builder $known) => $known
+                ->whereHas('batch.workOrder', fn (Builder $order) => $order
+                    ->whereColumn('work_orders.completed_at', '>=', 'material_allocations.consumed_at'))
+                ->orWhereExists(StockDocument::query()
+                    ->where('type', StockDocument::TYPE_MATERIAL_ISSUE)
+                    ->where('status', '!=', StockDocument::STATUS_CANCELLED)
+                    ->whereColumn('stock_documents.work_order_id', 'material_allocations.work_order_id')
+                    ->whereColumn('stock_documents.created_at', '>=', 'material_allocations.consumed_at')
+                    ->toBase()));
     }
 
     /**
