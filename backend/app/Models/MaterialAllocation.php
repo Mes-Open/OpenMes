@@ -4,6 +4,7 @@ namespace App\Models;
 
 use App\Models\Concerns\HasTenant;
 use App\Traits\Auditable;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -60,6 +61,20 @@ class MaterialAllocation extends Model
             'consumed_at' => 'datetime',
             'unit_price_snapshot' => 'decimal:4',
         ];
+    }
+
+    /**
+     * Material running batches hold. Cancelling or closing an order can leave
+     * its allocations open; nothing runs there any more, so they hold nothing.
+     *
+     * @param  Builder<MaterialAllocation>  $query
+     */
+    public function scopeHeldByRunningBatches(Builder $query): void
+    {
+        $query->where('status', self::STATUS_ALLOCATED)
+            ->whereHas('batch', fn (Builder $batch) => $batch
+                ->whereNotIn('status', [Batch::STATUS_DONE, Batch::STATUS_CANCELLED])
+                ->whereHas('workOrder', fn (Builder $order) => $order->whereNotIn('status', WorkOrder::TERMINAL_STATUSES)));
     }
 
     /**

@@ -4,6 +4,7 @@ namespace App\Services\Material;
 
 use App\Models\Material;
 use App\Models\MaterialType;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 
 class MaterialSyncService
@@ -41,9 +42,6 @@ class MaterialSyncService
                         'extra_data' => $row['extra_data'] ?? $existing->extra_data,
                         'last_stock_sync_at' => now(),
                     ];
-                    if (isset($row['stock_quantity'])) {
-                        $updateData['stock_quantity'] = $existing->stockFromBalance((float) $row['stock_quantity']);
-                    }
                     if (isset($row['min_stock_level'])) {
                         $updateData['min_stock_level'] = $row['min_stock_level'];
                     }
@@ -62,7 +60,14 @@ class MaterialSyncService
                     if (isset($row['supplier_code'])) {
                         $updateData['supplier_code'] = $row['supplier_code'];
                     }
-                    $existing->update($updateData);
+                    DB::transaction(function () use ($existing, $updateData, $row) {
+                        if (isset($row['stock_quantity'])) {
+                            // Read again under the lock, or an unchanged-looking figure is not saved.
+                            $existing = Material::whereKey($existing->getKey())->lockForUpdate()->firstOrFail();
+                            $updateData['stock_quantity'] = $existing->stockFromImport((float) $row['stock_quantity']);
+                        }
+                        $existing->update($updateData);
+                    });
                     $result['updated']++;
                 } else {
                     $code = $this->generateUniqueCode($row['external_code']);

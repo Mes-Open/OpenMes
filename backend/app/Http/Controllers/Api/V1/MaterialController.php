@@ -37,7 +37,7 @@ class MaterialController extends Controller
             'sources.integrationConfig',
             'bomItems.processTemplate.productType',
         ]);
-        $material->append('available_quantity');
+        $material->append(['available_quantity', 'on_hand_quantity']);
 
         $lots = MaterialLot::where('material_id', $material->id)
             ->orderByRaw("CASE WHEN status = 'available' THEN 0 ELSE 1 END")

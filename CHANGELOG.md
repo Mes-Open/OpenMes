@@ -347,12 +347,17 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
   hand and 3 taken, another order that needed 3 saw none available and was reported
   short, or refused when negative stock or a shortage holds production. Available is now
   the stock that is left. The material page and the shortage details show what is on
-  hand together with active batches, so on hand − reserved = available.
+  hand together with active batches, so on hand − reserved = available; the stock value
+  covers what is on hand. The API returns it as `on_hand_quantity`, and the mobile app
+  shows it.
 - **A stock sync during a batch no longer brings its material back.** Warehouse balances,
   and stock figures imported from another system, still include what running batches
   have taken, so reading one in made that material available again and left the stock
-  too high after the batch. It is now left out. `stock_quantity` in material imports is
-  therefore read as the count including running batches.
+  too high after the batch. It is now left out. A cancelled or closed order no longer
+  holds material here. `stock_quantity` in material imports is therefore read as the
+  count including everything running batches have taken, also what they have already
+  used. **After upgrading**, sync or import stock once: a figure that was read in during a
+  batch still running may be too high until then.
 - **Editing a process segment no longer deactivates it.** The edit form never sent the
   Active flag and the server read that as "off". A save without the flag now keeps it.
 - **Whole-plant screens show the plant's shift again, not one line's.** With a shift set

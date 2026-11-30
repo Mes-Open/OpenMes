@@ -62,6 +62,7 @@ class MaterialApiTest extends TestCase
         $response->assertOk();
         $this->assertEqualsWithDelta(30.0, (float) $response->json('data.reserved_quantity'), 0.0001);
         $this->assertEqualsWithDelta(70.0, (float) $response->json('data.available_quantity'), 0.0001);
+        $this->assertEqualsWithDelta(100.0, (float) $response->json('data.on_hand_quantity'), 0.0001);
     }
 
     public function test_show_returns_lots_movements_and_bom_usage_payload(): void

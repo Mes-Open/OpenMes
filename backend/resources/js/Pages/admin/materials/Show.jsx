@@ -284,7 +284,7 @@ export default function MaterialShow({ material, lots = [], recentMovements = []
                                 <div className="flex justify-between text-xs text-om-faint">
                                     <dt>{__('Stock value')}</dt>
                                     <dd className="font-mono">
-                                        {formatMoney(material.stock_quantity * material.unit_price, material.price_currency)}
+                                        {formatMoney(material.on_hand_quantity * material.unit_price, material.price_currency)}
                                     </dd>
                                 </div>
                             )}

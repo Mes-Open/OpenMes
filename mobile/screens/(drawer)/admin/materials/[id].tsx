@@ -80,12 +80,15 @@ export function MaterialDetailScreen() {
   const active = m.is_active !== false;
   const stock = num(m.stock_quantity);
   const reserved = num(m.reserved_quantity) ?? 0;
-  const available = num(m.available_quantity) ?? (stock != null ? stock - reserved : null);
+  // stock_quantity no longer holds what active batches have taken, so it is what
+  // is available; on hand adds that back.
+  const available = num(m.available_quantity) ?? stock;
+  const onHand = num(m.on_hand_quantity) ?? (stock != null ? stock + reserved : null);
   const min = num(m.min_stock_level);
   const unitPrice = num(m.unit_price);
   const state = stockState(available, min);
   const unit = m.unit_of_measure ?? '';
-  const stockValue = stock != null && unitPrice != null ? stock * unitPrice : null;
+  const stockValue = onHand != null && unitPrice != null ? onHand * unitPrice : null;
   const lots = m.lots ?? [];
   const movements = m.recent_movements ?? [];
   const bomUsage = m.bom_usage ?? [];
@@ -142,7 +145,7 @@ export function MaterialDetailScreen() {
             <View style={{ height: '100%', width: `${fillPct}%`, backgroundColor: state.color, borderRadius: 3 }} />
           </View>
           <View style={[styles.box, { paddingVertical: 4, borderColor: colors.line2 }]}>
-            <KvRow label={t('On hand')} value={`${fmt3(stock)} ${unit}`} />
+            <KvRow label={t('On hand')} value={`${fmt3(onHand)} ${unit}`} />
             <KvRow label={t('Reserved by active batches')} value={`${fmt3(reserved)} ${unit}`} valueColor={colors.downtime} />
             <KvRow label={t('Available')} value={`${fmt3(available)} ${unit}`} valueColor={available != null && available <= 0 ? colors.blocked : colors.running} />
             <KvRow label={t('Min stock level')} value={min != null ? `${fmt3(min)} ${unit}` : '—'} />

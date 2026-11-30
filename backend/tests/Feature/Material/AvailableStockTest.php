@@ -138,6 +138,105 @@ class AvailableStockTest extends TestCase
         $this->assertEqualsWithDelta(3, $this->part->fresh()->available_quantity, 0.0001);
     }
 
+    public function test_using_more_than_was_taken_is_left_out_once(): void
+    {
+        $balance = $this->warehouse(6);
+        $batch = $this->take();
+        $this->allocations->recordConsumption(MaterialAllocation::where('batch_id', $batch->id)->sole(), 5);
+        $this->assertEqualsWithDelta(1, (float) $balance->fresh()->quantity, 0.001);
+
+        app(MaterialStockReconciler::class)->reconcile($this->part->id);
+        $this->assertEqualsWithDelta(1, $this->part->fresh()->available_quantity, 0.0001);
+
+        $this->allocations->consumeForBatch($batch);
+        $this->assertEqualsWithDelta(1, (float) $balance->fresh()->quantity, 0.001);
+        $this->assertStock(available: 1, onHand: 1);
+    }
+
+    public function test_consumption_booked_while_a_sync_adds_up_the_stock_does_not_raise_it(): void
+    {
+        $balance = $this->warehouse(6);
+        $this->take();
+
+        // As if another request booked 2 right after the balance was read.
+        $booked = false;
+        DB::listen(function ($query) use (&$booked, $balance) {
+            if (! $booked && str_contains($query->sql, 'warehouse_stocks')) {
+                $booked = true;
+                WarehouseStock::query()->toBase()->where('id', $balance->id)->update(['quantity' => 4]);
+                MaterialAllocation::query()->toBase()->update(['location_deducted_qty' => 2]);
+            }
+        });
+        app(MaterialStockReconciler::class)->reconcile($this->part->id);
+
+        $this->assertTrue($booked);
+        $this->assertEqualsWithDelta(3, $this->part->fresh()->available_quantity, 0.0001);
+    }
+
+    /** The other system does not know yet what a running batch has used. */
+    public function test_an_imported_figure_leaves_out_everything_a_batch_has_taken(): void
+    {
+        $this->warehouse(10);
+        $batch = $this->take();
+        $this->allocations->recordConsumption(MaterialAllocation::where('batch_id', $batch->id)->sole(), 2);
+
+        app(MaterialImportService::class)->import([['code' => 'PART', 'stock_quantity' => 10]]);
+        $this->assertStock(available: 7, onHand: 10);
+
+        app(MaterialSyncService::class)->importFromExternalSystem('erp', [
+            ['external_code' => 'EXT-PART', 'name' => 'Part', 'stock_quantity' => 12],
+        ]);
+        $this->assertStock(available: 9, onHand: 12);
+    }
+
+    /** Cancelling an order leaves its batches and their allocations as they were. */
+    public function test_a_closed_order_holds_no_material(): void
+    {
+        $this->warehouse(6);
+        $order = $this->order();
+        $this->take($order);
+        $order->update(['status' => WorkOrder::STATUS_CANCELLED]);
+
+        app(MaterialStockReconciler::class)->reconcile($this->part->id);
+        $this->assertEqualsWithDelta(6, $this->part->fresh()->available_quantity, 0.0001);
+
+        app(MaterialImportService::class)->import([['code' => 'PART', 'stock_quantity' => 8]]);
+        $this->assertEqualsWithDelta(8, $this->part->fresh()->available_quantity, 0.0001);
+    }
+
+    public function test_a_material_import_works_on_the_material_as_it_is_once_locked(): void
+    {
+        $this->cancelABatchDuring(fn () => app(MaterialImportService::class)->import([['code' => 'PART', 'stock_quantity' => 3]]));
+
+        $this->assertStock(available: 3, onHand: 3);
+    }
+
+    public function test_a_material_sync_works_on_the_material_as_it_is_once_locked(): void
+    {
+        $this->cancelABatchDuring(fn () => app(MaterialSyncService::class)->importFromExternalSystem('erp', [
+            ['external_code' => 'EXT-PART', 'name' => 'Part', 'stock_quantity' => 3],
+        ]));
+
+        $this->assertStock(available: 3, onHand: 3);
+    }
+
+    /** Cancel a batch right after $import found the material, as another request could. */
+    private function cancelABatchDuring(\Closure $import): void
+    {
+        $batch = $this->take();
+        $cancelled = false;
+        Material::retrieved(function () use (&$cancelled, $batch) {
+            if (! $cancelled) {
+                $cancelled = true;
+                $this->allocations->returnForBatch($batch);
+            }
+        });
+
+        $import();
+
+        $this->assertTrue($cancelled);
+    }
+
     public function test_stock_imported_with_the_material_leaves_out_what_batches_have_taken(): void
     {
         $batch = $this->take();

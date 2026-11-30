@@ -85,18 +85,19 @@ class Material extends Model
     }
 
     /**
-     * stock_quantity for a balance counted outside allocation: a warehouse total
-     * or a figure from an ERP. Such a balance still includes the material running
-     * batches have taken, as it only goes down when consumption is booked.
+     * stock_quantity for a figure imported from another system, which counts all
+     * the material running batches have taken, also what they have already used:
+     * the other system learns about that only once the order is finished. (For a
+     * warehouse's own total see MaterialStockReconciler.)
+     *
+     * Call it on a material locked in the transaction that saves the result, as
+     * allocating, returning and finishing a batch lock the material as well.
      */
-    public function stockFromBalance(float $balance): float
+    public function stockFromImport(float $quantity): float
     {
-        $taken = (float) MaterialAllocation::where('material_id', $this->id)
-            ->where('status', MaterialAllocation::STATUS_ALLOCATED)
-            ->get(['allocated_qty', 'location_deducted_qty'])
-            ->sum(fn (MaterialAllocation $a) => max(0, (float) $a->allocated_qty - (float) $a->location_deducted_qty));
-
-        return round($balance - $taken, 3);
+        return round($quantity - (float) MaterialAllocation::heldByRunningBatches()
+            ->where('material_id', $this->id)
+            ->sum('allocated_qty'), 3);
     }
 
     public function materialType(): BelongsTo

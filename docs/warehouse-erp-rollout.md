@@ -184,19 +184,31 @@ Order matters: an item must exist before a lot or a balance can reference it.
 3. **Everything else → a balance snapshot** (`/erp/stock/import`). This is the right
    tool for materials that are not lot-tracked and for finished goods.
 4. **Reconcile.** The global `stock_quantity` a material shows must equal the sum of
-   its per-warehouse totals:
+   its per-warehouse totals, less what running batches have taken and not yet booked as
+   consumed (a warehouse balance only goes down when consumption is booked):
 
    ```bash
    docker compose exec -T postgres psql -U openmmes_user -d openmmes -c "
    SELECT m.code,
           m.stock_quantity AS global,
-          COALESCE(SUM(ws.quantity), 0) AS warehouses
+          COALESCE(ws.total, 0) AS warehouses,
+          COALESCE(held.unbooked, 0) AS held_by_batches
      FROM materials m
-     LEFT JOIN warehouse_stocks ws
-       ON ws.material_id = m.id AND ws.material_lot_id IS NULL
+     LEFT JOIN (SELECT material_id, SUM(quantity) AS total
+                  FROM warehouse_stocks
+                 WHERE material_lot_id IS NULL
+                 GROUP BY material_id) ws ON ws.material_id = m.id
+     LEFT JOIN (SELECT a.material_id,
+                       SUM(GREATEST(a.allocated_qty - a.location_deducted_qty, 0)) AS unbooked
+                  FROM material_allocations a
+                  JOIN batches b ON b.id = a.batch_id AND b.deleted_at IS NULL
+                   AND b.status NOT IN ('DONE', 'CANCELLED')
+                  JOIN work_orders w ON w.id = b.work_order_id AND w.deleted_at IS NULL
+                   AND w.status NOT IN ('DONE', 'REJECTED', 'CANCELLED')
+                 WHERE a.status = 'allocated'
+                 GROUP BY a.material_id) held ON held.material_id = m.id
     WHERE m.deleted_at IS NULL
-    GROUP BY m.id, m.code, m.stock_quantity
-   HAVING ABS(m.stock_quantity - COALESCE(SUM(ws.quantity), 0)) > 0.001;"
+      AND ABS(m.stock_quantity - COALESCE(ws.total, 0) + COALESCE(held.unbooked, 0)) > 0.001;"
    ```
 
    **Zero rows is the pass condition.** Any row means a balance was written by a path
