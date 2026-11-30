@@ -6977,6 +6977,7 @@
     "The operation could not be moved.": "Nie udało się przenieść operacji.",
     "Steps running on a workstation of another line than their work order: :count.": "Kroki na stanowiskach innej linii niż linia zlecenia: :count.",
     "The workstation is not available for the whole window (shift or maintenance).": "Stanowisko nie jest dostępne przez cały ten przedział czasu (zmiana lub konserwacja).",
+    "There is no longer enough material for :orders. Generate the schedule again.": "Materiału nie wystarczy już dla: :orders. Wygeneruj harmonogram ponownie.",
     "Planned work, shifts, maintenance or changeover rules changed after this schedule was generated. Generate it again.": "Po wygenerowaniu harmonogramu zmieniła się zaplanowana praca, zmiany robocze, konserwacje lub reguły przezbrojeń. Wygeneruj go ponownie.",
     ":m min": ":m min",
     ":material: :missing :unit missing (needs :required, :available in stock)": ":material: brakuje :missing :unit (potrzeba :required, na stanie :available)",

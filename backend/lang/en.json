@@ -6977,6 +6977,7 @@
     "The operation could not be moved.": "The operation could not be moved.",
     "Steps running on a workstation of another line than their work order: :count.": "Steps running on a workstation of another line than their work order: :count.",
     "The workstation is not available for the whole window (shift or maintenance).": "The workstation is not available for the whole window (shift or maintenance).",
+    "There is no longer enough material for :orders. Generate the schedule again.": "There is no longer enough material for :orders. Generate the schedule again.",
     "Planned work, shifts, maintenance or changeover rules changed after this schedule was generated. Generate it again.": "Planned work, shifts, maintenance or changeover rules changed after this schedule was generated. Generate it again.",
     ":m min": ":m min",
     ":material: :missing :unit missing (needs :required, :available in stock)": ":material: :missing :unit missing (needs :required, :available in stock)",

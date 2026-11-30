@@ -163,9 +163,9 @@ class MaterialAllocationService
             }
 
             $available = $this->usable($material, $claimed);
-            // The epsilon keeps 0.3 / 0.1 from rounding down to 2.
-            $possible = floor(($available / $perUnit + 1e-9) * 10 ** $decimals) / 10 ** $decimals;
+            $possible = $available / $perUnit;
 
+            // Compared before rounding: whole pieces hide which one runs out first.
             if ($lowest === null || $possible < $lowest['quantity']) {
                 $lowest = [
                     'quantity' => $possible,
@@ -179,6 +179,11 @@ class MaterialAllocationService
                     ],
                 ];
             }
+        }
+
+        if ($lowest !== null) {
+            // The epsilon keeps 0.3 / 0.1 from rounding down to 2.
+            $lowest['quantity'] = floor(($lowest['quantity'] + 1e-9) * 10 ** $decimals) / 10 ** $decimals;
         }
 
         return $lowest;
@@ -308,8 +313,9 @@ class MaterialAllocationService
 
     /**
      * What a quantity needs, summed per material: the same component can be on
-     * several lines, and they share its stock. Lines that refer to another
-     * product are left out, as everywhere: no material is taken for them.
+     * several lines, and they share its stock. A line for another product is
+     * left out, unless it names a material by its code: starting a batch takes
+     * that one.
      *
      * @param  array<int, array<string, mixed>>  $bom
      * @param  Collection<int, Material>  $byId
@@ -320,15 +326,14 @@ class MaterialAllocationService
     {
         $requirements = [];
         foreach ($bom as $bomItem) {
-            if (($bomItem['component_kind'] ?? 'material') === 'product_type') {
-                continue;
-            }
-
             $material = ! empty($bomItem['material_id'])
                 ? $byId->get($bomItem['material_id'])
                 : null;
             if (! $material && ! empty($bomItem['material_code'])) {
                 $material = $byCode->get($bomItem['material_code']);
+            }
+            if (! $material && $this->isForAnotherProduct($bomItem)) {
+                continue;
             }
 
             $key = $material ? 'id:'.$material->id : 'missing:'.($bomItem['material_id'] ?? $bomItem['material_code'] ?? json_encode($bomItem));
@@ -345,8 +350,6 @@ class MaterialAllocationService
     private function previewBom(array $bom, float $quantity): array
     {
         $preview = [];
-        // No material is taken for lines that refer to another product.
-        $bom = array_filter($bom, fn (array $item) => ($item['component_kind'] ?? 'material') !== 'product_type');
 
         // Bulk load materials referenced by the BOM to avoid N+1. The
         // preview is read-only, so we deliberately skip lockForUpdate
@@ -376,6 +379,10 @@ class MaterialAllocationService
             }
             if (! $material && ! empty($bomItem['material_code'])) {
                 $material = $materialsByCode->get($bomItem['material_code']);
+            }
+            // As in requirements().
+            if (! $material && $this->isForAnotherProduct($bomItem)) {
+                continue;
             }
             $requiredQty = $this->calculateRequiredQty($bomItem, $quantity);
             $available = $material?->available_quantity ?? 0;
@@ -886,6 +893,11 @@ class MaterialAllocationService
         }
         $material->decrement('reserved_quantity', $qty);
         \App\Sync\CollectionBroadcaster::flush($material); // decrement bypasses model events
+    }
+
+    private function isForAnotherProduct(array $bomItem): bool
+    {
+        return ($bomItem['component_kind'] ?? 'material') === 'product_type';
     }
 
     private function isStartItem(array $bomItem): bool

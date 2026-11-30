@@ -178,6 +178,34 @@ class PlannedMaterialTest extends TestCase
         $this->assertSame([$late->id], array_keys($this->shortages()));
     }
 
+    public function test_a_year_plan_keeps_its_last_week_in_december(): void
+    {
+        foreach (['2026-01-02 08:00:00', '2026-03-02 08:00:00'] as $now) {
+            Carbon::setTestNow($now);
+            $december = $this->order(60, ['week_number' => 52, 'production_year' => 2026]);
+            $summer = $this->order(60, ['due_date' => '2026-07-01']);
+
+            $this->assertSame([$december->id], array_keys($this->shortages()), $now);
+            WorkOrder::whereKey([$december->id, $summer->id])->delete();
+        }
+        // An overdue week 1 stays overdue.
+        Carbon::setTestNow('2026-01-05 08:00:00');
+        $this->order(60, ['week_number' => 1, 'production_year' => 2026]);
+        Carbon::setTestNow('2026-08-03 08:00:00');
+        $august = $this->order(60, ['due_date' => '2026-08-10']);
+        $this->assertSame([$august->id], array_keys($this->shortages()));
+    }
+
+    public function test_an_extra_segment_without_a_shift_is_in_the_orders_own(): void
+    {
+        DB::table('system_settings')->updateOrInsert(['key' => 'schedule_shifts_per_day'], ['value' => '3']);
+        $order = $this->order(60, ['due_date' => '2026-03-06', 'shift_number' => 3]);
+        $order->extraPlacements()->create(['line_id' => $this->line->id, 'due_date' => '2026-03-03', 'shift_number' => null]);
+        $this->order(60, ['due_date' => '2026-03-03', 'shift_number' => 2]);
+
+        $this->assertSame([$order->id], array_keys($this->shortages()));
+    }
+
     public function test_an_extra_segment_that_runs_earlier_places_the_order_earlier(): void
     {
         $late = $this->order(60, ['due_date' => '2026-03-20']);
@@ -249,6 +277,11 @@ class PlannedMaterialTest extends TestCase
         $this->assertSame([], $this->shortages());
         $this->assertEquals([$this->steel->id => 60], app(PlannedMaterialService::class)->claims());
         $this->assertEquals(100, app(MaterialAllocationService::class)->producible([$this->bomLine($this->steel), $sub])['quantity']);
+        // But when it names a material, starting a batch takes that one.
+        $named = Material::factory()->create(['code' => 'SUB-A', 'stock_quantity' => 30, 'reserved_quantity' => 0]);
+        $this->assertSame(['SUB-A'], array_column($this->shortages()[WorkOrder::sole()->id], 'material_code'));
+        $this->assertEquals(30, app(MaterialAllocationService::class)->producible([$this->bomLine($this->steel), $sub])['quantity']);
+        $named->forceDelete();
         // Nor is it listed as if there were enough of it.
         $this->assertSame(['STEEL'], array_column(app(MaterialAllocationService::class)->previewForWorkOrder(WorkOrder::sole()), 'material_code'));
     }
@@ -363,6 +396,18 @@ class PlannedMaterialTest extends TestCase
         $this->steel->update(['stock_quantity' => 1000]);
         $this->ask($product)->assertOk()
             ->assertJsonPath('data.quantity', 22)
+            ->assertJsonPath('data.limited_by.material_code', 'PAINT');
+    }
+
+    public function test_whole_pieces_do_not_hide_which_component_runs_out_first(): void
+    {
+        $paint = Material::factory()->create(['code' => 'PAINT', 'stock_quantity' => 101, 'reserved_quantity' => 0]);
+        $this->steel->update(['stock_quantity' => 109]);
+        $this->actingAs($this->user('Admin'));
+
+        // 10.9 and 10.1 pieces: ten of either, but the paint runs out first.
+        $this->ask($this->product([[$this->steel, 10], [$paint, 10]]))->assertOk()
+            ->assertJsonPath('data.quantity', 10)
             ->assertJsonPath('data.limited_by.material_code', 'PAINT');
     }
 

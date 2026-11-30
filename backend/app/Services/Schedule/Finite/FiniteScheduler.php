@@ -28,8 +28,9 @@ use Illuminate\Support\Collection;
  *  1. Orders are taken by priority (highest first), then priority score, then
  *     the earliest due date, then id — so the same data always yields the same
  *     plan.
- *  2. An order whose material the stock cannot cover is not placed at all; its
- *     operations are reported material-constrained. Stock is netted across the
+ *  2. An order whose material the stock cannot cover is not placed, apart from
+ *     a step that is already running; its other operations are reported
+ *     material-constrained. Stock is netted across the
  *     run in scheduling order, so two orders cannot both count on the same
  *     pallet; what orders outside the run have planned is left to them. No
  *     readiness date is invented — OpenMES does not know one.
@@ -117,8 +118,7 @@ class FiniteScheduler
      *     workforce: list<array{line_id: int, line_name: string, tracked: bool, assigned: ?int, respected: bool, single_holder_skills: list<array{skill_id: int, skill_name: ?string, holder_name: ?string}>}>,
      *     staffing: array{shifts: list<array<string, mixed>>, absences: list<array<string, mixed>>},
      *     inputs_fingerprint: string,
-     *     staffing_fingerprint: ?string,
-     *     material_digests: ?array<int, string>
+     *     staffing_fingerprint: ?string
      * }
      */
     public function schedule(SchedulingRequest $request): array
@@ -173,7 +173,9 @@ class FiniteScheduler
             foreach ($demands as $demand) {
                 $sequence++;
 
-                if ($blocked === ScheduledOperationStatus::InfeasibleMaterial) {
+                // A step that is running carries on, also when the order is short:
+                // left out, its workstation would look free.
+                if ($blocked === ScheduledOperationStatus::InfeasibleMaterial && ! $demand->isStarted()) {
                     $orderResults[] = $this->unplaced($order, $demand, $sequence, $blocked, [[
                         'code' => 'material',
                         'message' => __('Stock does not cover this order’s material requirements.'),
@@ -197,7 +199,7 @@ class FiniteScheduler
 
                         continue;
                     }
-                } elseif ($blocked !== null) {
+                } elseif ($blocked !== null && $blocked !== ScheduledOperationStatus::InfeasibleMaterial) {
                     $orderResults[] = $this->unplaced($order, $demand, $sequence, ScheduledOperationStatus::InfeasiblePredecessor, [
                         $this->predecessorReason($blocker),
                     ]);
@@ -210,7 +212,7 @@ class FiniteScheduler
 
                 if ($result['status']->isScheduled()) {
                     $earliest = max($earliest, ResourceCalendar::toMinutes($result['planned_end_at']));
-                } elseif ($blocked !== ScheduledOperationStatus::InfeasibleQuality) {
+                } elseif (! in_array($blocked, [ScheduledOperationStatus::InfeasibleMaterial, ScheduledOperationStatus::InfeasibleQuality], true)) {
                     $blocked = $result['status'];
                     $blocker = $result;
                 }
@@ -234,7 +236,6 @@ class FiniteScheduler
             'inputs_fingerprint' => $this->inputsFingerprint($orders->pluck('id')->all(), $request->start, $request->end),
             // A run that ignored people did not read them, so nothing there can make it stale.
             'staffing_fingerprint' => $request->respectWorkforce ? $this->staffingFingerprint($request->start, $request->end) : null,
-            'material_digests' => $request->respectMaterial ? $this->planned->outsideDigests($orders->modelKeys()) : null,
         ];
     }
 

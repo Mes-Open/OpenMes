@@ -62,7 +62,6 @@ class ScheduleSimulationService
                     'staffing' => $result['staffing'],
                     'inputs_fingerprint' => $result['inputs_fingerprint'],
                     'staffing_fingerprint' => $result['staffing_fingerprint'],
-                    'material_digests' => $result['material_digests'],
                 ],
                 'created_by_id' => $user->id,
             ]);
@@ -196,11 +195,16 @@ class ScheduleSimulationService
             && $inputs !== $this->scheduler->inputsFingerprint($operations->keys()->all(), $simulation->horizon_start, $simulation->horizon_end)) {
             return ['code' => 'inputs', 'message' => __('Planned work, shifts, maintenance or changeover rules changed after this schedule was generated. Generate it again.')];
         }
-        // …and the orders it left material to, if it did. Every order of the run
-        // is in the summary, also one with no operation left to place.
-        $material = $simulation->summary['material_digests'] ?? null;
-        if ($material !== null && $this->planned->outsideChanged($material, $fingerprints->keys()->all())) {
-            return ['code' => 'inputs', 'message' => __('Planned work, shifts, maintenance or changeover rules changed after this schedule was generated. Generate it again.')];
+        // …and what it placed must still have its material, if it counted any.
+        // Checked again rather than compared: stock and the orders around the
+        // run change all the time, and only coming up short matters.
+        if ($simulation->parameters['respect_material'] ?? true) {
+            $short = $this->shortSince($simulation);
+            if ($short->isNotEmpty()) {
+                return ['code' => 'material', 'message' => __('There is no longer enough material for :orders. Generate the schedule again.', [
+                    'orders' => $short->implode(', '),
+                ])];
+            }
         }
         // …and the people it counted, when it counted them. Drafts saved before
         // this digest existed, or that ignored people, carry none.
@@ -212,6 +216,24 @@ class ScheduleSimulationService
         }
 
         return null;
+    }
+
+    /**
+     * Orders the run had material for and no longer has. All of its orders take
+     * material in the order it scheduled them, also those with nothing left to
+     * place; they are all in its summary.
+     *
+     * @return \Illuminate\Support\Collection<int, string> order numbers
+     */
+    private function shortSince(ScheduleSimulation $simulation): \Illuminate\Support\Collection
+    {
+        $run = collect($simulation->summary['work_orders'] ?? []);
+        $sequence = $run->pluck('work_order_id')->flip();
+        $orders = WorkOrder::whereKey($sequence->keys())->get()->sortBy(fn (WorkOrder $order) => $sequence[$order->id])->values();
+
+        return $run->reject(fn (array $row) => $row['material_constrained'] ?? false)
+            ->whereIn('work_order_id', array_keys($this->planned->shortagesOfRun($orders)))
+            ->pluck('order_no');
     }
 
     public function discard(ScheduleSimulation $simulation): void
