@@ -303,7 +303,9 @@ class IssueService
      */
     public function checkAndUnblockWorkOrder(int $workOrderId): void
     {
-        // Deleted, or hidden from this person by a module: nothing to release.
+        // Deleted: nothing to release. A module can also hide orders from some
+        // people. It must then refuse to resolve an issue that still holds a
+        // hidden one, as only it knows who may change it.
         $workOrder = WorkOrder::find($workOrderId);
 
         // Only process if currently blocked

@@ -35,7 +35,9 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
   All of this is now left out until the order is finished, cancelled or rejected. If a
   finished order is reopened, only batches that end after that are left out. Usage booked without
   picking lots also stays off a warehouse total that a lot list rebuilds. So does usage
-  that had no warehouse to be booked at, for example with the Warehouses module off. A lot
+  that had no warehouse to be booked at, for example with the Warehouses module off, also
+  when a running batch used more than it was given. The query that checks stock in the
+  warehouse rollout guide counts the same. A lot
   that had run out can be picked again once the ERP reports more than was ever received.
   Send the ERP's figures as they are. A physical count has to include what open orders have used
   (see the warehouse rollout guide).

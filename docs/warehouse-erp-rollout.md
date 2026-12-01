@@ -198,31 +198,49 @@ Order matters: an item must exist before a lot or a balance can reference it.
    still open when the order was finished, all of its usage is left out, also what the
    release document already covered. Correct that in the ERP before the next sync.
 4. **Reconcile.** The global `stock_quantity` a material shows must equal the sum of
-   its per-warehouse totals, less what running batches have taken and not yet booked as
-   consumed (a warehouse balance only goes down when consumption is booked):
+   its per-warehouse totals, less what open orders have taken and not yet booked off a
+   warehouse. That is what running batches hold, and what finished ones used while there
+   was no warehouse to book it at (what the ERP already knows is not counted):
 
    ```bash
    docker compose exec -T postgres psql -U openmmes_user -d openmmes -c "
    SELECT m.code,
           m.stock_quantity AS global,
           COALESCE(ws.total, 0) AS warehouses,
-          COALESCE(held.unbooked, 0) AS held_by_batches
+          COALESCE(open.unbooked, 0) AS not_booked
      FROM materials m
      LEFT JOIN (SELECT material_id, SUM(quantity) AS total
                   FROM warehouse_stocks
                  WHERE material_lot_id IS NULL
                  GROUP BY material_id) ws ON ws.material_id = m.id
      LEFT JOIN (SELECT a.material_id,
-                       SUM(GREATEST(a.allocated_qty - a.location_deducted_qty, 0)) AS unbooked
+                       SUM(u.taken - a.location_deducted_qty) AS unbooked
                   FROM material_allocations a
+                 CROSS JOIN LATERAL (SELECT CASE WHEN a.status = 'consumed'
+                                                 THEN a.consumed_qty + a.scrap_qty
+                                                 ELSE GREATEST(a.allocated_qty, a.consumed_qty + a.scrap_qty)
+                                            END AS taken) u
                   JOIN batches b ON b.id = a.batch_id AND b.deleted_at IS NULL
-                   AND b.status NOT IN ('DONE', 'CANCELLED')
+                   AND b.status <> 'CANCELLED'
                   JOIN work_orders w ON w.id = b.work_order_id AND w.deleted_at IS NULL
                    AND w.status NOT IN ('DONE', 'REJECTED', 'CANCELLED')
-                 WHERE a.status = 'allocated'
-                 GROUP BY a.material_id) held ON held.material_id = m.id
+                 WHERE u.taken - a.location_deducted_qty >= 0.0005
+                   AND ((a.status = 'allocated' AND b.status <> 'DONE')
+                    OR (a.status = 'consumed'
+                        AND (w.completed_at >= a.consumed_at) IS NOT TRUE
+                        AND NOT EXISTS (
+                            SELECT 1
+                              FROM stock_documents d
+                              JOIN stock_document_lines l ON l.stock_document_id = d.id
+                               AND l.deleted_at IS NULL AND l.material_id = a.material_id
+                             WHERE d.deleted_at IS NULL AND d.type = 'material_issue'
+                               AND d.status <> 'cancelled'
+                               AND d.work_order_id = a.work_order_id
+                               AND d.created_at >= a.consumed_at
+                               AND (l.booked_at_source OR d.created_by_id IS NULL))))
+                 GROUP BY a.material_id) open ON open.material_id = m.id
     WHERE m.deleted_at IS NULL
-      AND ABS(m.stock_quantity - COALESCE(ws.total, 0) + COALESCE(held.unbooked, 0)) > 0.001;"
+      AND ABS(m.stock_quantity - COALESCE(ws.total, 0) + COALESCE(open.unbooked, 0)) > 0.001;"
    ```
 
    **Zero rows is the pass condition.** Any row means a balance was written by a path
