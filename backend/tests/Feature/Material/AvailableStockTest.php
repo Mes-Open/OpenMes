@@ -562,6 +562,23 @@ class AvailableStockTest extends TestCase
         $this->assertStock(available: 3, onHand: 3);
     }
 
+    public function test_using_more_than_was_taken_counts_without_a_warehouse_to_book_it_at(): void
+    {
+        $this->warehouse(6);
+        \App\Support\ModuleRegistry::save([]);
+        $batch = $this->take();
+        $this->allocations->recordConsumption(MaterialAllocation::where('batch_id', $batch->id)->sole(), 4, 1);
+
+        $this->erpBalance(6);
+        $this->assertEqualsWithDelta(1, $this->part->fresh()->available_quantity, 0.0001);
+
+        // Finishing the batch changes nothing about what it used.
+        $this->allocations->consumeForBatch($batch);
+        $batch->update(['status' => Batch::STATUS_DONE]);
+        $this->erpBalance(6);
+        $this->assertStock(available: 1, onHand: 1);
+    }
+
     public function test_a_lot_list_leaves_out_what_was_booked_without_picking_lots(): void
     {
         $lot = $this->lot();

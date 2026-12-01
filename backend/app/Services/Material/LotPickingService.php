@@ -97,8 +97,8 @@ class LotPickingService
         array $chosen,
     ): array {
         return DB::transaction(function () use ($allocation, $material, $requiredQty, $chosen) {
-            // Normalise + collapse duplicate lot lines (the unique index on
-            // (allocation, lot) forbids two rows for the same lot anyway).
+            // Normalise + collapse duplicate lot lines: each line is checked on
+            // its own against what its lot has.
             $lines = [];
             foreach ($chosen as $row) {
                 $lotId = (int) ($row['material_lot_id'] ?? 0);
@@ -267,11 +267,16 @@ class LotPickingService
 
             $caps = $picks->map(fn ($pick) => (float) $pick->picked_qty)->all();
             $unused = $picks->map(fn ($pick) => max(0.0, (float) $pick->picked_qty - (float) $pick->location_deducted_qty))->all();
-            $shares = Proportion::split($toReturn, array_sum($unused) > 0 ? $unused : $caps, $caps);
+            $shares = Proportion::split($toReturn, $unused, $caps);
+            // What was charged can be more than was used: it has one decimal
+            // less, and a correction may not have been booked. The rest goes
+            // back to the lots that still have room for it.
+            $room = $picks->map(fn ($pick, $index) => max(0.0, round($caps[$index] - $shares[$index], 4)))->all();
+            $rest = Proportion::split(round($toReturn - array_sum($shares), 4), $room, $room);
 
             foreach ($picks as $index => $pick) {
                 $pickedQty = $caps[$index];
-                $share = $shares[$index];
+                $share = round($shares[$index] + $rest[$index], 4);
 
                 if ($share <= 0) {
                     continue;
@@ -287,10 +292,11 @@ class LotPickingService
                     $returned[] = ['material_lot_id' => $pick->material_lot_id, 'qty' => $share, 'strategy' => $pick->picking_strategy];
                 }
 
-                if ($pickedQty - $share <= self::EPSILON) {
+                // One that was charged stays, so a correction still gives it back.
+                if ($pickedQty - $share <= self::EPSILON && (float) $pick->location_deducted_qty <= 0) {
                     $pick->delete();
                 } else {
-                    $pick->update(['picked_qty' => $pickedQty - $share]);
+                    $pick->update(['picked_qty' => max(0, round($pickedQty - $share, 4))]);
                 }
             }
 
@@ -341,17 +347,25 @@ class LotPickingService
         });
     }
 
-    /** Take more from a lot for an allocation that may already have a pick from it. */
+    /**
+     * Take more from a lot for an allocation that may already have a pick from
+     * it. A pick is charged to one warehouse: if the lot has moved since, what
+     * is taken now is a pick of its own.
+     */
     private function addToPick(MaterialAllocation $allocation, MaterialLot $lot, float $qty, string $strategy): float
     {
         if ($qty <= 0) {
             return 0.0;
         }
 
-        $pick = $allocation->lotPicks()->firstOrNew(
-            ['material_lot_id' => $lot->id],
-            ['tenant_id' => $allocation->tenant_id, 'picked_qty' => 0, 'picking_strategy' => $strategy],
-        );
+        $pick = $allocation->lotPicks()
+            ->when($lot->warehouse_id, fn ($picks) => $picks->where(fn ($here) => $here
+                ->whereNull('consumption_warehouse_id')->orWhere('consumption_warehouse_id', $lot->warehouse_id)))
+            ->orderBy('id')
+            ->firstOrNew(
+                ['material_lot_id' => $lot->id],
+                ['tenant_id' => $allocation->tenant_id, 'picked_qty' => 0, 'picking_strategy' => $strategy],
+            );
         $pick->picked_qty = (float) $pick->picked_qty + $qty;
         $pick->save();
 

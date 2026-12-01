@@ -156,11 +156,7 @@ class WorkOrderManagementController extends Controller
             'consumed_qty' => (float) $a->consumed_qty,
             'scrap_qty' => (float) $a->scrap_qty,
             'returned_qty' => (float) $a->returned_qty,
-            'lots' => $a->lotPicks->map(fn ($p) => [
-                'lot_id' => $p->material_lot_id,
-                'lot_number' => $p->lot?->lot_number,
-                'picked_qty' => (float) $p->picked_qty,
-            ])->values(),
+            'lots' => $a->pickedLots(),
         ])->values();
 
         // Change control (#182): the stop history with durations, and every change

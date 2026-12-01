@@ -3,7 +3,6 @@
 namespace App\Services\Erp;
 
 use App\Models\AdditionalCost;
-use App\Models\AllocationLotPick;
 use App\Models\BatchStep;
 use App\Models\MaterialAllocation;
 use App\Models\ScrapEntry;
@@ -124,10 +123,10 @@ class WorkOrderSettlementPresenter
                 'returned_qty' => (float) $a->returned_qty,
                 'status' => $a->status,
                 'consumed_at' => $a->consumed_at?->toIso8601String(),
-                'lots' => $a->lotPicks->map(fn (AllocationLotPick $pick) => [
-                    'lot_number' => $pick->lot?->lot_number,
-                    'quantity' => (float) $pick->picked_qty,
-                ])->values()->all(),
+                'lots' => $a->pickedLots()->map(fn (array $lot) => [
+                    'lot_number' => $lot['lot_number'],
+                    'quantity' => $lot['picked_qty'],
+                ])->all(),
             ])
             ->sortBy('material_code')
             ->values()

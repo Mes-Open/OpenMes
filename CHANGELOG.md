@@ -35,7 +35,9 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
   All of this is now left out until the order is finished, cancelled or rejected. If a
   finished order is reopened, only batches that end after that are left out. Usage booked without
   picking lots also stays off a warehouse total that a lot list rebuilds. So does usage
-  that had no warehouse to be booked at, for example with the Warehouses module off. A lot
+  that had no warehouse to be booked at, for example with the Warehouses module off, also
+  when a running batch used more than it was given. The query that checks stock in the
+  warehouse rollout guide counts the same. A lot
   that had run out can be picked again once the ERP reports more than was ever received.
   Send the ERP's figures as they are. A physical count has to include what open orders have used
   (see the warehouse rollout guide).
@@ -77,9 +79,11 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
   - A cancelled or rejected order has to be reopened before it can be finished. In transfer
     flow, what a cancelled batch has passed on no longer counts as produced, also in the
     receipt of a semi-finished part, and an order that waited only for that batch is
-    finished. Usage beyond what was picked is traced to the lot it was booked to.
-  - A step that a machine message finishes passes its pieces on. No machine message
-    finishes a step of a cancelled or rejected order.
+    finished. A reopened one is finished only if another batch has ended
+    since. Usage beyond what was picked is traced to the lot it was booked to.
+  - A step that a machine message finishes passes its pieces on. If the count of its last
+    piece comes after that, it is not added again. No machine message finishes a step of a
+    cancelled or rejected order.
   - Usage can no longer be recorded on material that has just been settled.
   - Orders and batches cancelled before this version are not changed.
 - **What a finished batch didn't use goes back to its lots.** It went back to stock only,
@@ -92,7 +96,8 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
   booked was worked out from the picked quantities, so returning part of an allocation
   moved later bookings, corrections and ERP lot figures to the wrong lot and warehouse. It
   is now kept for each picked lot, and lots that have been used are no longer handed back
-  as unused. Existing bookings are shared out as before.
+  as unused. Existing bookings are shared out as before. If a lot moves to another
+  warehouse before its order is reopened, what is picked again is booked there.
 
 ## [0.30.0] - 2026-11-30
 

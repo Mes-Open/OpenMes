@@ -65,8 +65,9 @@ class MaterialStockReconciler
     /**
      * The warehouse total less what open orders have taken and not booked: by
      * running batches, or by finished ones that had no warehouse to book it at.
-     * Using more than was taken lowers the warehouse total by the excess as
-     * well; there is nothing left to leave out then, so it never goes below 0.
+     * Using more than was given counts too, unless it is already booked, and so
+     * off the warehouse total. A correction made while the Warehouses module is
+     * off leaves more booked than taken, so this never goes below 0.
      *
      * One statement on purpose. Booking consumption changes a balance and the
      * allocation together, without locking the material: read one after the
@@ -74,7 +75,9 @@ class MaterialStockReconciler
      */
     private function stockFromWarehouses(int $materialId): float
     {
-        $taken = "(CASE WHEN status = '".MaterialAllocation::STATUS_CONSUMED."' THEN consumed_qty + scrap_qty ELSE allocated_qty END)";
+        // MaterialAllocation::takenQuantity(), in SQL.
+        $taken = "(CASE WHEN status = '".MaterialAllocation::STATUS_CONSUMED."' OR consumed_qty + scrap_qty > allocated_qty"
+            .' THEN consumed_qty + scrap_qty ELSE allocated_qty END)';
         $sums = Material::whereKey($materialId)
             // Bulk rows only: lot rows are a breakdown of the same stock.
             ->selectSub(WarehouseStock::where('material_id', $materialId)->whereNull('material_lot_id')
