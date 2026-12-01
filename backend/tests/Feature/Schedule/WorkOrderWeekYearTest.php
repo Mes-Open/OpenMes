@@ -5,10 +5,12 @@ namespace Tests\Feature\Schedule;
 use App\Import\Importers\WorkOrderImporter;
 use App\Models\CsvImport;
 use App\Models\Line;
+use App\Models\Material;
 use App\Models\ScheduleChangeLog;
 use App\Models\User;
 use App\Models\WorkOrder;
 use App\Services\Schedule\CapacityService;
+use App\Services\Schedule\PlannedMaterialService;
 use App\Services\Schedule\SchedulePlannerService;
 use App\Support\IsoWeek;
 use Carbon\Carbon;
@@ -316,90 +318,107 @@ class WorkOrderWeekYearTest extends TestCase
     public static function savedBefore(): array
     {
         return [
-            // week, year, created, updated, imported on, ISO year
-            'week 1, entered in December' => [1, 2026, '2026-12-28', '2027-01-20', null, 2027],
-            'week 1, entered when it had begun in December' => [1, 2025, '2025-12-30', '2025-12-30', null, 2026],
-            'week 2, entered in December' => [2, 2026, '2026-12-28', '2026-12-28', null, 2027],
-            'week 1, overdue since January' => [1, 2026, '2025-12-15', '2026-11-30', null, 2026],
-            'the same, with another import since' => [1, 2026, '2025-12-15', '2026-12-30', '2026-12-20', 2026],
-            'an older order moved to week 1 in December' => [1, 2026, '2026-03-02', '2026-12-20', '2026-12-20', 2027],
-            'the same without a run that says so' => [1, 2026, '2026-03-02', '2026-12-20', null, 2026],
-            'entered a little late' => [9, 2026, '2026-03-20', '2026-03-20', null, 2026],
-            'week 1 of next year, as it should be' => [1, 2027, '2026-12-28', '2026-12-28', null, 2027],
-            'week 52, entered on 1 January' => [52, 2022, '2022-01-01', '2022-02-01', null, 2021],
-            'an older order moved to week 52 on 1 January' => [52, 2022, '2021-10-01', '2022-01-01', '2022-01-01', 2021],
-            'week 53, entered on 1 January' => [53, 2027, '2027-01-01', '2027-01-01', null, 2026],
-            'a week 53 the year does not have' => [53, 2027, '2026-10-01', '2026-10-01', null, 2026],
-            'a week 53 the year has' => [53, 2026, '2026-01-02', '2026-01-02', null, 2026],
-            'a year plan entered in the first days' => [52, 2026, '2026-01-02', '2026-01-02', null, 2026],
-            'a year plan entered before its year' => [52, 2026, '2025-12-01', '2025-12-01', null, 2026],
-            'no year' => [2, null, '2026-12-28', '2026-12-28', null, 2027],
-            'no year, moved later' => [2, null, '2026-03-02', '2026-12-28', '2026-12-28', 2027],
+            // week, year, created, ISO year
+            'week 1, entered in December' => [1, 2026, '2026-12-28', 2027],
+            'week 1, entered when it had begun in December' => [1, 2025, '2025-12-30', 2026],
+            'week 2, entered in December' => [2, 2026, '2026-12-28', 2027],
+            'week 1, overdue since January' => [1, 2026, '2025-12-15', 2026],
+            'week 1, overdue and entered late' => [1, 2026, '2026-03-02', 2026],
+            'week 1 of next year, as it should be' => [1, 2027, '2026-12-28', 2027],
+            'week 52, entered on 1 January' => [52, 2022, '2022-01-01', 2021],
+            'week 53, entered on 1 January' => [53, 2027, '2027-01-01', 2026],
+            'a week 53 the year does not have' => [53, 2027, '2026-10-01', 2026],
+            'a week 53 no year around it has' => [53, 2029, '2029-01-10', 2029],
+            'a week 53 the year has' => [53, 2026, '2026-01-02', 2026],
+            'a year plan entered in the first days' => [52, 2026, '2026-01-02', 2026],
+            'a year plan entered before its year' => [52, 2026, '2025-12-01', 2026],
+            'no year' => [2, null, '2026-12-28', 2027],
         ];
     }
 
     #[DataProvider('savedBefore')]
-    public function test_the_migration_puts_saved_years_right_by_when_they_were_entered(int $week, ?int $year, string $created, string $updated, ?string $imported, int $isoYear): void
+    public function test_the_migration_puts_saved_years_right_by_when_the_order_was_created(int $week, ?int $year, string $created, int $isoYear): void
     {
         Carbon::setTestNow('2027-06-01 08:00:00'); // When it runs makes no difference.
         $order = $this->order(['week_number' => $week, 'production_year' => $year]);
-        DB::table('work_orders')->where('id', $order->id)->update(['created_at' => "{$created} 07:00:00", 'updated_at' => "{$updated} 12:00:00"]);
-        if ($imported) {
-            $this->importRun($imported, array_filter(['import_week' => (string) $week, 'production_year' => (string) $year]));
-        }
-        // Runs that say nothing about this order.
-        $this->importRun($updated, ['import_week' => '30', 'production_year' => '2026']);
-        $this->importRun($updated, ['strategy' => 'update_or_create']);
+        $month = $this->order(['month_number' => 1, 'production_year' => 2020]);
+        DB::table('work_orders')->update(['created_at' => "{$created} 07:00:00", 'updated_at' => '2027-01-20 12:00:00']);
 
-        (require database_path('migrations/2026_12_01_100000_save_the_iso_year_of_work_order_weeks.php'))->up();
+        $this->migrate();
 
         $saved = DB::table('work_orders')->find($order->id);
         $this->assertSame($isoYear, (int) $saved->production_year);
-        $this->assertSame("{$updated} 12:00:00", $saved->updated_at);
+        $this->assertSame('2027-01-20 12:00:00', $saved->updated_at);
+        $this->assertSame(2020, $month->fresh()->production_year);
+
+        $this->migrate(); // Running it again changes nothing.
+        $this->assertSame($isoYear, $order->fresh()->production_year);
     }
 
-    public function test_the_migration_counts_a_run_that_was_interrupted(): void
+    public function test_the_migration_leaves_an_overdue_order_alone_whatever_else_was_imported_or_undone(): void
     {
+        Carbon::setTestNow('2026-12-20 08:00:00');
         $order = $this->order(['week_number' => 1, 'production_year' => 2026]);
-        DB::table('work_orders')->update(['created_at' => '2026-03-02 07:00:00', 'updated_at' => '2026-12-20 12:00:00']);
-        $this->importRun('2026-12-20', ['import_week' => '1', 'production_year' => '2026'], ['updated_rows' => 0, 'status' => CsvImport::STATUS_FAILED]);
+        DB::table('work_orders')->update(['created_at' => '2026-03-02 07:00:00']);
 
-        (require database_path('migrations/2026_12_01_100000_save_the_iso_year_of_work_order_weeks.php'))->up();
+        // Other orders go to week 1 with the same year filled in, while this
+        // one is edited, dragged to a day and back.
+        CsvImport::create([
+            'user_id' => $this->admin->id, 'entity' => 'work_orders', 'filename' => 'orders.csv',
+            'import_strategy' => 'update_or_create', 'updated_rows' => 1, 'status' => CsvImport::STATUS_COMPLETED,
+            'options' => ['options' => ['import_week' => '1', 'production_year' => '2026']],
+        ]);
+        $order->update(['planned_qty' => 7]);
+        $this->actingAs($this->admin)->putJson("/admin/schedule/{$order->id}", ['week_number' => '', 'due_date' => '2026-12-22'])->assertOk();
+        $this->postJson('/admin/schedule/changes/'.ScheduleChangeLog::sole()->id.'/undo')->assertOk();
 
-        $this->assertSame(2027, $order->fresh()->production_year);
+        $this->migrate();
+
+        $this->assertSame([1, 2026], [$order->fresh()->week_number, $order->fresh()->production_year]);
     }
 
-    public static function runsThatChangedNothing(): array
+    private function migrate(): void
+    {
+        (require database_path('migrations/2026_12_01_100000_save_the_iso_year_of_work_order_weeks.php'))->up();
+    }
+
+    public static function lastWeeks(): array
     {
         return [
-            'a trial run' => [['dry_run' => true]],
-            'one that skipped orders that were there' => [['import_strategy' => 'skip_existing']],
-            'one that refused them' => [['import_strategy' => 'error_on_duplicate']],
-            'one that only added orders' => [['updated_rows' => 0]],
+            // today, year, Monday of its week 53
+            'a year that has it' => ['2029-06-01', 2026, '2026-12-28'],
+            'a year that does not' => ['2026-06-01', 2027, null],
+            'no year, and one nearby has it' => ['2027-06-01', null, '2026-12-28'],
+            'no year, and none nearby has it' => ['2029-06-01', null, null],
         ];
     }
 
-    #[DataProvider('runsThatChangedNothing')]
-    public function test_the_migration_ignores_runs_that_changed_no_order_and_orders_without_a_week(array $run): void
+    #[DataProvider('lastWeeks')]
+    public function test_a_week_that_does_not_exist_is_in_the_backlog_and_not_on_the_board(string $today, ?int $year, ?string $monday): void
     {
-        $month = $this->order(['month_number' => 1, 'production_year' => 2026]);
-        $order = $this->order(['week_number' => 1, 'production_year' => 2026]);
-        DB::table('work_orders')->update(['created_at' => '2026-03-02 07:00:00', 'updated_at' => '2026-12-20 12:00:00']);
-        $this->importRun('2026-12-20', ['import_week' => '1', 'production_year' => '2026'], $run);
+        Carbon::setTestNow("{$today} 08:00:00");
+        $order = $this->order(['week_number' => 53, 'production_year' => $year, 'process_snapshot' => ['bom' => [
+            ['material_id' => Material::factory()->create(['stock_quantity' => 1000])->id, 'quantity_per_unit' => 1],
+        ]]]);
+        $planner = app(SchedulePlannerService::class);
 
-        (require database_path('migrations/2026_12_01_100000_save_the_iso_year_of_work_order_weeks.php'))->up();
+        $this->assertSame($monday, $order->weekStart()?->toDateString());
+        $this->assertSame($monday, $planner->flattenOrder($order)['week_start']);
+        $this->assertSame($monday === null, WorkOrder::plannerBacklog()->whereKey($order->id)->exists());
+        $this->assertSame($monday === null, WorkOrder::withoutWeek()->whereKey($order->id)->exists());
+        $this->assertSame($monday !== null, WorkOrder::whereNot(fn ($week) => $week->withoutWeek())->whereKey($order->id)->exists());
+        // Only a planned order takes material.
+        $this->assertCount($monday === null ? 0 : 1, app(PlannedMaterialService::class)->claims());
+        // Where an unchecked date would land: the first week of the next year.
+        foreach (array_filter([$monday, '2027-12-27', '2028-01-03', '2029-12-31', '2030-01-07']) as $week) {
+            $this->assertSame($week === $monday ? [$order->id] : [], $this->onBoard($week, 'weekly'));
+        }
 
-        $this->assertSame([2026, 2026], [$month->fresh()->production_year, $order->fresh()->production_year]);
-    }
-
-    private function importRun(string $date, array $options, array $attributes = []): void
-    {
-        $run = CsvImport::create($attributes + [
-            'user_id' => $this->admin->id, 'entity' => 'work_orders', 'filename' => 'orders.csv',
-            'import_strategy' => 'update_or_create', 'updated_rows' => 1, 'status' => CsvImport::STATUS_COMPLETED,
-            'options' => ['token' => 'x', 'mapping' => [], 'options' => $options],
-        ]);
-        DB::table('csv_imports')->where('id', $run->id)->update(['created_at' => "{$date} 10:00:00"]);
+        // A date places it, running keeps its material, and neither needs the week.
+        $order->update(['due_date' => $today]);
+        $this->assertFalse(WorkOrder::plannerBacklog()->whereKey($order->id)->exists());
+        $order->update(['due_date' => null, 'status' => WorkOrder::STATUS_IN_PROGRESS]);
+        $this->assertCount(1, app(PlannedMaterialService::class)->claims());
     }
 
     public function test_which_years_have_a_week_53(): void

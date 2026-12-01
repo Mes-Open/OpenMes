@@ -793,17 +793,32 @@ class WorkOrder extends Model
     /**
      * The Monday of the week the order is planned for. With a week number,
      * `production_year` is the ISO year the week belongs to. Without a year it
-     * is the week nearest to today.
+     * is the week nearest to today. Null when there is no such week: only some
+     * years have a week 53. Such an order is in the backlog.
      */
     public function weekStart(): ?Carbon
     {
-        if (! $this->week_number) {
-            return null;
-        }
+        $week = (int) $this->week_number;
+        $year = (int) ($this->production_year ?: IsoWeek::nearestYear($week, now()));
 
-        $year = $this->production_year ?: IsoWeek::nearestYear((int) $this->week_number, now());
+        return $week && $year && IsoWeek::exists($year, $week) ? IsoWeek::monday($year, $week) : null;
+    }
 
-        return IsoWeek::monday((int) ($year ?? now()->isoWeekYear), (int) $this->week_number);
+    /**
+     * Scope to orders without a week, or with one that does not exist, as
+     * {@see weekStart()} reads it. Never unknown to SQL, so it can be negated.
+     */
+    public function scopeWithoutWeek($query)
+    {
+        return $query->where(fn ($query) => $query
+            ->whereNull('week_number')
+            ->orWhere(fn ($last) => $last
+                ->where('week_number', 53)
+                ->where(fn ($year) => $year
+                    ->where(fn ($saved) => $saved
+                        ->whereNotNull('production_year')
+                        ->whereNotIn('production_year', IsoWeek::yearsWithWeek53()))
+                    ->when(IsoWeek::nearestYear(53, now()) === null, fn ($year) => $year->orWhereNull('production_year')))));
     }
 
     /**
@@ -827,7 +842,7 @@ class WorkOrder extends Model
     /**
      * The production planner's backlog — the one definition of it: active
      * orders with no line, or with nothing that places them in time (no due
-     * date, week number or planned start). The planner board and the
+     * date, planned start or week that exists). The planner board and the
      * dashboard's "Orders not scheduled" tile both read it, so they agree.
      */
     public function scopePlannerBacklog($query)
@@ -836,7 +851,7 @@ class WorkOrder extends Model
             ->where(function ($q) {
                 $q->whereNull('line_id')
                     ->orWhere(function ($q2) {
-                        $q2->whereNull('due_date')->whereNull('week_number')->whereNull('planned_start_at');
+                        $q2->whereNull('due_date')->withoutWeek()->whereNull('planned_start_at');
                     });
             });
     }

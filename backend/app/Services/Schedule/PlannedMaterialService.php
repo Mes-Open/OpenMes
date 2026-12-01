@@ -124,7 +124,7 @@ class PlannedMaterialService
                     ->whereIn('line_id', $lineIds)
                     ->where(fn ($date) => $date
                         ->whereNotNull('due_date')
-                        ->orWhereNotNull('week_number')
+                        ->orWhereNot(fn ($week) => $week->withoutWeek())
                         ->orWhereNotNull('planned_start_at'))))
             ->get([
                 'id', 'status', 'status_before_block', 'line_id', 'planned_qty', 'produced_qty', 'priority', 'priority_score',
@@ -195,8 +195,7 @@ class PlannedMaterialService
             ! in_array($order->line_id, $lineIds) => PHP_INT_MAX,
             $order->planned_start_at !== null && (! $order->shift_number || BoardCells::isExactPlan($order)) => ResourceCalendar::toMinutes($order->planned_start_at),
             $date !== null => $this->cellStart($date->toDateString(), $order->shift_number, $columns),
-            $order->week_number !== null => ResourceCalendar::toMinutes($order->weekStart()),
-            default => PHP_INT_MAX,
+            default => ($week = $order->weekStart()) !== null ? ResourceCalendar::toMinutes($week) : PHP_INT_MAX,
         };
 
         // Most orders have none, and there can be thousands of orders.

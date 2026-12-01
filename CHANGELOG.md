@@ -28,7 +28,9 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
   lines for another product no longer count as missing material. The shortage tooltip shows
   what orders ahead take. Backlog orders now show shortages as well, each checked against
   what the plan leaves. Starting a batch is still checked against current stock only. With
-  5,000 open orders, working this out adds about a second to the board.
+  5,000 open orders, working this out adds about a second to the board. When orders keep
+  changing, the board now refreshes at most once every 5 seconds. The first change still
+  shows at once.
 - **Automatic scheduling leaves planned orders their material.** A run now also leaves out
   the material of orders it doesn't schedule that are in progress or have a planned start.
   It used to count only the orders in the run, so new orders could be planned with material
@@ -45,8 +47,9 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
   week, as the year is then the month's. The planner, the material check and line load all
   use the saved year. The planner board used to show an order in that week of every year,
   and the month view left out its last week when that was only partly in view. A migration
-  corrects the years of existing orders by when their week was entered, as far as their
-  dates and the import history show it.
+  corrects the years of existing orders that don't fit when the order was created. Others
+  stay as they were. An order in a week that doesn't exist is now in the backlog: it used
+  to be on no board.
 
 ### Fixed
 

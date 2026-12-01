@@ -24,6 +24,12 @@ final class IsoWeek
         return $week >= 1 && $week <= Carbon::create($year, 12, 28)->isoWeek();
     }
 
+    /** @return list<int> the years that can be entered and have a week 53 */
+    public static function yearsWithWeek53(): array
+    {
+        return array_values(array_filter(range(2000, 2100), fn (int $year) => self::exists($year, 53)));
+    }
+
     /**
      * The year in which this week is closest to a date. Null when it is a
      * week 53 and none of the years around the date has one.
