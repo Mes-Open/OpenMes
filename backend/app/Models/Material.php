@@ -213,8 +213,8 @@ class Material extends Model
     }
 
     /**
-     * What one of a product's processes produces. A product with such a
-     * material is a semi-finished part, and is received into stock as it.
+     * What a product's processes produce. Not only semi-finished parts have
+     * one: it can also be there to trace the lots of a finished product.
      */
     public function scopeProducedByProduct(Builder $query, int $productTypeId): Builder
     {

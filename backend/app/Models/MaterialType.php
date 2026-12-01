@@ -10,6 +10,9 @@ class MaterialType extends Model
 {
     use HasFactory;
 
+    /** Code of the type MaterialTypesSeeder adds for semi-finished products. */
+    public const SEMI_FINISHED = 'semi_finished';
+
     protected $fillable = [
         'code',
         'name',

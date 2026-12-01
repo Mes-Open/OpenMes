@@ -125,17 +125,18 @@ class ProductType extends Model
     }
 
     /**
-     * What makes this product a semi-finished part, or null when it isn't one:
-     * it is kept in stock as a material one of its processes produces, or an
-     * active BOM of another product has it as a part.
+     * What makes this product a semi-finished part, or null when it isn't one.
+     * It is one when another product is made with it, as itself or as a material
+     * its processes produce, or when such a material is a semi-finished one. A
+     * produced material alone doesn't make it one: a product for sale can have
+     * one too, to trace its lots.
      *
-     * @return array{materials: list<array{code: string, name: string}>, used_in: list<string>}|null
-     *                                                                                               the materials, and the products either way goes into
+     * @return array{materials: list<array{code: string, name: string}>, used_in: list<array{code: string|null, name: string}>}|null
      */
     public function semiFinishedUse(): ?array
     {
-        $materials = Material::producedByProduct($this->id)->orderBy('code')->get(['id', 'code', 'name']);
-        $usedIn = static::query()
+        $materials = Material::producedByProduct($this->id)->with('materialType:id,code')->orderBy('code')->get();
+        $usedIn = static::active()
             ->whereKeyNot($this->id)
             ->whereHas('processTemplates', fn ($template) => $template
                 ->where('is_active', true)
@@ -143,15 +144,16 @@ class ProductType extends Model
                     ->where('product_type_id', $this->id)
                     ->orWhereIn('material_id', $materials->modelKeys()))))
             ->orderBy('name')
-            ->pluck('name');
+            ->orderBy('code')
+            ->get();
 
-        if ($materials->isEmpty() && $usedIn->isEmpty()) {
+        if ($usedIn->isEmpty() && ! $materials->contains(fn (Material $material) => $material->materialType?->code === MaterialType::SEMI_FINISHED)) {
             return null;
         }
 
         return [
             'materials' => $materials->map->only('code', 'name')->all(),
-            'used_in' => $usedIn->all(),
+            'used_in' => $usedIn->map->only('code', 'name')->all(),
         ];
     }
 

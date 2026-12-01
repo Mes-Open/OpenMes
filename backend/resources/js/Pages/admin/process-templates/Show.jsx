@@ -24,15 +24,18 @@ function Icon({ d, className = 'w-5 h-5' }) {
     );
 }
 
-/** Why the product is a semi-finished part: what it is in stock as, and what it goes into. */
+/** Why the product is a semi-finished part: the materials it makes, and what it goes into. */
 function semiFinishedText({ materials, used_in: usedIn }) {
     const SHOWN = 3;
-    const list = (names) => (names.length > SHOWN
-        ? __(':names and :count more', { names: names.slice(0, SHOWN).join(', '), count: names.length - SHOWN })
-        : names.join(', '));
+    const list = (items) => {
+        const names = items.map(({ code, name }) => [code, name].filter(Boolean).join(' '));
+        return names.length > SHOWN
+            ? __(':names and :count more', { names: names.slice(0, SHOWN).join(', '), count: names.length - SHOWN })
+            : names.join(', ');
+    };
 
     return [
-        materials.length > 0 && __('Kept in stock as: :materials.', { materials: list(materials.map((m) => `${m.code} ${m.name}`)) }),
+        materials.length > 0 && __('Makes material: :materials.', { materials: list(materials) }),
         usedIn.length > 0 && __('Goes into: :products.', { products: list(usedIn) }),
     ].filter(Boolean).join(' ');
 }

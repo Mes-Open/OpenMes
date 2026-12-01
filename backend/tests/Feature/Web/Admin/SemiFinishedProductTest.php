@@ -4,6 +4,7 @@ namespace Tests\Feature\Web\Admin;
 
 use App\Models\BomItem;
 use App\Models\Material;
+use App\Models\MaterialType;
 use App\Models\ProcessTemplate;
 use App\Models\ProductType;
 use App\Models\User;
@@ -15,8 +16,8 @@ use Inertia\Testing\AssertableInertia as Assert;
 use Tests\TestCase;
 
 /**
- * The process template page says when its product is a semi-finished part: one
- * of its processes produces a material, or another product's BOM has it.
+ * The process template page says when its product is a semi-finished part: it
+ * is part of another product, or makes a semi-finished material.
  */
 class SemiFinishedProductTest extends TestCase
 {
@@ -36,7 +37,7 @@ class SemiFinishedProductTest extends TestCase
     private function usedIn(string $product, array $line, array $template = []): ProcessTemplate
     {
         $template = ProcessTemplate::factory()->create($template + [
-            'product_type_id' => ProductType::factory()->create(['name' => $product])->id, 'is_active' => true, 'version' => 1,
+            'product_type_id' => ProductType::factory()->create(['name' => $product, 'is_active' => true])->id, 'is_active' => true, 'version' => 1,
         ]);
         BomItem::factory()->create($line + ['process_template_id' => $template->id]);
 
@@ -55,20 +56,42 @@ class SemiFinishedProductTest extends TestCase
         ]);
     }
 
-    public function test_a_product_for_sale_is_not_a_semi_finished_part(): void
+    /** @return array{0: list<string>, 1: list<string>}|null codes of its materials, names of the products it goes into */
+    private function semiFinished(): ?array
     {
-        // Bought, made by another product's process, or only an ordinary component.
-        $this->usedIn('Pump', ['material_id' => $this->produced('BOUGHT', ['is_manufactured' => false])->id]);
-        $other = ProcessTemplate::factory()->create(['product_type_id' => ProductType::factory()->create()->id]);
-        $this->usedIn('Gearbox', ['material_id' => $this->produced('OTHER', ['producing_process_template_id' => $other->id])->id]);
+        $use = $this->motor->semiFinishedUse();
 
-        $this->assertNull($this->motor->semiFinishedUse());
+        return $use === null ? null : [array_column($use['materials'], 'code'), array_column($use['used_in'], 'name')];
     }
 
-    public function test_a_part_kept_in_stock_shows_its_materials_and_where_they_go(): void
+    private function type(string $code): array
     {
-        $material = $this->produced('MOTOR-M');
-        $this->assertEquals(
+        return ['material_type_id' => MaterialType::firstOrCreate(['code' => $code], ['name' => $code])->id];
+    }
+
+    public function test_a_product_for_sale_is_not_a_semi_finished_part(): void
+    {
+        $this->assertNull($this->semiFinished());
+
+        // Its lots are traced by a material no other product is made with.
+        $material = $this->produced('FG-MOTOR', $this->type('finished_good'));
+        $this->assertNull($this->semiFinished());
+
+        // Not made here, or made by another product's process.
+        $this->usedIn('Pump', ['material_id' => $this->produced('BOUGHT', ['is_manufactured' => false] + $this->type(MaterialType::SEMI_FINISHED))->id]);
+        $other = ProcessTemplate::factory()->create(['product_type_id' => ProductType::factory()->create()->id]);
+        $this->usedIn('Gearbox', ['material_id' => $this->produced('OTHER', ['producing_process_template_id' => $other->id] + $this->type(MaterialType::SEMI_FINISHED))->id]);
+        $this->assertNull($this->semiFinished());
+
+        // A product for sale that also goes into another one, such as a kit, is one.
+        $this->usedIn('Repair kit', ['material_id' => $material->id]);
+        $this->assertSame([['FG-MOTOR'], ['Repair kit']], $this->semiFinished());
+    }
+
+    public function test_a_semi_finished_material_makes_it_one_before_it_goes_into_anything(): void
+    {
+        $material = $this->produced('MOTOR-M', $this->type(MaterialType::SEMI_FINISHED));
+        $this->assertSame(
             ['materials' => [['code' => 'MOTOR-M', 'name' => 'Name of MOTOR-M']], 'used_in' => []],
             $this->motor->semiFinishedUse(),
         );
@@ -77,29 +100,40 @@ class SemiFinishedProductTest extends TestCase
         $second = ProcessTemplate::factory()->create(['product_type_id' => $this->motor->id, 'is_active' => false, 'version' => 2]);
         $this->produced('MOTOR-B', ['producing_process_template_id' => $second->id]);
         $this->usedIn('Pump', ['material_id' => $material->id]);
-        $pump = $this->usedIn('Fan', ['material_id' => $material->id]);
-        BomItem::factory()->create($this->asPart() + ['process_template_id' => $pump->id]);
+        $fan = $this->usedIn('Fan', ['material_id' => $material->id]);
+        BomItem::factory()->create($this->asPart() + ['process_template_id' => $fan->id]);
+        $this->assertSame([['MOTOR-B', 'MOTOR-M'], ['Fan', 'Pump']], $this->semiFinished());
 
-        $use = $this->motor->semiFinishedUse();
-        $this->assertSame(['MOTOR-B', 'MOTOR-M'], array_column($use['materials'], 'code'));
-        $this->assertSame(['Fan', 'Pump'], $use['used_in']);
-
-        // The rule receipts of finished orders go by.
-        Material::firstWhere('code', 'MOTOR-B')->delete();
-        $order = WorkOrder::factory()->create(['product_type_id' => $this->motor->id]);
-        $this->assertTrue(app(WorkOrderStockDocumentService::class)->semiFinishedMaterial($order)->is($material));
+        $material->delete();
+        $this->assertSame([['MOTOR-B'], ['Fan']], $this->semiFinished());
     }
 
-    public function test_a_part_of_another_products_active_bom_counts_and_the_rest_does_not(): void
+    public function test_receipts_of_finished_orders_find_the_same_materials(): void
     {
+        $receipts = app(WorkOrderStockDocumentService::class);
+        $order = WorkOrder::factory()->create(['product_type_id' => $this->motor->id]);
+        $this->assertNull($receipts->semiFinishedMaterial($order));
+
+        $material = $this->produced('MOTOR-M');
+        $this->assertTrue($receipts->semiFinishedMaterial($order)->is($material));
+
+        // With two, it can't tell which: the order is received as a product.
+        $this->produced('MOTOR-B');
+        $this->assertNull($receipts->semiFinishedMaterial($order));
+    }
+
+    public function test_only_an_active_bom_of_an_active_product_counts(): void
+    {
+        $product = fn (ProcessTemplate $template) => ProductType::find($template->product_type_id);
         $this->usedIn('Inactive process', $this->asPart(), ['is_active' => false]);
         $this->usedIn('Deleted process', $this->asPart())->delete();
-        ProductType::find($this->usedIn('Deleted product', $this->asPart())->product_type_id)->delete();
+        $product($this->usedIn('Deleted product', $this->asPart()))->delete();
+        $product($this->usedIn('Inactive product', $this->asPart()))->update(['is_active' => false]);
         BomItem::factory()->create($this->asPart() + ['process_template_id' => $this->process->id]);
-        $this->assertNull($this->motor->semiFinishedUse());
+        $this->assertNull($this->semiFinished());
 
         $this->usedIn('Pump', $this->asPart());
-        $this->assertSame(['materials' => [], 'used_in' => ['Pump']], $this->motor->semiFinishedUse());
+        $this->assertSame([[], ['Pump']], $this->semiFinished());
     }
 
     public function test_the_process_template_page_says_so(): void
@@ -115,6 +149,6 @@ class SemiFinishedProductTest extends TestCase
         $this->usedIn('Pump', ['material_id' => $this->produced('MOTOR-M')->id]);
         $page()->assertInertia(fn (Assert $inertia) => $inertia
             ->where('semiFinished.materials.0.code', 'MOTOR-M')
-            ->where('semiFinished.used_in', ['Pump']));
+            ->where('semiFinished.used_in.0.name', 'Pump'));
     }
 }

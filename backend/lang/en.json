@@ -3522,7 +3522,7 @@
     "You need the Admin role": "You need the Admin role",
     "You'll only see work orders for the line you select. You can switch later from the menu.": "You'll only see work orders for the line you select. You can switch later from the menu.",
     "Your account requires an authentication code at login.": "Your account requires an authentication code at login.",
-    "Kept in stock as: :materials.": "Kept in stock as: :materials.",
+    "Makes material: :materials.": "Makes material: :materials.",
     "Goes into: :products.": "Goes into: :products.",
     ":names and :count more": ":names and :count more",
     "semi-finished": "semi-finished",

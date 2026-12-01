@@ -1609,7 +1609,7 @@
     "Action Required:": "Wymagana akcja:",
     "Shift created.": "Zmiana utworzona.",
     "ASSIGNMENT": "PRZYPISANIE",
-    "Kept in stock as: :materials.": "Na stanie jako: :materials.",
+    "Makes material: :materials.": "Wytwarza materiał: :materials.",
     "Goes into: :products.": "Używany w: :products.",
     ":names and :count more": ":names i :count więcej",
     "semi-finished": "półprodukt",
