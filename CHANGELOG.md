@@ -18,8 +18,9 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
   how much available stock allows, how much is left for it after the planned orders, and
   which component runs out first. The figures are the same as in the order form. Each
   product is counted on its own: products can share materials, so the quantities don't add
-  up. Parts you make yourself count only as far as they are in stock. Products without a
-  figure say why. The page needs the *Schedule* tab.
+  up. A part kept as a material counts only as far as it is in stock. A part added to the BOM
+  as a product is not checked, and its row says so. Products without a figure say why. The
+  page needs the *Schedule* tab.
 
 ### Changed
 

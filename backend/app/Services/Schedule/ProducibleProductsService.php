@@ -12,9 +12,16 @@ use App\Services\WorkOrder\WorkOrderService;
  */
 class ProducibleProductsService
 {
-    /** Why there is no quantity: no materials in the BOM, or one has been deleted. */
+    /** Why there is no quantity: there is no active process to take a BOM from, */
+    public const REASON_NO_PROCESS = 'no_process';
+
+    /** its BOM is empty, or uses nothing, */
     public const REASON_NO_MATERIALS = 'no_materials';
 
+    /** it names other products only, which aren't checked, */
+    public const REASON_ONLY_PRODUCTS = 'only_products';
+
+    /** or one of its materials has been deleted. */
     public const REASON_DELETED_MATERIAL = 'deleted_material';
 
     public function __construct(
@@ -27,33 +34,35 @@ class ProducibleProductsService
      * Every active product. Each is counted on its own: products can share
      * materials, so the quantities don't add up.
      *
-     * @return list<array{id: int, code: string|null, name: string, unit_of_measure: string, from_stock: float|null, quantity: float|null, limited_by: array<string, mixed>|null, reason: string|null}>
+     * @return list<array{id: int, code: string|null, name: string, unit_of_measure: string, from_stock: float|null, quantity: float|null, limited_by: array<string, mixed>|null, unchecked: list<string>, reason: string|null}>
      */
     public function all(): array
     {
         $products = ProductType::where('is_active', true)->orderBy('name')->orderBy('id')->get();
         $boms = $this->workOrders->defaultBoms($products->modelKeys());
-        $readable = array_filter($boms);
         $decimals = $products->mapWithKeys(fn (ProductType $product) => [$product->id => $product->quantityDecimals()])->all();
 
-        $fromStock = $this->materials->producibleEach($readable, [], $decimals);
-        $afterPlan = $this->materials->producibleEach($readable, $this->planned->claims(), $decimals);
+        // Without a figure before the planned orders take theirs, a low one
+        // after them looks wrong next to a full shelf.
+        $figures = $this->materials->producibleEach(array_filter($boms, is_array(...)), $this->planned->claims(), $decimals);
 
-        return $products->map(fn (ProductType $product) => [
-            'id' => $product->id,
-            'code' => $product->code,
-            'name' => $product->name,
-            'unit_of_measure' => $product->unit_of_measure ?: 'pcs',
-            // Before planned orders take theirs: without it, a low figure
-            // looks wrong next to a full shelf.
-            'from_stock' => $fromStock[$product->id]['quantity'] ?? null,
-            'quantity' => $afterPlan[$product->id]['quantity'] ?? null,
-            'limited_by' => $afterPlan[$product->id]['limited_by'] ?? null,
-            'reason' => match (true) {
-                isset($afterPlan[$product->id]) => null,
-                array_key_exists($product->id, $boms) && $boms[$product->id] === null => self::REASON_DELETED_MATERIAL,
-                default => self::REASON_NO_MATERIALS,
-            },
-        ])->all();
+        return $products->map(function (ProductType $product) use ($boms, $figures) {
+            $figure = $figures[$product->id] ?? ['quantity' => null, 'from_stock' => null, 'limited_by' => null, 'unchecked' => []];
+
+            return [
+                'id' => $product->id,
+                'code' => $product->code,
+                'name' => $product->name,
+                'unit_of_measure' => $product->unit_of_measure ?: 'pcs',
+                ...$figure,
+                'reason' => match (true) {
+                    $figure['quantity'] !== null => null,
+                    ! array_key_exists($product->id, $boms) => self::REASON_NO_PROCESS,
+                    $boms[$product->id] === null => self::REASON_DELETED_MATERIAL,
+                    $figure['unchecked'] !== [] => self::REASON_ONLY_PRODUCTS,
+                    default => self::REASON_NO_MATERIALS,
+                },
+            ];
+        })->all();
     }
 }

@@ -152,17 +152,21 @@ class MaterialAllocationService
      */
     public function producible(array $bom, array $claimed = [], int $decimals = 2): ?array
     {
-        return $this->producibleEach([$bom], $claimed, [$decimals])[0];
+        $result = $this->producibleEach([$bom], $claimed, [$decimals])[0];
+
+        return $result['quantity'] === null ? null : ['quantity' => $result['quantity'], 'limited_by' => $result['limited_by']];
     }
 
     /**
      * {@see producible()} of many BOMs, each on its own: they can share
-     * materials, so the quantities don't add up.
+     * materials, so the quantities don't add up. `from_stock` is the quantity
+     * without `$claimed`, from the same stock. `unchecked` are the lines for
+     * another product, which limit nothing.
      *
      * @param  array<int, array<int, array<string, mixed>>>  $boms
      * @param  array<int, float>  $claimed  material id => quantity
      * @param  array<int, int>  $decimals  by the key of the BOM
-     * @return array<int, array{quantity: float, limited_by: array<string, mixed>}|null> by the key of the BOM
+     * @return array<int, array{quantity: float|null, from_stock: float|null, limited_by: array<string, mixed>|null, unchecked: list<string>}> by the key of the BOM
      */
     public function producibleEach(array $boms, array $claimed = [], array $decimals = []): array
     {
@@ -170,7 +174,16 @@ class MaterialAllocationService
         $stock = $this->stockOf($byId, $byCode);
         $result = [];
         foreach ($boms as $key => $bom) {
-            $result[$key] = $this->limitOf($this->components($bom, $byId, $byCode), $stock, $claimed, $decimals[$key] ?? 2);
+            $components = $this->components($bom, $byId, $byCode);
+            $limit = $this->limitOf($components, $stock, $claimed, $decimals[$key] ?? 2);
+            $unchecked = array_filter($bom, fn (array $item) => $this->isForAnotherProduct($item)
+                && $this->materialOf($item, $byId, $byCode) === null);
+            $result[$key] = [
+                'quantity' => $limit['quantity'] ?? null,
+                'from_stock' => $this->limitOf($components, $stock, [], $decimals[$key] ?? 2)['quantity'] ?? null,
+                'limited_by' => $limit['limited_by'] ?? null,
+                'unchecked' => array_values(array_map(fn (array $item) => (string) ($item['material_name'] ?? $item['material_code'] ?? '?'), $unchecked)),
+            ];
         }
 
         return $result;
@@ -207,7 +220,8 @@ class MaterialAllocationService
                         'material_name' => $item['material_name'] ?? $material?->name,
                         'unit_of_measure' => $item['unit_of_measure'] ?? $material?->unit_of_measure,
                         'available_qty' => round($available, 4),
-                        'per_unit_qty' => round($perUnit, 4),
+                        // As fine as it is measured: 10 g per carton of 500 is 0.00002 kg.
+                        'per_unit_qty' => round($perUnit, 8),
                         'material_exists' => $material !== null,
                     ],
                 ];
@@ -405,12 +419,7 @@ class MaterialAllocationService
     {
         $components = [];
         foreach ($bom as $bomItem) {
-            $material = ! empty($bomItem['material_id'])
-                ? $byId->get($bomItem['material_id'])
-                : null;
-            if (! $material && ! empty($bomItem['material_code'])) {
-                $material = $byCode->get($bomItem['material_code']);
-            }
+            $material = $this->materialOf($bomItem, $byId, $byCode);
             if (! $material && $this->isForAnotherProduct($bomItem)) {
                 continue;
             }
@@ -421,6 +430,23 @@ class MaterialAllocationService
         }
 
         return array_values($components);
+    }
+
+    /**
+     * The material a BOM line takes: the one it names by id, or else by code.
+     *
+     * @param  array<string, mixed>  $bomItem
+     * @param  Collection<int, Material>  $byId
+     * @param  Collection<string, Material>  $byCode
+     */
+    private function materialOf(array $bomItem, Collection $byId, Collection $byCode): ?Material
+    {
+        $material = ! empty($bomItem['material_id']) ? $byId->get($bomItem['material_id']) : null;
+        if (! $material && ! empty($bomItem['material_code'])) {
+            $material = $byCode->get($bomItem['material_code']);
+        }
+
+        return $material;
     }
 
     /** @param  array{lines: list<array<string, mixed>>}  $component */

@@ -147,6 +147,7 @@ class ProducibleProductsTest extends TestCase
     public function test_products_without_a_figure_are_listed_with_the_reason(): void
     {
         $this->product('No process');
+        $this->bom($this->product('Inactive process'), [['material_id' => $this->steel->id]], ['is_active' => false]);
         $this->bom($this->product('Empty'), []);
         $this->product('Product lines only', [['material_id' => null, 'product_type_id' => $this->product('Frame')->id]]);
         $gone = $this->material('GONE', 10);
@@ -157,14 +158,43 @@ class ProducibleProductsTest extends TestCase
 
         $rows = $this->rows();
 
-        $this->assertSame(['Deleted', 'Empty', 'Fine', 'Frame', 'No process', 'Product lines only'], array_keys($rows));
+        $this->assertSame(['Deleted', 'Empty', 'Fine', 'Frame', 'Inactive process', 'No process', 'Product lines only'], array_keys($rows));
         $this->assertSame([
-            'Deleted' => 'deleted_material', 'Empty' => 'no_materials', 'Fine' => null, 'Frame' => 'no_materials',
-            'No process' => 'no_materials', 'Product lines only' => 'no_materials',
+            'Deleted' => 'deleted_material', 'Empty' => 'no_materials', 'Fine' => null, 'Frame' => 'no_process',
+            'Inactive process' => 'no_process', 'No process' => 'no_process', 'Product lines only' => 'only_products',
         ], array_map(fn ($row) => $row['reason'], $rows));
         foreach ($rows as $name => $row) {
             $this->assertSame($name === 'Fine', $row['quantity'] !== null && $row['from_stock'] !== null && $row['limited_by'] !== null, $name);
         }
+    }
+
+    public function test_parts_added_as_products_are_named_unless_a_material_has_their_code(): void
+    {
+        $lines = [
+            ['material_id' => $this->steel->id, 'quantity_per_unit' => 1],
+            ['material_id' => null, 'product_type_id' => $this->product('Motor', attributes: ['code' => 'MOTOR'])->id],
+            ['material_id' => null, 'product_type_id' => $this->product('Gear', attributes: ['code' => 'GEAR'])->id],
+        ];
+        $this->product('Pump', $lines);
+
+        $this->assertEquals([100, ['Motor', 'Gear']], [$this->rows()['Pump']['quantity'], $this->rows()['Pump']['unchecked']]);
+
+        // Once it is also kept as a material, its stock counts.
+        $this->material('GEAR', 7);
+        $row = $this->rows()['Pump'];
+        $this->assertEquals([7, 'GEAR', ['Motor']], [$row['quantity'], $row['limited_by']['material_code'], $row['unchecked']]);
+    }
+
+    public function test_a_component_used_in_tiny_amounts_shows_how_much(): void
+    {
+        $product = $this->product('Glued');
+        $template = $this->bom($product, []);
+        $step = TemplateStep::factory()->create(['process_template_id' => $template->id, 'step_number' => 1, 'config' => ['carton_capacity' => 500]]);
+        BomItem::factory()->create(['process_template_id' => $template->id, 'template_step_id' => $step->id, 'material_id' => $this->material('GLUE', 1)->id, 'quantity_per_unit' => 0.01, 'per' => BomItem::PER_CARTON, 'scrap_percentage' => 0]);
+
+        $row = $this->rows()['Glued'];
+
+        $this->assertEquals([50000, 0.00002], [$row['quantity'], $row['limited_by']['per_unit_qty']]);
     }
 
     public function test_nothing_in_stock_is_zero_and_not_a_missing_figure(): void
