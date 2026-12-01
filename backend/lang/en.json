@@ -8073,7 +8073,7 @@
     "There is no week :week around today. Enter its year.": "There is no week :week around today. Enter its year.",
     "Checking material…": "Checking material…",
     "Material could not be checked.": "Material could not be checked.",
-    "This product has no bill of materials, so material is not checked.": "This product has no bill of materials, so material is not checked.",
+    "This product has no materials in its bill of materials, so material is not checked.": "This product has no materials in its bill of materials, so material is not checked.",
     "No material: :material is not in the stock list.": "No material: :material is not in the stock list.",
     "Material for up to :qty :unit after planned orders; :material runs out first (:available :left_unit left).": "Material for up to :qty :unit after planned orders; :material runs out first (:available :left_unit left).",
     "planned orders ahead take :qty": "planned orders ahead take :qty",

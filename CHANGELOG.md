@@ -19,12 +19,13 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
 
 - **The planner checks material in the order the plan runs.** Each order was checked on its
   own, so the same stock could cover several of them. Planned orders now take material one
-  after another: orders in progress first, then by start. Orders in other weeks and on
-  other lines count too, as do paused ones. An order that is short takes nothing, so it
+  after another: orders in progress first, also while paused, blocked or on hold, then by
+  start. Orders in other weeks and on other lines count too. An order that is short takes nothing, so it
   doesn't hold up the ones behind it, unless it is in progress: that one keeps what there
   is. The order on the board decides, so a changed shift counts, and segments on inactive
-  lines don't. Material an operator returned is no longer counted twice, and BOM lines for
-  another product no longer count as missing material. The shortage tooltip shows what
+  lines don't. Material an operator returned is no longer counted twice, material booked by
+  packing on a pallet no longer counts as still needed, and BOM lines for another product
+  no longer count as missing material. The shortage tooltip shows what
   orders ahead take. Backlog orders now show shortages as well, each checked against what
   the plan leaves.
   Starting a batch is still checked against current stock only.

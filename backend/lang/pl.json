@@ -8073,7 +8073,7 @@
     "There is no week :week around today. Enter its year.": "W pobliżu dzisiejszej daty nie ma tygodnia :week. Podaj jego rok.",
     "Checking material…": "Sprawdzanie materiału…",
     "Material could not be checked.": "Nie udało się sprawdzić materiału.",
-    "This product has no bill of materials, so material is not checked.": "Ten produkt nie ma zestawienia materiałów, więc materiał nie jest sprawdzany.",
+    "This product has no materials in its bill of materials, so material is not checked.": "Ten produkt nie ma materiałów w zestawieniu materiałowym, więc materiał nie jest sprawdzany.",
     "No material: :material is not in the stock list.": "Brak materiału: :material nie ma w kartotece materiałów.",
     "Material for up to :qty :unit after planned orders; :material runs out first (:available :left_unit left).": "Po zaplanowanych zleceniach materiału wystarczy na maksymalnie :qty :unit; najpierw skończy się :material (zostało :available :left_unit).",
     "planned orders ahead take :qty": "wcześniejsze zlecenia z planu zużyją :qty",

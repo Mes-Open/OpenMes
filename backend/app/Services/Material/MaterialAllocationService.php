@@ -87,9 +87,10 @@ class MaterialAllocationService
      * so the planner and the order screen can flag a shortage rather than
      * letting it surface when an operator tries to start.
      *
-     * A subassembly is a BOM line like any other here: the snapshot is read as
-     * written, so "not enough pleat packs" is reported as such rather than
-     * being resolved into the media it would be made from.
+     * A subassembly kept as a material is a BOM line like any other here: the
+     * snapshot is read as written, so "not enough pleat packs" is reported as
+     * such rather than being resolved into the media it would be made from. A
+     * line for another product that is not kept as a material is left out.
      */
     public function previewForWorkOrder(WorkOrder $workOrder): array
     {
@@ -241,6 +242,22 @@ class MaterialAllocationService
             ->each(function ($row) use (&$covered) {
                 $covered[$row->work_order_id][$row->material_id] = (float) $row->covered_qty;
             });
+
+        // What packing on a pallet has booked (backflush) is off stock already.
+        // That replaces taking material to batches, so the two never add up.
+        // It stays booked when the pallet is deleted.
+        DB::table('stock_movements')
+            ->join('pallets', 'pallets.id', '=', 'stock_movements.source_id')
+            ->where('stock_movements.source_type', StockMovement::SOURCE_PALLET)
+            ->where('stock_movements.movement_type', StockMovement::TYPE_CONSUME)
+            ->whereIntegerInRaw('pallets.work_order_id', $workOrders->pluck('id'))
+            ->groupBy('pallets.work_order_id', 'stock_movements.material_id')
+            ->selectRaw('pallets.work_order_id, stock_movements.material_id, -sum(stock_movements.quantity) as booked_qty')
+            ->get()
+            ->each(function ($row) use (&$covered) {
+                $taken = &$covered[$row->work_order_id][$row->material_id];
+                $taken = max($taken ?? 0, (float) $row->booked_qty);
+            });
         $out = [];
 
         foreach ($workOrders as $workOrder) {
@@ -290,7 +307,7 @@ class MaterialAllocationService
             if ($short !== []) {
                 $out[$orderId] = $short;
             }
-            if ($netted && ($short === [] || $workOrder->status === WorkOrder::STATUS_IN_PROGRESS)) {
+            if ($netted && ($short === [] || $workOrder->isUnderway())) {
                 foreach ($takes as $materialId => $qty) {
                     $consumed[$materialId] = ($consumed[$materialId] ?? 0) + $qty;
                 }

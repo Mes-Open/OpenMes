@@ -759,6 +759,26 @@ class WorkOrder extends Model
     }
 
     /**
+     * Production has started and is to go on, also while it is stopped: only a
+     * running order can be paused or held, and a block remembers what it replaced.
+     */
+    public function isUnderway(): bool
+    {
+        return in_array($this->status, [self::STATUS_IN_PROGRESS, self::STATUS_PAUSED, self::STATUS_CHANGE_HOLD], true)
+            || ($this->status === self::STATUS_BLOCKED && $this->status_before_block === self::STATUS_IN_PROGRESS);
+    }
+
+    /** Scope to orders that are underway, see {@see isUnderway()}. */
+    public function scopeUnderway($query)
+    {
+        return $query->where(fn ($query) => $query
+            ->whereIn('status', [self::STATUS_IN_PROGRESS, self::STATUS_PAUSED, self::STATUS_CHANGE_HOLD])
+            ->orWhere(fn ($blocked) => $blocked
+                ->where('status', self::STATUS_BLOCKED)
+                ->where('status_before_block', self::STATUS_IN_PROGRESS)));
+    }
+
+    /**
      * The Monday of the week the order is planned for. With a week number,
      * `production_year` is the ISO year the week belongs to. Without a year it
      * is the week nearest to today.

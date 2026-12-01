@@ -52,7 +52,7 @@ export default function ProducibleHint({ url, data, active = true }) {
 
 function message(result) {
     if (!result) return __('Material could not be checked.');
-    if (result.quantity == null) return __('This product has no bill of materials, so material is not checked.');
+    if (result.quantity == null) return __('This product has no materials in its bill of materials, so material is not checked.');
 
     const limit = result.limited_by;
     const material = limit.material_name || limit.material_code || '?';

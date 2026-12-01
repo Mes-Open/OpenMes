@@ -6,17 +6,21 @@ use App\Models\Batch;
 use App\Models\BomItem;
 use App\Models\Line;
 use App\Models\Material;
+use App\Models\MaterialAllocation;
+use App\Models\Pallet;
 use App\Models\ProcessTemplate;
 use App\Models\ProductType;
 use App\Models\Shift;
 use App\Models\User;
 use App\Models\WorkOrder;
 use App\Services\Material\MaterialAllocationService;
+use App\Services\Production\PalletBackflushService;
 use App\Services\Schedule\PlannedMaterialService;
 use App\Services\Schedule\SchedulePlannerService;
 use Carbon\Carbon;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Spatie\Permission\Models\Permission;
 use Spatie\Permission\Models\Role;
 use Tests\TestCase;
@@ -286,6 +290,55 @@ class PlannedMaterialTest extends TestCase
 
         $first->update(['status' => WorkOrder::STATUS_PENDING, 'line_id' => Line::factory()->create(['is_active' => false])->id]);
         $this->assertSame([], $this->shortages());
+    }
+
+    public static function stops(): array
+    {
+        return [
+            'paused' => [['status' => WorkOrder::STATUS_PAUSED], true],
+            'on change hold' => [['status' => WorkOrder::STATUS_CHANGE_HOLD], true],
+            'blocked' => [['status' => WorkOrder::STATUS_BLOCKED, 'status_before_block' => WorkOrder::STATUS_IN_PROGRESS], true],
+            'blocked before it started' => [['status' => WorkOrder::STATUS_BLOCKED, 'status_before_block' => WorkOrder::STATUS_ACCEPTED], false],
+        ];
+    }
+
+    #[DataProvider('stops')]
+    public function test_an_order_in_progress_keeps_its_place_while_it_is_stopped(array $stop, bool $started): void
+    {
+        $planned = $this->order(60, ['due_date' => '2026-03-03', 'planned_start_at' => '2026-03-03 06:00:00']);
+        $stopped = $this->order(60, $stop);
+        $planner = app(PlannedMaterialService::class);
+
+        // Like a running one, it needs no date to have its place.
+        $this->assertSame([$started ? $planned->id : $stopped->id], array_keys($this->shortages($stopped)));
+        $this->assertSame($started ? [$planned->id] : [], array_keys($planner->shortagesOfRun(collect([$planned]))));
+
+        // It also keeps what there is when that is not enough.
+        $stopped->update(['planned_qty' => 150]);
+        $this->assertEquals([$this->steel->id => $started ? 100 : 60], $planner->claims());
+    }
+
+    public function test_material_booked_by_packing_on_a_pallet_is_not_needed_again(): void
+    {
+        $running = $this->order(100, ['status' => WorkOrder::STATUS_IN_PROGRESS]);
+        $pallet = Pallet::factory()->create(['work_order_id' => $running->id]);
+        app(PalletBackflushService::class)->backflush($pallet, 90);
+        $this->steel->refresh()->update(['stock_quantity' => 60]);
+        $next = $this->order(50, ['due_date' => '2026-03-03']);
+
+        $this->assertSame([], $this->shortages());
+        $this->assertEquals([$this->steel->id => 60], app(PlannedMaterialService::class)->claims());
+
+        // It stays booked without the pallet, and with a batch that also took
+        // material, only the larger of the two counts.
+        $pallet->delete();
+        $batch = Batch::factory()->create(['work_order_id' => $running->id, 'target_qty' => 80, 'status' => Batch::STATUS_IN_PROGRESS]);
+        MaterialAllocation::create([
+            'work_order_id' => $running->id, 'batch_id' => $batch->id, 'material_id' => $this->steel->id,
+            'allocated_qty' => 80, 'status' => MaterialAllocation::STATUS_ALLOCATED, 'allocated_at' => now(),
+        ]);
+        $this->assertSame([], $this->shortages($next));
+        $this->assertEquals([$this->steel->id => 60], app(PlannedMaterialService::class)->claims());
     }
 
     public function test_the_board_counts_orders_outside_the_week_and_line_on_screen(): void

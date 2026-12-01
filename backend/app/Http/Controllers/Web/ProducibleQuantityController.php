@@ -33,7 +33,7 @@ class ProducibleQuantityController extends Controller
         );
 
         return response()->json(['data' => [
-            // Null when the product has no BOM: material does not limit it.
+            // Null without a BOM that names materials: none limits it.
             'quantity' => $producible['quantity'] ?? null,
             'unit_of_measure' => $product->unit_of_measure ?: 'pcs',
             'limited_by' => $producible['limited_by'] ?? null,

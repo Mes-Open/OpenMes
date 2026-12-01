@@ -157,7 +157,7 @@ class ScheduleSimulationService
      * still can. The planner page asks on load, so the warning shows before
      * anyone clicks Apply; apply() refuses for the same reason.
      *
-     * @return array{code: 'missing_orders'|'orders'|'inputs'|'staffing', message: string}|null
+     * @return array{code: 'missing_orders'|'orders'|'inputs'|'material'|'staffing', message: string}|null
      */
     public function staleReason(ScheduleSimulation $simulation): ?array
     {

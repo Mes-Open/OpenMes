@@ -16,9 +16,10 @@ use Illuminate\Support\Facades\DB;
  *
  * Every planned order counts, whatever week or line is on screen: an order on
  * Monday takes its material before one on Friday, also when only Friday is
- * shown. Orders in progress come first, then the rest by when they start. An
- * order that is short takes nothing: it cannot run, so it does not hold up the
- * orders behind it. One in progress runs anyway, so it keeps what there is.
+ * shown. Orders in progress come first, also while they are paused, blocked or
+ * on hold, then the rest by when they start. An order that is short takes
+ * nothing: it cannot run, so it does not hold up the orders behind it. One in
+ * progress runs anyway, so it keeps what there is.
  */
 class PlannedMaterialService
 {
@@ -73,12 +74,12 @@ class PlannedMaterialService
      */
     public function shortagesOfRun(Collection $run): array
     {
-        $running = fn (WorkOrder $order) => $order->status === WorkOrder::STATUS_IN_PROGRESS;
-        [$outsideRunning, $outsidePlanned] = $this->outside($run->pluck('id')->all())->partition($running);
-        [$runRunning, $runWaiting] = $run->partition($running);
+        $underway = fn (WorkOrder $order) => $order->isUnderway();
+        [$outsideUnderway, $outsidePlanned] = $this->outside($run->pluck('id')->all())->partition($underway);
+        [$runUnderway, $runWaiting] = $run->partition($underway);
 
         $short = $this->allocation->shortagesForWorkOrders(
-            collect([...$outsideRunning, ...$runRunning, ...$outsidePlanned, ...$runWaiting]),
+            collect([...$outsideUnderway, ...$runUnderway, ...$outsidePlanned, ...$runWaiting]),
             netted: true,
         );
 
@@ -86,7 +87,7 @@ class PlannedMaterialService
     }
 
     /**
-     * Orders an automatic scheduling run works around: those running or with a
+     * Orders an automatic scheduling run works around: those underway or with a
      * planned start, other than the ones it schedules. To the scheduler a due
      * date alone is a deadline, not a place in the plan.
      *
@@ -97,12 +98,12 @@ class PlannedMaterialService
     {
         return $this->plannedOrders()
             ->whereNotIn('id', $runIds)
-            ->filter(fn (WorkOrder $order) => $order->status === WorkOrder::STATUS_IN_PROGRESS || $order->planned_start_at !== null)
+            ->filter(fn (WorkOrder $order) => $order->isUnderway() || $order->planned_start_at !== null)
             ->values();
     }
 
     /**
-     * Open orders that are running or have a place on the board, in the order
+     * Open orders that are underway or have a place on the board, in the order
      * they take material.
      *
      * @return \Illuminate\Database\Eloquent\Collection<int, WorkOrder>
@@ -117,7 +118,7 @@ class PlannedMaterialService
             ->whereIn('status', self::OPEN_STATUSES)
             ->whereNotNull('process_snapshot')
             ->where(fn ($query) => $query
-                ->where('status', WorkOrder::STATUS_IN_PROGRESS)
+                ->underway()
                 ->orWhereHas('extraPlacements', fn ($placement) => $placement->whereIn('line_id', $lineIds))
                 ->orWhere(fn ($placed) => $placed
                     ->whereIn('line_id', $lineIds)
@@ -126,7 +127,7 @@ class PlannedMaterialService
                         ->orWhereNotNull('week_number')
                         ->orWhereNotNull('planned_start_at'))))
             ->get([
-                'id', 'status', 'line_id', 'planned_qty', 'priority', 'priority_score',
+                'id', 'status', 'status_before_block', 'line_id', 'planned_qty', 'priority', 'priority_score',
                 'due_date', 'week_number', 'production_year', 'shift_number', 'planned_start_at', 'planned_end_at',
                 // Only the part that is read: with its routing, a snapshot is large.
                 'process_snapshot->bom as snapshot_bom',
@@ -136,7 +137,7 @@ class PlannedMaterialService
                 'process_snapshot' => '{"bom":'.($order->getAttributes()['snapshot_bom'] ?? '[]').'}',
             ], true))
             ->sortBy(fn (WorkOrder $order) => [
-                $order->status === WorkOrder::STATUS_IN_PROGRESS ? 0 : 1,
+                $order->isUnderway() ? 0 : 1,
                 $this->startsAt($order, $columns, $lineIds),
                 -(int) $order->priority,
                 -(int) $order->priority_score,
