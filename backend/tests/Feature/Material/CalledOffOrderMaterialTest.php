@@ -516,6 +516,10 @@ class CalledOffOrderMaterialTest extends TestCase
         WarehouseStock::where('warehouse_id', $new->id)->update(['quantity' => 4]);
         $this->allocations->recordConsumption($this->allocation(), 5);
         $this->assertSame([0.0, 0.0], $left());
+        // And goes back there first.
+        $this->allocations->recordConsumption($this->allocation(), 4);
+        $this->assertSame([0.0, 1.0], $left());
+        $this->allocations->recordConsumption($this->allocation(), 5);
 
         $this->send('cancel');
         $this->assertEqualsWithDelta(5, (float) BatchStepLotConsumption::where('material_lot_id', $lot->id)->sole()->quantity_consumed, 0.0001);
@@ -837,6 +841,18 @@ class CalledOffOrderMaterialTest extends TestCase
         $this->assertEquals(4, (float) $this->step->fresh()->passed_qty);
         // The order counts only pulses, so the last one is new to it.
         $this->assertEquals(4, (float) $this->order->fresh()->produced_qty);
+    }
+
+    public function test_fractions_do_not_let_a_piece_be_counted_after_its_step_was_finished(): void
+    {
+        $this->batch->update(['target_qty' => 3.3]);
+        $this->step->update(['scrap_qty' => 1.1]);
+        $this->order->update(['line_id' => Line::factory()->create()->id]);
+        $this->machineFinishes($this->step);
+
+        app(LegacyMachineCounting::class)->countStep(new TopicMapping, ['line_id' => $this->order->line_id, 'step_number' => 1], [], null);
+
+        $this->assertEqualsWithDelta(2.2, (float) $this->step->fresh()->passed_qty, 0.0001);
     }
 
     #[\PHPUnit\Framework\Attributes\TestWith([0])]
@@ -1185,18 +1201,20 @@ class CalledOffOrderMaterialTest extends TestCase
         $this->assertSame(WorkOrder::STATUS_IN_PROGRESS, $order->fresh()->status);
     }
 
-    public function test_a_reopened_order_that_made_more_is_finished_when_its_last_batch_is_cancelled(): void
+    /** Ending the third batch would have finished the order, also with nothing made, had it not waited. */
+    #[\PHPUnit\Framework\Attributes\TestWith([8, 4])]
+    #[\PHPUnit\Framework\Attributes\TestWith([4, 0])]
+    public function test_a_reopened_order_is_finished_when_the_batch_it_waited_for_is_cancelled(int $planned, int $more): void
     {
         $this->setting('production_flow_mode', 'transfer');
         ProductionFlow::forget();
         $finished = now()->subDay();
-        $done = fn (int $number, $at) => Batch::factory()->create([
-            'work_order_id' => $this->order->id, 'batch_number' => $number, 'target_qty' => 4, 'produced_qty' => 4, 'status' => Batch::STATUS_DONE, 'completed_at' => $at,
+        $done = fn (int $number, int $produced, $at) => Batch::factory()->create([
+            'work_order_id' => $this->order->id, 'batch_number' => $number, 'target_qty' => 4, 'produced_qty' => $produced, 'status' => Batch::STATUS_DONE, 'completed_at' => $at,
         ]);
-        $done(2, $finished);
-        // Reopened to make eight, of which the second four are made by now.
-        $this->order->update(['planned_qty' => 8, 'produced_qty' => 8, 'completed_at' => $finished]);
-        $done(3, now()->subHour());
+        $done(2, 4, $finished);
+        $this->order->update(['planned_qty' => $planned, 'produced_qty' => 4 + $more, 'completed_at' => $finished]);
+        $done(3, $more, now()->subHour());
 
         $this->cancelBatch();
 

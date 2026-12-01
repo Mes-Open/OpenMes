@@ -160,7 +160,7 @@ class LegacyMachineCounting
                 // when more was counted here than on the step before: finishing
                 // then passed on nothing.
                 $reached = $step->incomingQty();
-                $dealtWith = (float) $step->passed_qty + (float) $step->scrap_qty + (float) $step->rework_held_qty;
+                $dealtWith = round((float) $step->passed_qty + (float) $step->scrap_qty + (float) $step->rework_held_qty, 2);
                 $counted = $step->status === BatchStep::STATUS_DONE && $reached > 0 && $dealtWith <= $reached
                     ? min($increment, $step->availableQty())
                     : $increment;

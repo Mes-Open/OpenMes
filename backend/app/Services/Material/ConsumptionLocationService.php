@@ -237,7 +237,8 @@ class ConsumptionLocationService
      * quantities can change: part of them is returned, or the order is reopened and
      * takes other lots. More is shared out by what each pick still has to be charged,
      * and only what exceeds all of it by what was picked. A correction down gives
-     * back by what each pick was charged.
+     * back first what each pick was charged beyond what was picked, and then by
+     * what is left of its charge.
      *
      * @return array<int, array{total: float, lots: array<int, float>}>
      */
@@ -261,7 +262,11 @@ class ConsumptionLocationService
             $shares = Proportion::split($delta, $room, $room, 3);
             $over = Proportion::split(round($delta - array_sum($shares), 3), $this->whereLotsAreNow($picks, $picked), decimals: 3);
         } else {
-            $shares = Proportion::split(-$delta, $charged, $charged, 3);
+            $beyond = $picks->map(fn ($pick) => max(0.0, round((float) $pick->location_deducted_qty - (float) $pick->picked_qty, 3)))->all();
+            $first = Proportion::split(-$delta, $beyond, $beyond, 3);
+            $still = $picks->map(fn ($pick, $id) => round($charged[$id] - $first[$id], 3))->all();
+            $then = Proportion::split(round(-$delta - array_sum($first), 3), $still, $still, 3);
+            $shares = $picks->map(fn ($pick, $id) => round($first[$id] + $then[$id], 3))->all();
             $over = Proportion::split(round(-$delta - array_sum($shares), 3), $picked, decimals: 3);
         }
 

@@ -806,13 +806,11 @@ class MaterialAllocationService
 
         // A lot that moved between warehouses can have a pick in each.
         foreach ($allocation->lotPicks->groupBy('material_lot_id') as $lotId => $picks) {
-            // What was charged to a pick, when that is more than was picked: used
+            // What was charged to it, when that is more than was picked: used
             // beyond the pick, or after the pick was returned.
-            $used = $picks->sum(function ($pick) use ($upToDate) {
-                $charged = (float) $pick->location_deducted_qty;
-
-                return $upToDate && $charged - (float) $pick->picked_qty > 0.0005 ? $charged : (float) $pick->picked_qty;
-            });
+            $charged = (float) $picks->sum('location_deducted_qty');
+            $picked = (float) $picks->sum('picked_qty');
+            $used = $upToDate && $charged - $picked > 0.0005 * $picks->count() ? $charged : $picked;
             if ($used <= 0) {
                 continue;
             }
