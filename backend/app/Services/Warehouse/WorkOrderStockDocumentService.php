@@ -8,7 +8,9 @@ use App\Models\BomItem;
 use App\Models\Material;
 use App\Models\MaterialAllocation;
 use App\Models\MaterialLot;
+use App\Models\SerialUnitComponent;
 use App\Models\StockDocument;
+use App\Models\UnitStepHistory;
 use App\Models\Warehouse;
 use App\Models\WorkOrder;
 use App\Services\Material\LotPickingService;
@@ -30,7 +32,7 @@ use Illuminate\Support\Facades\Log;
  * recorded it, and fall back to the order's BOM × produced quantity when it did
  * not — a bakery that books flour by recipe still gets a correct release.
  *
- * A semi-finished part — a product type that makes a material other products are
+ * A semi-finished part — a product type that makes a material something else is
  * made with — is received as that material into the raw-material warehouse, with
  * one released lot per batch when lot tracking is on. Booked as a product it would
  * never reach the material the next BOM level consumes, so MRP, allocation and lot
@@ -94,15 +96,13 @@ class WorkOrderStockDocumentService
         if (! $material) {
             return $this->generateProductReceipt($workOrder);
         }
-        if ($this->isPart($material)) {
-            return $this->alreadyHas($workOrder, StockDocument::TYPE_MATERIAL_RECEIPT)
-                ? null
-                : $this->generateSemiFinishedReceipt($workOrder, $material);
+        // Already received, maybe while a product for sale still counted as a part.
+        if ($this->receivedAs($workOrder, $material)) {
+            return null;
         }
 
-        // Not a second time when it was received while the product still counted as a part.
-        return $this->receivedAs($workOrder, $material)
-            ? null
+        return $this->isPart($material, $workOrder)
+            ? $this->generateSemiFinishedReceipt($workOrder, $material)
             : $this->generateTracedProductReceipt($workOrder, $material);
     }
 
@@ -260,44 +260,69 @@ class WorkOrderStockDocumentService
     }
 
     /**
-     * Whether a produced material is a semi-finished part: it is of that type, or
-     * another product is made with it. A product for sale can have one too, to
-     * trace its lots or to label its pieces with serial numbers.
-     *
-     * BOMs count whether active or not, and so do those frozen on open orders,
-     * which keep using a part its BOM no longer lists. A line can name the
-     * material or the product that makes it, and a frozen one may only have the
-     * material's code. The net requirements report looks at the same BOMs, so it
-     * needs no check of its own: what it plans for is always a part.
+     * Whether the material an order's product makes is a semi-finished part: it
+     * is of that type, or something is made with it. A product for sale can have
+     * such a material too, to trace its lots.
      */
-    private function isPart(Material $material): bool
+    private function isPart(Material $material, WorkOrder $workOrder): bool
     {
-        if ($material->materialType?->isSemiFinished()) {
-            return true;
-        }
+        return (bool) $material->materialType?->isSemiFinished()
+            || $this->isInBom($material, $workOrder)
+            || $this->isScannedIntoUnits($material)
+            || $this->isInOpenOrder($material, $workOrder);
+    }
 
-        $productId = (int) $material->producingTemplate->product_type_id;
-
-        $inBom = BomItem::query()
-            ->where(fn (Builder $line) => $line->where('material_id', $material->id)->orWhere('product_type_id', $productId))
-            ->whereHas('processTemplate', fn (Builder $template) => $template
-                ->where('product_type_id', '!=', $productId)
-                ->whereHas('productType'))
+    /**
+     * Active or not, a BOM can list the material, or the product itself when the
+     * BOM is another product's.
+     */
+    private function isInBom(Material $material, WorkOrder $workOrder): bool
+    {
+        return BomItem::query()
+            ->whereHas('processTemplate.productType')
+            ->where(fn (Builder $line) => $line
+                ->where('material_id', $material->id)
+                ->orWhere(fn (Builder $product) => $product
+                    ->where('product_type_id', $workOrder->product_type_id)
+                    ->whereHas('processTemplate', fn (Builder $template) => $template->where('product_type_id', '!=', $workOrder->product_type_id))))
             ->exists();
+    }
 
-        // Each different frozen BOM is read once: many orders share one.
-        return $inBom || WorkOrder::query()
+    /**
+     * Operators can register a sub-assembly on the label station, and scan it or
+     * its lot into a unit, without any BOM line for it.
+     */
+    private function isScannedIntoUnits(Material $material): bool
+    {
+        return SerialUnitComponent::where('material_id', $material->id)->exists()
+            || UnitStepHistory::where('parameters->event', 'subassembly_registered')
+                ->whereHas('serialUnit', fn (Builder $unit) => $unit->where('material_id', $material->id))
+                ->exists();
+    }
+
+    /**
+     * An open order keeps the BOM it was created with, so it can still need a
+     * part that no BOM lists any more. Only a line that names neither a material
+     * nor a product goes by the material's code. Each different BOM is read once:
+     * many orders share one.
+     */
+    private function isInOpenOrder(Material $material, WorkOrder $workOrder): bool
+    {
+        return WorkOrder::query()
+            ->where('tenant_id', $workOrder->tenant_id)
             ->whereNotIn('status', WorkOrder::TERMINAL_STATUSES)
-            ->where(fn (Builder $order) => $order->where('product_type_id', '!=', $productId)->orWhereNull('product_type_id'))
-            ->select('process_snapshot->bom as bom')
+            ->select(['product_type_id', 'process_snapshot->bom as bom'])
             ->distinct()
             ->toBase()
             ->get()
-            ->contains(fn (object $order) => collect(json_decode((string) $order->bom, true))->contains(
-                fn (array $line) => (int) ($line['material_id'] ?? 0) === $material->id
-                    || (int) ($line['product_type_id'] ?? 0) === $productId
-                    || ($line['material_code'] ?? null) === $material->code,
-            ));
+            ->contains(fn (object $order) => collect(json_decode((string) $order->bom, true))
+                ->filter(fn ($line) => is_array($line))
+                ->contains(fn (array $line) => match (true) {
+                    ! empty($line['material_id']) => (int) $line['material_id'] === $material->id,
+                    ! empty($line['product_type_id']) => (int) $line['product_type_id'] === (int) $workOrder->product_type_id
+                        && (int) $order->product_type_id !== (int) $workOrder->product_type_id,
+                    default => ($line['material_code'] ?? null) === $material->code,
+                }));
     }
 
     /** @param  array<int, array<string, mixed>>  $lines */
