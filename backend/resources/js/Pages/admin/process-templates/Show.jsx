@@ -28,7 +28,8 @@ function Icon({ d, className = 'w-5 h-5' }) {
 function semiFinishedText({ materials, used_in: usedIn }) {
     const SHOWN = 3;
     const list = (items) => {
-        const names = items.map(({ code, name }) => [code, name].filter(Boolean).join(' '));
+        // An import without names uses the code as the name.
+        const names = items.map(({ code, name }) => (!code || code === name ? name : `${code} ${name}`));
         return names.length > SHOWN
             ? __(':names and :count more', { names: names.slice(0, SHOWN).join(', '), count: names.length - SHOWN })
             : names.join(', ');

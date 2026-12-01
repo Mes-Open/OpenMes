@@ -104,8 +104,20 @@ class SemiFinishedProductTest extends TestCase
         BomItem::factory()->create($this->asPart() + ['process_template_id' => $fan->id]);
         $this->assertSame([['MOTOR-B', 'MOTOR-M'], ['Fan', 'Pump']], $this->semiFinished());
 
+        $material->update(['is_active' => false]);
+        $this->assertSame([['MOTOR-B'], ['Fan']], $this->semiFinished());
         $material->delete();
         $this->assertSame([['MOTOR-B'], ['Fan']], $this->semiFinished());
+    }
+
+    public function test_the_semi_finished_type_is_known_however_its_code_is_written(): void
+    {
+        $material = $this->produced('MOTOR-M');
+
+        foreach (['SEMI_FINISHED' => true, 'Semi-finished' => true, 'semi finished' => true, 'finished_good' => false, 'finished' => false] as $code => $is) {
+            $material->update($this->type($code));
+            $this->assertSame($is, $this->semiFinished() !== null, $code);
+        }
     }
 
     public function test_receipts_of_finished_orders_find_the_same_materials(): void
@@ -118,8 +130,11 @@ class SemiFinishedProductTest extends TestCase
         $this->assertTrue($receipts->semiFinishedMaterial($order)->is($material));
 
         // With two, it can't tell which: the order is received as a product.
-        $this->produced('MOTOR-B');
+        $second = $this->produced('MOTOR-B');
         $this->assertNull($receipts->semiFinishedMaterial($order));
+
+        $second->delete();
+        $this->assertTrue($receipts->semiFinishedMaterial($order)->is($material));
     }
 
     public function test_only_an_active_bom_of_an_active_product_counts(): void

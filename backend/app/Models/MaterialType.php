@@ -19,6 +19,12 @@ class MaterialType extends Model
         'tenant_id',
     ];
 
+    /** However the code is written: imports and other seeders add their own, such as SEMI-FINISHED. */
+    public function isSemiFinished(): bool
+    {
+        return str_replace(['-', ' '], '_', mb_strtolower(trim((string) $this->code))) === self::SEMI_FINISHED;
+    }
+
     public function materials(): HasMany
     {
         return $this->hasMany(Material::class);

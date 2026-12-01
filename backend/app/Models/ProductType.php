@@ -135,7 +135,7 @@ class ProductType extends Model
      */
     public function semiFinishedUse(): ?array
     {
-        $materials = Material::producedByProduct($this->id)->with('materialType:id,code')->orderBy('code')->get();
+        $materials = Material::active()->producedByProduct($this->id)->with('materialType')->orderBy('code')->get();
         $usedIn = static::active()
             ->whereKeyNot($this->id)
             ->whereHas('processTemplates', fn ($template) => $template
@@ -147,7 +147,7 @@ class ProductType extends Model
             ->orderBy('code')
             ->get();
 
-        if ($usedIn->isEmpty() && ! $materials->contains(fn (Material $material) => $material->materialType?->code === MaterialType::SEMI_FINISHED)) {
+        if ($usedIn->isEmpty() && ! $materials->contains(fn (Material $material) => $material->materialType?->isSemiFinished())) {
             return null;
         }
 
