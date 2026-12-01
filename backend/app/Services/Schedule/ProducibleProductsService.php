@@ -12,16 +12,16 @@ use App\Services\WorkOrder\WorkOrderService;
  */
 class ProducibleProductsService
 {
-    /** Why there is no quantity: there is no active process to take a BOM from, */
+    /** No quantity: there is no active process to take a BOM from. */
     public const REASON_NO_PROCESS = 'no_process';
 
-    /** its BOM is empty, or uses nothing, */
+    /** No quantity: the BOM is empty, or uses nothing. */
     public const REASON_NO_MATERIALS = 'no_materials';
 
-    /** it names other products only, which aren't checked, */
+    /** No quantity: the BOM has only other products, which aren't checked. */
     public const REASON_ONLY_PRODUCTS = 'only_products';
 
-    /** or one of its materials has been deleted. */
+    /** No quantity: a material in the BOM has been deleted. */
     public const REASON_DELETED_MATERIAL = 'deleted_material';
 
     public function __construct(
@@ -34,7 +34,7 @@ class ProducibleProductsService
      * Every active product. Each is counted on its own: products can share
      * materials, so the quantities don't add up.
      *
-     * @return list<array{id: int, code: string|null, name: string, unit_of_measure: string, from_stock: float|null, quantity: float|null, limited_by: array<string, mixed>|null, unchecked: list<string>, reason: string|null}>
+     * @return list<array{id: int, code: string|null, name: string, unit_of_measure: string, from_stock: float|null, quantity: float|null, limited_by: array<string, mixed>|null, unchecked: list<string|null>, reason: string|null}>
      */
     public function all(): array
     {
@@ -59,7 +59,7 @@ class ProducibleProductsService
                     $figure['quantity'] !== null => null,
                     ! array_key_exists($product->id, $boms) => self::REASON_NO_PROCESS,
                     $boms[$product->id] === null => self::REASON_DELETED_MATERIAL,
-                    $figure['unchecked'] !== [] => self::REASON_ONLY_PRODUCTS,
+                    $boms[$product->id] !== [] && count($figure['unchecked']) === count($boms[$product->id]) => self::REASON_ONLY_PRODUCTS,
                     default => self::REASON_NO_MATERIALS,
                 },
             ];

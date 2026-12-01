@@ -150,6 +150,11 @@ class ProducibleProductsTest extends TestCase
         $this->bom($this->product('Inactive process'), [['material_id' => $this->steel->id]], ['is_active' => false]);
         $this->bom($this->product('Empty'), []);
         $this->product('Product lines only', [['material_id' => null, 'product_type_id' => $this->product('Frame')->id]]);
+        // Less than is kept per piece, next to another product.
+        $this->product('Next to nothing', [
+            ['material_id' => $this->steel->id, 'quantity_per_unit' => 0],
+            ['material_id' => null, 'product_type_id' => ProductType::firstWhere('name', 'Frame')->id],
+        ]);
         $gone = $this->material('GONE', 10);
         $this->product('Deleted', [['material_id' => $this->steel->id], ['material_id' => $gone->id]]);
         $gone->delete();
@@ -158,10 +163,10 @@ class ProducibleProductsTest extends TestCase
 
         $rows = $this->rows();
 
-        $this->assertSame(['Deleted', 'Empty', 'Fine', 'Frame', 'Inactive process', 'No process', 'Product lines only'], array_keys($rows));
+        $this->assertSame(['Deleted', 'Empty', 'Fine', 'Frame', 'Inactive process', 'Next to nothing', 'No process', 'Product lines only'], array_keys($rows));
         $this->assertSame([
             'Deleted' => 'deleted_material', 'Empty' => 'no_materials', 'Fine' => null, 'Frame' => 'no_process',
-            'Inactive process' => 'no_process', 'No process' => 'no_process', 'Product lines only' => 'only_products',
+            'Inactive process' => 'no_process', 'Next to nothing' => 'no_materials', 'No process' => 'no_process', 'Product lines only' => 'only_products',
         ], array_map(fn ($row) => $row['reason'], $rows));
         foreach ($rows as $name => $row) {
             $this->assertSame($name === 'Fine', $row['quantity'] !== null && $row['from_stock'] !== null && $row['limited_by'] !== null, $name);
@@ -183,6 +188,9 @@ class ProducibleProductsTest extends TestCase
         $this->material('GEAR', 7);
         $row = $this->rows()['Pump'];
         $this->assertEquals([7, 'GEAR', ['Motor']], [$row['quantity'], $row['limited_by']['material_code'], $row['unchecked']]);
+
+        ProductType::firstWhere('code', 'MOTOR')->delete();
+        $this->assertSame([null], $this->rows()['Pump']['unchecked']);
     }
 
     public function test_a_component_used_in_tiny_amounts_shows_how_much(): void

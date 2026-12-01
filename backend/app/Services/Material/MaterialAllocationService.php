@@ -161,12 +161,13 @@ class MaterialAllocationService
      * {@see producible()} of many BOMs, each on its own: they can share
      * materials, so the quantities don't add up. `from_stock` is the quantity
      * without `$claimed`, from the same stock. `unchecked` are the lines for
-     * another product, which limit nothing.
+     * another product, which limit nothing: its name, or null when that product
+     * has been deleted.
      *
      * @param  array<int, array<int, array<string, mixed>>>  $boms
      * @param  array<int, float>  $claimed  material id => quantity
      * @param  array<int, int>  $decimals  by the key of the BOM
-     * @return array<int, array{quantity: float|null, from_stock: float|null, limited_by: array<string, mixed>|null, unchecked: list<string>}> by the key of the BOM
+     * @return array<int, array{quantity: float|null, from_stock: float|null, limited_by: array<string, mixed>|null, unchecked: list<string|null>}> by the key of the BOM
      */
     public function producibleEach(array $boms, array $claimed = [], array $decimals = []): array
     {
@@ -182,7 +183,7 @@ class MaterialAllocationService
                 'quantity' => $limit['quantity'] ?? null,
                 'from_stock' => $this->limitOf($components, $stock, [], $decimals[$key] ?? 2)['quantity'] ?? null,
                 'limited_by' => $limit['limited_by'] ?? null,
-                'unchecked' => array_values(array_map(fn (array $item) => (string) ($item['material_name'] ?? $item['material_code'] ?? '?'), $unchecked)),
+                'unchecked' => array_values(array_map(fn (array $item) => $item['material_name'] ?? $item['material_code'] ?? null, $unchecked)),
             ];
         }
 
