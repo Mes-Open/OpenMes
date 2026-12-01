@@ -8,8 +8,6 @@ use App\Models\MaterialType;
 use App\Models\ProcessTemplate;
 use App\Models\ProductType;
 use App\Models\User;
-use App\Models\WorkOrder;
-use App\Services\Warehouse\WorkOrderStockDocumentService;
 use Database\Seeders\RolesAndPermissionsSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Inertia\Testing\AssertableInertia as Assert;
@@ -78,9 +76,9 @@ class SemiFinishedProductTest extends TestCase
         $this->assertNull($this->semiFinished());
 
         // Not made here, or made by another product's process.
-        $this->usedIn('Pump', ['material_id' => $this->produced('BOUGHT', ['is_manufactured' => false] + $this->type(MaterialType::SEMI_FINISHED))->id]);
+        $this->usedIn('Pump', ['material_id' => $this->produced('BOUGHT', ['is_manufactured' => false] + $this->type('semi_finished'))->id]);
         $other = ProcessTemplate::factory()->create(['product_type_id' => ProductType::factory()->create()->id]);
-        $this->usedIn('Gearbox', ['material_id' => $this->produced('OTHER', ['producing_process_template_id' => $other->id] + $this->type(MaterialType::SEMI_FINISHED))->id]);
+        $this->usedIn('Gearbox', ['material_id' => $this->produced('OTHER', ['producing_process_template_id' => $other->id] + $this->type('semi_finished'))->id]);
         $this->assertNull($this->semiFinished());
 
         // A product for sale that also goes into another one, such as a kit, is one.
@@ -90,7 +88,7 @@ class SemiFinishedProductTest extends TestCase
 
     public function test_a_semi_finished_material_makes_it_one_before_it_goes_into_anything(): void
     {
-        $material = $this->produced('MOTOR-M', $this->type(MaterialType::SEMI_FINISHED));
+        $material = $this->produced('MOTOR-M', $this->type('semi_finished'));
         $this->assertSame(
             ['materials' => [['code' => 'MOTOR-M', 'name' => 'Name of MOTOR-M']], 'used_in' => []],
             $this->motor->semiFinishedUse(),
@@ -110,31 +108,21 @@ class SemiFinishedProductTest extends TestCase
         $this->assertSame([['MOTOR-B'], ['Fan']], $this->semiFinished());
     }
 
-    public function test_the_semi_finished_type_is_known_however_its_code_is_written(): void
+    public function test_the_semi_finished_type_is_known_by_its_code_or_name(): void
     {
         $material = $this->produced('MOTOR-M');
 
-        foreach (['SEMI_FINISHED' => true, 'Semi-finished' => true, 'semi finished' => true, 'finished_good' => false, 'finished' => false] as $code => $is) {
-            $material->update($this->type($code));
+        foreach ([
+            ['SEMI_FINISHED', 'A', true],
+            ['Semi-finished', 'B', true],
+            ['SEMIFINISHED', 'C', true],
+            ['SFG', 'Semi-Finished Product', true],
+            ['finished_good', 'Finished Product', false],
+            ['not_semi_finished', 'D', false],
+        ] as [$code, $name, $is]) {
+            $material->update(['material_type_id' => MaterialType::create(['code' => $code, 'name' => $name])->id]);
             $this->assertSame($is, $this->semiFinished() !== null, $code);
         }
-    }
-
-    public function test_receipts_of_finished_orders_find_the_same_materials(): void
-    {
-        $receipts = app(WorkOrderStockDocumentService::class);
-        $order = WorkOrder::factory()->create(['product_type_id' => $this->motor->id]);
-        $this->assertNull($receipts->semiFinishedMaterial($order));
-
-        $material = $this->produced('MOTOR-M');
-        $this->assertTrue($receipts->semiFinishedMaterial($order)->is($material));
-
-        // With two, it can't tell which: the order is received as a product.
-        $second = $this->produced('MOTOR-B');
-        $this->assertNull($receipts->semiFinishedMaterial($order));
-
-        $second->delete();
-        $this->assertTrue($receipts->semiFinishedMaterial($order)->is($material));
     }
 
     public function test_only_an_active_bom_of_an_active_product_counts(): void

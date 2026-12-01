@@ -10,19 +10,22 @@ class MaterialType extends Model
 {
     use HasFactory;
 
-    /** Code of the type MaterialTypesSeeder adds for semi-finished products. */
-    public const SEMI_FINISHED = 'semi_finished';
-
     protected $fillable = [
         'code',
         'name',
         'tenant_id',
     ];
 
-    /** However the code is written: imports and other seeders add their own, such as SEMI-FINISHED. */
+    /**
+     * By its code or name, however it is written. The default type is
+     * semi_finished, but the code can be changed, and imports add types of their
+     * own, such as SEMI-FINISHED.
+     */
     public function isSemiFinished(): bool
     {
-        return str_replace(['-', ' '], '_', mb_strtolower(trim((string) $this->code))) === self::SEMI_FINISHED;
+        return collect([$this->code, $this->name])->contains(
+            fn (?string $text) => str_starts_with(preg_replace('/[^a-z]/', '', mb_strtolower((string) $text)), 'semifinished'),
+        );
     }
 
     public function materials(): HasMany

@@ -28,8 +28,7 @@ use Illuminate\Support\Facades\Log;
  * recorded it, and fall back to the order's BOM × produced quantity when it did
  * not — a bakery that books flour by recipe still gets a correct release.
  *
- * A semi-finished part — here any product type that some material is produced
- * by, while the process template page leaves out products for sale — is
+ * A semi-finished part — a product type that some material is produced by — is
  * received as that material into the raw-material warehouse, with one released
  * lot per batch when lot tracking is on. Booked as a product it would never reach
  * the material the next BOM level consumes, so MRP, allocation and lot genealogy
@@ -201,7 +200,9 @@ class WorkOrderStockDocumentService
             return null;
         }
 
-        $materials = Material::producedByProduct($workOrder->product_type_id)
+        $materials = Material::query()
+            ->where('is_manufactured', true)
+            ->whereHas('producingTemplate', fn ($q) => $q->where('product_type_id', $workOrder->product_type_id))
             ->limit(2)
             ->get();
 
