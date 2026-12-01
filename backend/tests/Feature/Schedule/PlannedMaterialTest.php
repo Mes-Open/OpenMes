@@ -295,22 +295,29 @@ class PlannedMaterialTest extends TestCase
     public static function stops(): array
     {
         return [
-            'paused' => [['status' => WorkOrder::STATUS_PAUSED], true],
+            'paused with output' => [['status' => WorkOrder::STATUS_PAUSED, 'produced_qty' => 1], true],
+            'paused with a batch' => [['status' => WorkOrder::STATUS_PAUSED], true, Batch::STATUS_IN_PROGRESS],
+            'paused before it started' => [['status' => WorkOrder::STATUS_PAUSED], false, Batch::STATUS_PENDING],
             'on change hold' => [['status' => WorkOrder::STATUS_CHANGE_HOLD], true],
             'blocked' => [['status' => WorkOrder::STATUS_BLOCKED, 'status_before_block' => WorkOrder::STATUS_IN_PROGRESS], true],
+            'blocked by hand' => [['status' => WorkOrder::STATUS_BLOCKED], true, Batch::STATUS_DONE],
             'blocked before it started' => [['status' => WorkOrder::STATUS_BLOCKED, 'status_before_block' => WorkOrder::STATUS_ACCEPTED], false],
         ];
     }
 
     #[DataProvider('stops')]
-    public function test_an_order_in_progress_keeps_its_place_while_it_is_stopped(array $stop, bool $started): void
+    public function test_an_order_in_progress_keeps_its_place_while_it_is_stopped(array $stop, bool $started, ?string $batch = null): void
     {
         $planned = $this->order(60, ['due_date' => '2026-03-03', 'planned_start_at' => '2026-03-03 06:00:00']);
         $stopped = $this->order(60, $stop);
+        if ($batch) {
+            Batch::factory()->create(['work_order_id' => $stopped->id, 'status' => $batch]);
+        }
         $planner = app(PlannedMaterialService::class);
 
         // Like a running one, it needs no date to have its place.
         $this->assertSame([$started ? $planned->id : $stopped->id], array_keys($this->shortages($stopped)));
+        $this->assertSame([$started, $started], [$stopped->fresh()->isUnderway(), WorkOrder::underway()->whereKey($stopped->id)->exists()]);
         $this->assertSame($started ? [$planned->id] : [], array_keys($planner->shortagesOfRun(collect([$planned]))));
 
         // It also keeps what there is when that is not enough.
@@ -339,6 +346,17 @@ class PlannedMaterialTest extends TestCase
         ]);
         $this->assertSame([], $this->shortages($next));
         $this->assertEquals([$this->steel->id => 60], app(PlannedMaterialService::class)->claims());
+    }
+
+    public function test_what_a_cancelled_batch_packed_is_needed_again(): void
+    {
+        $order = $this->order(40, ['due_date' => '2026-03-03']);
+        $batch = Batch::factory()->create(['work_order_id' => $order->id, 'target_qty' => 40, 'status' => Batch::STATUS_IN_PROGRESS]);
+        app(PalletBackflushService::class)->backflush(Pallet::factory()->create(['work_order_id' => $order->id, 'batch_id' => $batch->id]), 40);
+        $this->assertSame([], app(PlannedMaterialService::class)->claims());
+
+        $batch->update(['status' => Batch::STATUS_CANCELLED]);
+        $this->assertEquals([$this->steel->id => 40], app(PlannedMaterialService::class)->claims());
     }
 
     public function test_the_board_counts_orders_outside_the_week_and_line_on_screen(): void

@@ -189,13 +189,18 @@ class WorkOrderImportService
 
         $week = (int) ($options['import_week'] ?? 0);
         $year = (int) ($options['production_year'] ?? 0);
+        $month = (int) ($options['import_month'] ?? 0);
         $period = array_filter([
             'week_number' => $week,
-            'month_number' => (int) ($options['import_month'] ?? 0),
+            'month_number' => $month,
             // A week is always saved with its ISO year, or it would mean a
             // different one as time goes by.
             'production_year' => $year ?: ($week ? IsoWeek::nearestYear($week, now()) : null),
         ]);
+        // The year is now the month's, so a week the order had would move to it.
+        if ($month && ! $week) {
+            $period['week_number'] = null;
+        }
 
         $lines = Line::pluck('id', 'code');
         $productTypes = ProductType::get(['id', 'code'])->keyBy('code');
@@ -277,6 +282,11 @@ class WorkOrderImportService
 
                 if ($extra !== []) {
                     $data['extra_data'] = array_merge($existing->extra_data ?? [], $extra);
+                }
+
+                // A year without a week or month is for orders that have no week.
+                if ($existing->week_number && ! array_key_exists('week_number', $data)) {
+                    unset($data['production_year']);
                 }
 
                 $existing->update($data);

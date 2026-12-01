@@ -36,6 +36,19 @@ describe('planned start and deadline', () => {
     });
 });
 
+describe('an order planned for a week', () => {
+    const week = { ...order, due_date: null, planned_start_at: null, week_number: 1 };
+    it('shows on the Monday of that week in its own year', () => {
+        const overdue = { ...week, week_start: '2025-12-29' };
+        expect(onMonthlyDay(overdue, '2025-12-29')).toBe(true);
+        expect(onMonthlyDay(overdue, '2027-01-04')).toBe(false);
+    });
+    it('shows by its number when the server does not send the Monday', () => {
+        expect(onMonthlyDay(week, '2027-01-04')).toBe(true);
+        expect(onMonthlyDay(week, '2027-01-05')).toBe(false);
+    });
+});
+
 describe('midnight boundary', () => {
     const midnight = { ...order, planned_start_at: '2026-09-18T16:00:00+02:00', planned_end_at: '2026-09-19T00:00:00+02:00' };
     it('keeps a block ending at midnight draggable on its starting day', () => {

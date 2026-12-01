@@ -759,23 +759,35 @@ class WorkOrder extends Model
     }
 
     /**
-     * Production has started and is to go on, also while it is stopped: only a
-     * running order can be paused or held, and a block remembers what it replaced.
+     * Production has started and is to go on, also while it is stopped. A
+     * status alone does not say so: an order can be set to paused or blocked
+     * before it has started. Only a running one can be put on change hold.
      */
     public function isUnderway(): bool
     {
-        return in_array($this->status, [self::STATUS_IN_PROGRESS, self::STATUS_PAUSED, self::STATUS_CHANGE_HOLD], true)
-            || ($this->status === self::STATUS_BLOCKED && $this->status_before_block === self::STATUS_IN_PROGRESS);
+        if (! in_array($this->status, self::HELD_STATUSES, true)) {
+            return $this->status === self::STATUS_IN_PROGRESS;
+        }
+
+        return $this->status === self::STATUS_CHANGE_HOLD
+            || ($this->status === self::STATUS_BLOCKED && $this->status_before_block === self::STATUS_IN_PROGRESS)
+            || (float) $this->produced_qty > 0
+            || $this->batches->whereIn('status', [Batch::STATUS_IN_PROGRESS, Batch::STATUS_DONE])->isNotEmpty();
     }
 
     /** Scope to orders that are underway, see {@see isUnderway()}. */
     public function scopeUnderway($query)
     {
         return $query->where(fn ($query) => $query
-            ->whereIn('status', [self::STATUS_IN_PROGRESS, self::STATUS_PAUSED, self::STATUS_CHANGE_HOLD])
+            ->whereIn('status', [self::STATUS_IN_PROGRESS, self::STATUS_CHANGE_HOLD])
             ->orWhere(fn ($blocked) => $blocked
                 ->where('status', self::STATUS_BLOCKED)
-                ->where('status_before_block', self::STATUS_IN_PROGRESS)));
+                ->where('status_before_block', self::STATUS_IN_PROGRESS))
+            ->orWhere(fn ($stopped) => $stopped
+                ->whereIn('status', [self::STATUS_PAUSED, self::STATUS_BLOCKED])
+                ->where(fn ($started) => $started
+                    ->where('produced_qty', '>', 0)
+                    ->orWhereHas('batches', fn ($batch) => $batch->whereIn('status', [Batch::STATUS_IN_PROGRESS, Batch::STATUS_DONE])))));
     }
 
     /**

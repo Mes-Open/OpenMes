@@ -245,9 +245,12 @@ class MaterialAllocationService
 
         // What packing on a pallet has booked (backflush) is off stock already.
         // That replaces taking material to batches, so the two never add up.
-        // It stays booked when the pallet is deleted.
+        // It stays booked when the pallet is deleted. A cancelled batch is made
+        // again, with material of its own.
         DB::table('stock_movements')
             ->join('pallets', 'pallets.id', '=', 'stock_movements.source_id')
+            ->leftJoin('batches', 'batches.id', '=', 'pallets.batch_id')
+            ->where(fn ($query) => $query->whereNull('batches.id')->orWhere('batches.status', '!=', 'CANCELLED'))
             ->where('stock_movements.source_type', StockMovement::SOURCE_PALLET)
             ->where('stock_movements.movement_type', StockMovement::TYPE_CONSUME)
             ->whereIntegerInRaw('pallets.work_order_id', $workOrders->pluck('id'))

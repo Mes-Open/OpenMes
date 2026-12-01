@@ -27,15 +27,18 @@ class ExistingIsoWeek implements DataAwareRule, ValidationRule
 
     public function validate(string $attribute, mixed $value, Closure $fail): void
     {
+        $week = filter_var($value, FILTER_VALIDATE_INT);
         $year = data_get($this->data, $this->yearField);
-        if (! is_numeric($value) || ($year && ! is_numeric($year))) {
-            return; // The other rules say so.
+        $given = $year !== null && $year !== '';
+        $year = filter_var($year, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1900, 'max_range' => 9999]]);
+        if ($week === false || ($given && $year === false)) {
+            return; // The fields' own rules say what is wrong.
         }
 
-        if ($year && ! IsoWeek::exists((int) $year, (int) $value)) {
-            $fail(__('There is no week :week in :year.', ['week' => $value, 'year' => $year]));
-        } elseif (! $year && IsoWeek::nearestYear((int) $value, now()) === null) {
-            $fail(__('There is no week :week around today. Enter its year.', ['week' => $value]));
+        if ($given && ! IsoWeek::exists($year, $week)) {
+            $fail(__('There is no week :week in :year.', ['week' => $week, 'year' => $year]));
+        } elseif (! $given && IsoWeek::nearestYear($week, now()) === null) {
+            $fail(__('There is no week :week around today. Enter its year.', ['week' => $week]));
         }
     }
 }

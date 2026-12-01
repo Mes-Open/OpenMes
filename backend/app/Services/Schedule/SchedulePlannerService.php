@@ -328,8 +328,9 @@ class SchedulePlannerService
             }
         }
 
-        if (array_key_exists('week_number', $data)) {
-            $data['production_year'] = $this->yearOfWeek($workOrder, $data['week_number']);
+        if (array_key_exists('week_number', $data) || ! empty($input['production_year'])) {
+            $week = array_key_exists('week_number', $data) ? $data['week_number'] : $workOrder->week_number;
+            $data['production_year'] = $this->yearOfWeek($workOrder, (int) $week, (int) ($input['production_year'] ?? 0));
         }
 
         $newPrimary = array_key_exists('line_id', $data) ? $data['line_id'] : $workOrder->line_id;
@@ -524,10 +525,9 @@ class SchedulePlannerService
             'line_id' => $s['line_id'] ?? null,
             'due_date' => $s['due_date'] ?? null,
             'week_number' => $s['week_number'] ?? null,
-            // Changes logged before the year was kept with the week don't have it.
             'production_year' => array_key_exists('production_year', $s)
                 ? $s['production_year']
-                : $this->yearOfWeek($workOrder, $s['week_number'] ?? null),
+                : $this->yearNotLogged($workOrder, (int) ($s['week_number'] ?? 0)),
             'shift_number' => $s['shift_number'] ?? null,
             'end_date' => $s['end_date'] ?? null,
             'end_shift_number' => $s['end_shift_number'] ?? null,
@@ -553,17 +553,43 @@ class SchedulePlannerService
     }
 
     /**
-     * The year to save when the order's week is set: its own while the week
-     * stays the same, or else the one in which the new week is closest to the
-     * old one, or to today when the old one has passed.
+     * The year to save when the order's week is set: the one that was sent, or
+     * its own while the week stays the same, or else the one in which the new
+     * week is closest to the old one, or to today when the old one has passed.
+     *
+     * @param  int  $week  0 when the order is no longer planned for a week
+     * @param  int  $year  0 when none was sent
      */
-    private function yearOfWeek(WorkOrder $workOrder, int|string|null $week): ?int
+    private function yearOfWeek(WorkOrder $workOrder, int $week, int $year): ?int
     {
-        if (! $week || (int) $week === (int) $workOrder->week_number) {
+        if ($week === 0 || ($year === 0 && $week === (int) $workOrder->week_number)) {
             return $workOrder->production_year;
         }
 
-        return IsoWeek::nearestYear((int) $week, max($workOrder->weekStart(), Carbon::today()));
+        $saved = $year ?: IsoWeek::nearestYear($week, max($workOrder->weekStart(), Carbon::today()));
+        if ($saved === null || ! IsoWeek::exists($saved, $week)) {
+            throw \Illuminate\Validation\ValidationException::withMessages(['week_number' => $saved === null
+                ? __('There is no week :week around today. Enter its year.', ['week' => $week])
+                : __('There is no week :week in :year.', ['week' => $week, 'year' => $saved])]);
+        }
+
+        return $saved;
+    }
+
+    /**
+     * The year of a week restored from a change logged before the year was. At
+     * that time edits left the year alone, so while the order has no week, its
+     * year is still the one of the week it had.
+     */
+    private function yearNotLogged(WorkOrder $workOrder, int $week): ?int
+    {
+        $year = $workOrder->production_year;
+
+        return match (true) {
+            $week === 0, $week === (int) $workOrder->week_number => $year,
+            ! $workOrder->week_number && $year && IsoWeek::exists($year, $week) => $year,
+            default => IsoWeek::nearestYear($week, max($workOrder->weekStart(), Carbon::today())) ?? $year,
+        };
     }
 
     /**
@@ -669,6 +695,7 @@ class SchedulePlannerService
                 'end_shift_number' => $p->end_shift_number,
             ])->values()->all(),
             'week_number' => $wo->week_number,
+            'week_start' => $wo->weekStart()?->format('Y-m-d'),
             'month_number' => $wo->month_number,
             'shift_number' => $wo->shift_number,
             'end_shift_number' => $wo->end_shift_number,

@@ -113,7 +113,7 @@ class PlannedMaterialService
         $lineIds = $this->activeLineIds();
         $columns = $this->columns();
 
-        return WorkOrder::query()
+        $orders = WorkOrder::query()
             ->with('extraPlacements')
             ->whereIn('status', self::OPEN_STATUSES)
             ->whereNotNull('process_snapshot')
@@ -127,11 +127,15 @@ class PlannedMaterialService
                         ->orWhereNotNull('week_number')
                         ->orWhereNotNull('planned_start_at'))))
             ->get([
-                'id', 'status', 'status_before_block', 'line_id', 'planned_qty', 'priority', 'priority_score',
+                'id', 'status', 'status_before_block', 'line_id', 'planned_qty', 'produced_qty', 'priority', 'priority_score',
                 'due_date', 'week_number', 'production_year', 'shift_number', 'planned_start_at', 'planned_end_at',
                 // Only the part that is read: with its routing, a snapshot is large.
                 'process_snapshot->bom as snapshot_bom',
-            ])
+            ]);
+        // What tells whether a stopped order had started.
+        $orders->whereIn('status', WorkOrder::HELD_STATUSES)->load('batches:id,work_order_id,batch_number,status');
+
+        return $orders
             ->each(fn (WorkOrder $order) => $order->setRawAttributes([
                 ...array_diff_key($order->getAttributes(), ['snapshot_bom' => true]),
                 'process_snapshot' => '{"bom":'.($order->getAttributes()['snapshot_bom'] ?? '[]').'}',
