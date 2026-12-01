@@ -3,13 +3,16 @@
 namespace Tests\Feature\Warehouse;
 
 use App\Models\Batch;
+use App\Models\BomItem;
 use App\Models\Line;
 use App\Models\Material;
 use App\Models\MaterialLot;
+use App\Models\MaterialType;
 use App\Models\ProcessTemplate;
 use App\Models\ProductType;
 use App\Models\StockDocument;
 use App\Models\Warehouse;
+use App\Models\WarehouseStock;
 use App\Models\WorkOrder;
 use App\Services\Warehouse\StockDocumentService;
 use App\Services\Warehouse\WorkOrderStockDocumentService;
@@ -18,9 +21,10 @@ use Illuminate\Support\Facades\DB;
 use Tests\TestCase;
 
 /**
- * A work order that makes a semi-finished part (a product type some material is
- * produced by) books its output as that material, so the next BOM level, MRP and
- * lot genealogy see it. A product with no material keeps the product receipt.
+ * A work order that makes a semi-finished part (a product type whose material
+ * other products are made with) books its output as that material, so the next
+ * BOM level, MRP and lot genealogy see it. A product for sale keeps the product
+ * receipt, whether or not it makes a material to trace its lots.
  */
 class SemiFinishedReceiptTest extends TestCase
 {
@@ -45,8 +49,26 @@ class SemiFinishedReceiptTest extends TestCase
         );
     }
 
-    /** A product type with a template, and the material that template produces. */
+    /** A part: a product type whose template produces a material, and another product made with it. */
     private function semiFinished(string $code = 'PP-1.914'): array
+    {
+        [$product, $material] = $this->forSale($code);
+        $this->usedIn(['material_id' => $material->id]);
+
+        return [$product, $material];
+    }
+
+    /** A BOM line of another product. */
+    private function usedIn(array $line): ProcessTemplate
+    {
+        $template = ProcessTemplate::factory()->create(['product_type_id' => ProductType::factory()->create()->id, 'is_active' => true]);
+        BomItem::factory()->create($line + ['process_template_id' => $template->id]);
+
+        return $template;
+    }
+
+    /** A product type whose template produces a material nothing is made with. */
+    private function forSale(string $code = 'FG-MOTOR'): array
     {
         $product = ProductType::factory()->create(['code' => $code, 'unit_of_measure' => 'pcs']);
         $template = ProcessTemplate::factory()->create(['product_type_id' => $product->id, 'is_active' => true]);
@@ -275,5 +297,152 @@ class SemiFinishedReceiptTest extends TestCase
         $this->service->generateForCompletion($workOrder);
 
         $this->assertSame('L-0002-'.$batch->id.'-2', MaterialLot::where('source_batch_id', $batch->id)->sole()->lot_number);
+    }
+
+    /** The type of the order's receipt: 'material_receipt' or 'product_receipt'. */
+    private function receiptTypeFor(ProductType $product): string
+    {
+        $workOrder = $this->workOrder($product, 10);
+        $this->service->generateForCompletion($workOrder);
+
+        return StockDocument::where('work_order_id', $workOrder->id)
+            ->whereIn('type', [StockDocument::TYPE_MATERIAL_RECEIPT, StockDocument::TYPE_PRODUCT_RECEIPT])
+            ->sole()->type;
+    }
+
+    public function test_a_product_for_sale_goes_to_finished_goods_even_when_it_makes_a_material(): void
+    {
+        [$product, $material] = $this->forSale();
+        $workOrder = $this->workOrder($product, 80);
+
+        $this->service->generateForCompletion($workOrder);
+
+        $receipt = StockDocument::where('work_order_id', $workOrder->id)->with('lines')->sole();
+        $this->assertSame(StockDocument::TYPE_PRODUCT_RECEIPT, $receipt->type);
+        $this->assertSame('FG-1', $receipt->warehouse->code);
+        $this->assertSame($product->id, $receipt->lines->sole()->product_type_id);
+        $this->assertEquals(80.0, (float) $receipt->lines->sole()->quantity);
+
+        app(StockDocumentService::class)->post($receipt);
+        $this->assertEquals(0.0, (float) $material->fresh()->stock_quantity);
+        $this->assertEquals(80.0, (float) WarehouseStock::where('product_type_id', $product->id)->sole()->quantity);
+        $this->assertSame(0, WarehouseStock::where('material_id', $material->id)->count());
+    }
+
+    public function test_the_lots_of_a_product_for_sale_are_still_traced(): void
+    {
+        $this->enableLotTracking();
+        [$product, $material] = $this->forSale();
+        $workOrder = $this->workOrder($product, 80);
+        $batch = fn (int $number, float $produced, array $attributes = []) => Batch::factory()->create($attributes + [
+            'work_order_id' => $workOrder->id, 'batch_number' => $number, 'produced_qty' => $produced, 'lot_number' => "L-000$number",
+        ]);
+        $first = $batch(1, 50);
+        $second = $batch(2, 30);
+        $batch(3, 0);
+        $batch(4, 5, ['status' => Batch::STATUS_CANCELLED]);
+
+        $this->service->generateForCompletion($workOrder);
+        $this->assertSame([], $this->service->generateForCompletion($workOrder));
+
+        $receipt = StockDocument::where('work_order_id', $workOrder->id)->with('lines')->sole();
+        $this->assertEquals(80.0, (float) $receipt->lines->sole()->quantity);
+        app(StockDocumentService::class)->post($receipt);
+
+        $this->assertEquals(
+            [[$first->id, 'L-0001', 50], [$second->id, 'L-0002', 30]],
+            MaterialLot::orderBy('id')->get()->map(fn (MaterialLot $lot) => [$lot->source_batch_id, $lot->lot_number, (float) $lot->quantity_received])->all(),
+        );
+        // The pieces are in stock as the product, so none can be picked as the material.
+        foreach (MaterialLot::all() as $lot) {
+            $this->assertSame($material->id, $lot->material_id);
+            $this->assertSame(MaterialLot::STATUS_RELEASED, $lot->status);
+            $this->assertFalse($lot->isAvailable());
+        }
+    }
+
+    public function test_a_product_for_sale_is_traced_without_a_finished_goods_warehouse(): void
+    {
+        $this->enableLotTracking();
+        Warehouse::where('code', 'FG-1')->delete();
+        [$product] = $this->forSale();
+        $workOrder = $this->workOrder($product, 10);
+        $batch = Batch::factory()->create(['work_order_id' => $workOrder->id, 'batch_number' => 1, 'produced_qty' => 10]);
+
+        $this->assertSame([], $this->service->generateForCompletion($workOrder));
+        $this->assertSame($batch->id, MaterialLot::sole()->source_batch_id);
+    }
+
+    public function test_a_part_is_of_the_semi_finished_type_or_used_by_another_product(): void
+    {
+        [$product, $material] = $this->forSale();
+
+        // Its own BOM, a deleted one and one of a deleted product don't make it a part.
+        BomItem::factory()->create(['process_template_id' => $material->producing_process_template_id, 'material_id' => null, 'product_type_id' => $product->id]);
+        $this->usedIn(['material_id' => $material->id])->delete();
+        ProductType::find($this->usedIn(['material_id' => $material->id])->product_type_id)->delete();
+        $this->assertSame('product_receipt', $this->receiptTypeFor($product));
+
+        // An inactive BOM does: its open orders may still need it.
+        $byMaterial = $this->usedIn(['material_id' => $material->id]);
+        $byMaterial->update(['is_active' => false]);
+        $this->assertSame('material_receipt', $this->receiptTypeFor($product));
+        $byMaterial->delete();
+        $this->assertSame('product_receipt', $this->receiptTypeFor($product));
+
+        $byProduct = $this->usedIn(['material_id' => null, 'product_type_id' => $product->id]);
+        $this->assertSame('material_receipt', $this->receiptTypeFor($product));
+        $byProduct->delete();
+
+        foreach (['finished_good' => 'product_receipt', 'semi_finished' => 'material_receipt', 'Semi-Finished' => 'material_receipt'] as $code => $type) {
+            $material->update(['material_type_id' => MaterialType::create(['code' => $code, 'name' => $code])->id]);
+            $this->assertSame($type, $this->receiptTypeFor($product), $code);
+        }
+    }
+
+    public function test_the_frozen_bom_of_another_products_open_order_makes_it_a_part(): void
+    {
+        [$product, $material] = $this->forSale();
+        $order = WorkOrder::factory()->create(['product_type_id' => ProductType::factory(), 'status' => WorkOrder::STATUS_ACCEPTED]);
+
+        foreach ([
+            ['material_id' => $material->id],
+            ['component_kind' => 'product_type', 'material_id' => null, 'product_type_id' => $product->id],
+            ['material_code' => $material->code],
+        ] as $line) {
+            $order->update(['process_snapshot' => ['bom' => [$line]], 'status' => WorkOrder::STATUS_ACCEPTED]);
+            $this->assertSame('material_receipt', $this->receiptTypeFor($product), json_encode($line));
+
+            $order->update(['status' => WorkOrder::STATUS_DONE]);
+            $this->assertSame('product_receipt', $this->receiptTypeFor($product), json_encode($line));
+        }
+
+        // Other components, no BOM at all, and the product's own order.
+        $order->update(['process_snapshot' => ['bom' => [['material_id' => $material->id + 1, 'material_code' => 'OTHER']]], 'status' => WorkOrder::STATUS_ACCEPTED]);
+        WorkOrder::factory()->create(['process_snapshot' => ['steps' => []]]);
+        WorkOrder::factory()->create(['process_snapshot' => null]);
+        $this->workOrder($product, 1)->update(['process_snapshot' => ['bom' => [['material_id' => $material->id]]]]);
+        $this->assertSame('product_receipt', $this->receiptTypeFor($product));
+    }
+
+    public function test_an_order_is_not_received_again_when_its_product_stops_being_a_part(): void
+    {
+        [$product, $material] = $this->forSale();
+        $template = $this->usedIn(['material_id' => $material->id]);
+        $workOrder = $this->workOrder($product, 10);
+        $this->service->generateForCompletion($workOrder);
+
+        $template->delete();
+        $this->assertSame([], $this->service->generateForCompletion($workOrder));
+        $this->assertSame(StockDocument::TYPE_MATERIAL_RECEIPT, StockDocument::where('work_order_id', $workOrder->id)->sole()->type);
+
+        // Material returned from the floor is not the order's output.
+        $other = $this->workOrder($product, 10);
+        app(StockDocumentService::class)->createDraft([
+            'type' => StockDocument::TYPE_MATERIAL_RECEIPT,
+            'work_order_id' => $other->id,
+            'lines' => [['material_id' => Material::factory()->create()->id, 'quantity' => 1]],
+        ]);
+        $this->assertSame([StockDocument::TYPE_PRODUCT_RECEIPT], array_column($this->service->generateForCompletion($other), 'type'));
     }
 }

@@ -484,15 +484,26 @@ the order's BOM × produced quantity when it didn't — and a product receipt fo
 produced. Review and post them from this page. To turn generation off, set
 `WAREHOUSE_AUTO_DOCUMENTS=false` in `.env`.
 
-An order for a **semi-finished part** — a product that a manufactured material is made
-by (the material's *producing routing* belongs to that product) — gets a **material
-receipt** into the raw-material warehouse instead of a product receipt, so the part is
-in stock where the next level of the BOM, the net requirements report and lot picking
-look for it. With lot tracking on, each batch that produced something becomes a
+An order for a **semi-finished part** gets a **material receipt** into the raw-material
+warehouse instead of a product receipt, so the part is in stock where the next level of
+the BOM, the net requirements report and lot picking look for it. A product is a
+semi-finished part when it makes a manufactured material (the material's *producing
+routing* belongs to that product) and at least one of these is true:
+
+- the material's type is *Semi-Finished Product*;
+- a BOM of another product, active or not, lists the material or the product;
+- so does the BOM an open order of another product was created with.
+
+With lot tracking on, each batch that produced something becomes a
 released lot of that material, linked to the batch, so traceability runs from the
 finished product down through every level. The lot holds nothing until the receipt is
 posted. When two manufactured materials are made by the same product, there is no
 telling which one the order made, and it keeps the product receipt.
+
+A **product for sale** can make a material too, for example to trace its lots or to label
+its pieces with serial numbers. It keeps the product receipt into the finished-goods
+warehouse. With lot tracking on, its batches still become lots of that material. These
+lots are for tracing only and stay empty, as the pieces are in stock as the product.
 
 Create a document by hand with **+ New Document**: pick the type, the warehouse, and
 add one line per item. The item picker follows the type — material documents list

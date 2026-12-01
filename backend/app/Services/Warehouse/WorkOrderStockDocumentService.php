@@ -4,6 +4,7 @@ namespace App\Services\Warehouse;
 
 use App\Models\Batch;
 use App\Models\BatchStepLotConsumption;
+use App\Models\BomItem;
 use App\Models\Material;
 use App\Models\MaterialAllocation;
 use App\Models\MaterialLot;
@@ -11,6 +12,7 @@ use App\Models\StockDocument;
 use App\Models\Warehouse;
 use App\Models\WorkOrder;
 use App\Services\Material\LotPickingService;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 
@@ -28,11 +30,15 @@ use Illuminate\Support\Facades\Log;
  * recorded it, and fall back to the order's BOM × produced quantity when it did
  * not — a bakery that books flour by recipe still gets a correct release.
  *
- * A semi-finished part — a product type that some material is produced by — is
- * received as that material into the raw-material warehouse, with one released
- * lot per batch when lot tracking is on. Booked as a product it would never reach
- * the material the next BOM level consumes, so MRP, allocation and lot genealogy
- * would all lose it between levels.
+ * A semi-finished part — a product type that makes a material other products are
+ * made with — is received as that material into the raw-material warehouse, with
+ * one released lot per batch when lot tracking is on. Booked as a product it would
+ * never reach the material the next BOM level consumes, so MRP, allocation and lot
+ * genealogy would all lose it between levels.
+ *
+ * A product for sale is received as a product even when it makes a material. With
+ * lot tracking on, its batches still get lots, for tracing only: the stock is the
+ * product's, so those lots stay empty.
  */
 class WorkOrderStockDocumentService
 {
@@ -52,8 +58,6 @@ class WorkOrderStockDocumentService
     {
         $created = [];
 
-        $semiFinished = $this->semiFinishedMaterial($workOrder);
-
         foreach ([StockDocument::TYPE_MATERIAL_ISSUE, StockDocument::TYPE_PRODUCT_RECEIPT] as $type) {
             if ($this->alreadyHas($workOrder, $type)) {
                 continue;
@@ -66,18 +70,10 @@ class WorkOrderStockDocumentService
                 && \App\Models\BatchStep::where('kind', \App\Models\TemplateStep::KIND_PACKING)->whereHas('batch', fn ($q) => $q->where('work_order_id', $workOrder->id))->exists()) {
                 continue;
             }
-            if ($type === StockDocument::TYPE_PRODUCT_RECEIPT && $semiFinished) {
-                if (! $this->alreadyHas($workOrder, StockDocument::TYPE_MATERIAL_RECEIPT)
-                    && ($document = $this->generateSemiFinishedReceipt($workOrder, $semiFinished))) {
-                    $created[] = $document;
-                }
-
-                continue;
-            }
 
             $document = $type === StockDocument::TYPE_MATERIAL_ISSUE
                 ? $this->generateMaterialIssue($workOrder)
-                : $this->generateProductReceipt($workOrder);
+                : $this->generateOutputReceipt($workOrder);
 
             if ($document) {
                 $created[] = $document;
@@ -85,6 +81,29 @@ class WorkOrderStockDocumentService
         }
 
         return $created;
+    }
+
+    /**
+     * The receipt of what the order made: as its material when the product is a
+     * semi-finished part, and otherwise as the product.
+     */
+    private function generateOutputReceipt(WorkOrder $workOrder): ?StockDocument
+    {
+        $material = $this->producedMaterial($workOrder);
+
+        if (! $material) {
+            return $this->generateProductReceipt($workOrder);
+        }
+        if ($this->isPart($material)) {
+            return $this->alreadyHas($workOrder, StockDocument::TYPE_MATERIAL_RECEIPT)
+                ? null
+                : $this->generateSemiFinishedReceipt($workOrder, $material);
+        }
+
+        // Not a second time when it was received while the product still counted as a part.
+        return $this->receivedAs($workOrder, $material)
+            ? null
+            : $this->generateTracedProductReceipt($workOrder, $material);
     }
 
     /**
@@ -147,6 +166,28 @@ class WorkOrderStockDocumentService
     }
 
     /**
+     * The product receipt of a product for sale that makes a material. With lot
+     * tracking on, each batch that produced something gets a lot of that material
+     * linked to it, so the product can be traced. Nothing can be picked from these
+     * lots: posting the receipt puts the pieces in stock as the product.
+     */
+    private function generateTracedProductReceipt(WorkOrder $workOrder, Material $material): ?StockDocument
+    {
+        return DB::transaction(function () use ($workOrder, $material) {
+            if ($this->lots->isLotTrackingEnabled()) {
+                $workOrder->batches()
+                    ->where('status', '!=', Batch::STATUS_CANCELLED)
+                    ->where('produced_qty', '>', 0)
+                    ->orderBy('batch_number')
+                    ->get()
+                    ->each(fn (Batch $batch) => $this->lotForBatch($workOrder, $batch, $material));
+            }
+
+            return $this->generateProductReceipt($workOrder);
+        });
+    }
+
+    /**
      * Draft receipt of a semi-finished part as the material it is. With lot
      * tracking on, each batch that produced something gets a released lot linked
      * to it (source_batch_id), empty until the receipt is posted. Returns null when
@@ -194,7 +235,7 @@ class WorkOrderStockDocumentService
      * technology of that product makes the same material. None, or more than one
      * (no way to tell which), keeps the plain product receipt.
      */
-    public function semiFinishedMaterial(WorkOrder $workOrder): ?Material
+    private function producedMaterial(WorkOrder $workOrder): ?Material
     {
         if ($workOrder->product_type_id === null) {
             return null;
@@ -218,6 +259,47 @@ class WorkOrderStockDocumentService
         return $materials->first();
     }
 
+    /**
+     * Whether a produced material is a semi-finished part: it is of that type, or
+     * another product is made with it. A product for sale can have one too, to
+     * trace its lots or to label its pieces with serial numbers.
+     *
+     * BOMs count whether active or not, and so do those frozen on open orders,
+     * which keep using a part its BOM no longer lists. A line can name the
+     * material or the product that makes it, and a frozen one may only have the
+     * material's code. The net requirements report looks at the same BOMs, so it
+     * needs no check of its own: what it plans for is always a part.
+     */
+    private function isPart(Material $material): bool
+    {
+        if ($material->materialType?->isSemiFinished()) {
+            return true;
+        }
+
+        $productId = (int) $material->producingTemplate->product_type_id;
+
+        $inBom = BomItem::query()
+            ->where(fn (Builder $line) => $line->where('material_id', $material->id)->orWhere('product_type_id', $productId))
+            ->whereHas('processTemplate', fn (Builder $template) => $template
+                ->where('product_type_id', '!=', $productId)
+                ->whereHas('productType'))
+            ->exists();
+
+        // Each different frozen BOM is read once: many orders share one.
+        return $inBom || WorkOrder::query()
+            ->whereNotIn('status', WorkOrder::TERMINAL_STATUSES)
+            ->where(fn (Builder $order) => $order->where('product_type_id', '!=', $productId)->orWhereNull('product_type_id'))
+            ->select('process_snapshot->bom as bom')
+            ->distinct()
+            ->toBase()
+            ->get()
+            ->contains(fn (object $order) => collect(json_decode((string) $order->bom, true))->contains(
+                fn (array $line) => (int) ($line['material_id'] ?? 0) === $material->id
+                    || (int) ($line['product_type_id'] ?? 0) === $productId
+                    || ($line['material_code'] ?? null) === $material->code,
+            ));
+    }
+
     /** @param  array<int, array<string, mixed>>  $lines */
     private function createSemiFinishedReceipt(WorkOrder $workOrder, array $lines): StockDocument
     {
@@ -230,9 +312,10 @@ class WorkOrderStockDocumentService
     }
 
     /**
-     * The output lot of one batch: released, so the next level can pick it once
-     * the receipt is posted, and empty until then. Named after the batch's lot
-     * number (or order-batch), suffixed until the number is free.
+     * The output lot of one batch: released, so the next level can pick a part once
+     * its receipt is posted, and empty until then; that of a product for sale stays
+     * empty. Named after the batch's lot number (or order-batch), suffixed until the
+     * number is free.
      */
     private function lotForBatch(WorkOrder $workOrder, Batch $batch, Material $material): MaterialLot
     {
@@ -275,6 +358,15 @@ class WorkOrderStockDocumentService
     {
         return StockDocument::where('work_order_id', $workOrder->id)
             ->where('type', $type)
+            ->exists();
+    }
+
+    /** A material receipt of anything else, such as a return from the floor, doesn't count. */
+    private function receivedAs(WorkOrder $workOrder, Material $material): bool
+    {
+        return StockDocument::where('work_order_id', $workOrder->id)
+            ->where('type', StockDocument::TYPE_MATERIAL_RECEIPT)
+            ->whereHas('lines', fn ($line) => $line->where('material_id', $material->id))
             ->exists();
     }
 
