@@ -7,6 +7,32 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+## [0.30.1] - 2026-12-01
+
+### Security
+
+- **Employee time records can no longer be changed by any signed-in user.** The
+  employee-activity API (`/api/v1/employee-activities` and
+  `/api/v1/employee-activity-custom-types`) checked only that the caller was signed in,
+  so an operator could read, change, reassign and delete any employee's time records,
+  which feed payroll and the production cost report. It now goes through a policy:
+  - Admins and Supervisors read and manage every worker's records;
+  - anyone else reads only the records of the worker linked to their own account,
+    in the list, a single record and the team day view; they cannot create, change
+    or delete records;
+  - only an Admin changes the custom activity types.
+
+  Reported by nsqk.
+
+### Fixed
+
+- **Employee time record changes are audited.** Every create, change and delete is
+  written to the audit log with the user who made it and the values before and after.
+- **Employee time records validate against the caller's own tenant.** A worker, work
+  order or line from another tenant is rejected, and a custom activity type code only
+  has to be unique within the tenant. Validation moved into Form Requests, and a change
+  to only the start or the end of a record is checked against the stored other end.
+
 ## [0.30.0] - 2026-11-30
 
 ### Added
