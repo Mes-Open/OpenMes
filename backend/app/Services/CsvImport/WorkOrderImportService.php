@@ -198,7 +198,7 @@ class WorkOrderImportService
             'production_year' => $year ?: ($week ? IsoWeek::nearestYear($week, now()) : null),
         ]);
         // The year is now the month's, so a week the order had would move to it.
-        if ($month && ! $week) {
+        if ($month && $year && ! $week) {
             $period['week_number'] = null;
         }
 

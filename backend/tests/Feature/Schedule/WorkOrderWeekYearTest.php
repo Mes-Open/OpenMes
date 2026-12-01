@@ -143,6 +143,9 @@ class WorkOrderWeekYearTest extends TestCase
         $import(['production_year' => 2026]);
         $this->assertSame([2, 2027], [$order->fresh()->week_number, $order->fresh()->production_year]);
 
+        $import(['import_month' => 12]);
+        $this->assertSame([2, 2027], [$order->fresh()->week_number, $order->fresh()->production_year]);
+
         $import(['import_month' => 12, 'production_year' => 2026]);
         $order->refresh();
         $this->assertSame([null, 12, 2026], [$order->week_number, $order->month_number, $order->production_year]);
@@ -247,20 +250,33 @@ class WorkOrderWeekYearTest extends TestCase
         $this->assertSame([53, 2026], [$order->fresh()->week_number, $order->fresh()->production_year]);
     }
 
-    public function test_undoing_a_change_logged_without_a_year_keeps_the_year_of_the_cleared_week(): void
+    public static function clearedWeeks(): array
     {
-        Carbon::setTestNow('2026-12-01 08:00:00');
+        return [
+            // day of the change, week and year it was cleared with, ISO year
+            'far ahead' => ['2026-12-01', 30, 2027, 2027],
+            'overdue' => ['2026-04-01', 2, 2026, 2026],
+            'the calendar year of an import in December' => ['2026-12-28', 1, 2026, 2027],
+            'the calendar year of an import on 1 January' => ['2027-01-01', 53, 2027, 2026],
+        ];
+    }
+
+    #[DataProvider('clearedWeeks')]
+    public function test_undoing_a_change_logged_without_a_year_keeps_the_year_of_the_cleared_week(string $changed, int $week, int $year, int $isoYear): void
+    {
+        Carbon::setTestNow("{$changed} 08:00:00");
         // Dropped on a day before the upgrade: that cleared the week only.
-        $order = $this->order(['week_number' => null, 'production_year' => 2027, 'due_date' => '2027-07-28']);
+        $order = $this->order(['week_number' => null, 'production_year' => $year, 'due_date' => '2027-07-28']);
         $after = collect(app(SchedulePlannerService::class)->placementSnapshot($order))->except('production_year')->all();
         $log = ScheduleChangeLog::create([
             'work_order_id' => $order->id, 'action' => 'reschedule',
-            'before' => ['week_number' => 30, 'due_date' => null] + $after, 'after' => $after,
+            'before' => ['week_number' => $week, 'due_date' => null] + $after, 'after' => $after,
         ]);
 
+        Carbon::setTestNow('2027-08-02 08:00:00'); // When it is undone makes no difference.
         $this->actingAs($this->admin)->postJson("/admin/schedule/changes/{$log->id}/undo")->assertOk();
 
-        $this->assertSame([30, 2027], [$order->fresh()->week_number, $order->fresh()->production_year]);
+        $this->assertSame([$week, $isoYear], [$order->fresh()->week_number, $order->fresh()->production_year]);
     }
 
     public function test_undoing_a_change_logged_without_a_year_finds_it(): void
@@ -321,6 +337,17 @@ class WorkOrderWeekYearTest extends TestCase
         $saved = DB::table('work_orders')->find($order->id);
         $this->assertSame($isoYear, (int) $saved->production_year);
         $this->assertSame("{$updated} 12:00:00", $saved->updated_at);
+    }
+
+    public function test_the_migration_counts_a_run_that_was_interrupted(): void
+    {
+        $order = $this->order(['week_number' => 1, 'production_year' => 2026]);
+        DB::table('work_orders')->update(['created_at' => '2026-03-02 07:00:00', 'updated_at' => '2026-12-20 12:00:00']);
+        $this->importRun('2026-12-20', ['import_week' => '1', 'production_year' => '2026'], ['updated_rows' => 0, 'status' => CsvImport::STATUS_FAILED]);
+
+        (require database_path('migrations/2026_12_01_100000_save_the_iso_year_of_work_order_weeks.php'))->up();
+
+        $this->assertSame(2027, $order->fresh()->production_year);
     }
 
     public static function runsThatChangedNothing(): array

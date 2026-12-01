@@ -21,8 +21,9 @@ return new class extends Migration
             ->where('entity', 'work_orders')
             ->where('dry_run', false)
             // Only these can have changed the week of an order that was there.
+            // One that was interrupted may not have counted what it changed.
             ->where('import_strategy', 'update_or_create')
-            ->where('updated_rows', '>', 0)
+            ->where(fn ($run) => $run->where('updated_rows', '>', 0)->orWhere('status', '!=', 'COMPLETED'))
             ->whereNotNull('options')
             ->orderBy('created_at')
             ->get(['tenant_id', 'options', 'created_at'])

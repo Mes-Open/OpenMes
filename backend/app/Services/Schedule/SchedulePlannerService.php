@@ -527,7 +527,7 @@ class SchedulePlannerService
             'week_number' => $s['week_number'] ?? null,
             'production_year' => array_key_exists('production_year', $s)
                 ? $s['production_year']
-                : $this->yearNotLogged($workOrder, (int) ($s['week_number'] ?? 0)),
+                : $this->yearNotLogged($change, $workOrder, (int) ($s['week_number'] ?? 0)),
             'shift_number' => $s['shift_number'] ?? null,
             'end_date' => $s['end_date'] ?? null,
             'end_shift_number' => $s['end_shift_number'] ?? null,
@@ -579,16 +579,19 @@ class SchedulePlannerService
     /**
      * The year of a week restored from a change logged before the year was. At
      * that time edits left the year alone, so while the order has no week, its
-     * year is still the one of the week it had.
+     * year is still the one of the week it had. Unless that was long over when
+     * the change was made: then it is a calendar year from an import at New
+     * Year. The migration that corrects those leaves out orders without a week.
      */
-    private function yearNotLogged(WorkOrder $workOrder, int $week): ?int
+    private function yearNotLogged(ScheduleChangeLog $change, WorkOrder $workOrder, int $week): ?int
     {
         $year = $workOrder->production_year;
+        $kept = ! $workOrder->week_number && $year && IsoWeek::exists($year, $week)
+            && IsoWeek::monday($year, $week)->addWeeks(26)->gte($change->created_at);
 
         return match (true) {
-            $week === 0, $week === (int) $workOrder->week_number => $year,
-            ! $workOrder->week_number && $year && IsoWeek::exists($year, $week) => $year,
-            default => IsoWeek::nearestYear($week, max($workOrder->weekStart(), Carbon::today())) ?? $year,
+            $kept, $week === 0, $week === (int) $workOrder->week_number => $year,
+            default => IsoWeek::nearestYear($week, $change->created_at) ?? $year,
         };
     }
 
