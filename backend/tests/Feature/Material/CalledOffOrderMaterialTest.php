@@ -6,15 +6,20 @@ use App\Models\AllocationLotPick;
 use App\Models\Batch;
 use App\Models\BatchStep;
 use App\Models\BatchStepLotConsumption;
+use App\Models\Line;
+use App\Models\MachineConnection;
+use App\Models\MachineTopic;
 use App\Models\Material;
 use App\Models\MaterialAllocation;
 use App\Models\MaterialLot;
 use App\Models\MaterialType;
+use App\Models\TopicMapping;
 use App\Models\User;
 use App\Models\Warehouse;
 use App\Models\WarehouseStock;
 use App\Models\WorkOrder;
 use App\Services\Connectivity\ActionExecutor;
+use App\Services\Machine\LegacyMachineCounting;
 use App\Services\Material\MaterialAllocationService;
 use App\Services\Material\OpenOrderUsage;
 use App\Services\WorkOrder\BatchService;
@@ -476,6 +481,59 @@ class CalledOffOrderMaterialTest extends TestCase
         $this->assertEqualsWithDelta(4, $this->lotBalance($second), 0.0001);
     }
 
+    public function test_a_lot_that_moved_is_charged_where_each_part_was_taken(): void
+    {
+        $this->setting('lot_tracking_enabled', true);
+        $this->setting('block_negative_stock', true);
+        $lot = $this->lot('A', 4, '2027-01-01');
+        $old = $this->storeWithLot('WH1', $lot);
+        $this->allocations->recordConsumption($this->allocate(), 1);
+        $this->send('cancel');
+
+        // The rest of the lot moves to another store.
+        WarehouseStock::where('warehouse_id', $old->id)->update(['quantity' => 0]);
+        $new = $this->storeWithLot('WH2', $lot->fresh());
+        $this->send('reopen');
+        $this->assertSame(0.0, (float) $lot->fresh()->quantity_available);
+        $this->assertEqualsWithDelta(4, (float) AllocationLotPick::sum('picked_qty'), 0.0001);
+
+        $left = fn () => WarehouseStock::where('material_lot_id', $lot->id)->orderBy('warehouse_id')->pluck('quantity')->map(fn ($q) => (float) $q)->all();
+        $this->allocations->recordConsumption($this->allocation(), 4);
+        $this->assertSame([0.0, 0.0], $left());
+        $usage = app(OpenOrderUsage::class);
+        $this->assertEqualsWithDelta(1, $usage->bookedFromLotAt($lot->id, $old->id), 0.0001);
+        $this->assertEqualsWithDelta(3, $usage->bookedFromLotAt($lot->id, $new->id), 0.0001);
+        $this->assertEqualsWithDelta(4, $usage->takenFromLot($lot->id), 0.0001);
+
+        // It is still one lot to anyone who looks at the order.
+        $this->assertEquals([['lot_id' => $lot->id, 'lot_number' => 'A', 'picked_qty' => 4.0]], $this->allocation()->pickedLots()->all());
+
+        // A correction gives back to each store what it was charged.
+        $this->allocations->recordConsumption($this->allocation(), 0);
+        $this->assertSame([1.0, 3.0], $left());
+
+        $this->allocations->recordConsumption($this->allocation(), 4);
+        $this->send('cancel');
+        $this->assertEqualsWithDelta(4, (float) BatchStepLotConsumption::where('material_lot_id', $lot->id)->sum('quantity_consumed'), 0.0001);
+    }
+
+    public function test_undoing_the_migration_puts_the_picks_of_a_lot_together(): void
+    {
+        $migration = require database_path('migrations/2026_12_01_100000_allow_several_picks_of_a_lot_per_allocation.php');
+        $this->setting('lot_tracking_enabled', true);
+        $lot = $this->lot('A', 4, '2027-01-01');
+        $pick = AllocationLotPick::where('material_allocation_id', $this->allocate()->id)->sole();
+        $pick->update(['picked_qty' => 1, 'location_deducted_qty' => 1]);
+        AllocationLotPick::create([...$pick->only('material_allocation_id', 'material_lot_id', 'picking_strategy'), 'picked_qty' => 3]);
+
+        $migration->down();
+
+        $this->assertSame(['A' => 4.0], $this->picks());
+        $this->assertEqualsWithDelta(1, (float) $pick->fresh()->location_deducted_qty, 0.0001);
+        $migration->up();
+        $this->assertSame($lot->id, AllocationLotPick::sole()->material_lot_id);
+    }
+
     public function test_returning_part_of_an_allocation_keeps_the_lots_that_were_used(): void
     {
         $this->setting('lot_tracking_enabled', true);
@@ -522,6 +580,39 @@ class CalledOffOrderMaterialTest extends TestCase
         foreach ($lots as $lot) {
             $this->assertEqualsWithDelta(1.667, $this->lotBalance($lot), 0.001);
         }
+    }
+
+    /** Charges have one decimal less, so all of a lot can be charged while a little of it was not used. */
+    public function test_rounding_does_not_keep_any_of_a_lot_back(): void
+    {
+        $this->setting('lot_tracking_enabled', true);
+        $bom = $this->order->process_snapshot['bom'];
+        $this->order->update(['process_snapshot' => ['bom' => [['quantity_per_unit' => 0.2501] + $bom[0]]]]);
+        $this->batch = $this->batch->fresh();
+        $this->storeWithLot('WH1', $this->lot('A', 1, '2027-01-01'));
+        $this->storeWithLot('WH2', $this->lot('B', 0.0004, '2027-06-01'));
+        $this->allocations->recordConsumption($this->allocate(), 0.9996);
+
+        $this->send('cancel');
+
+        $this->assertEqualsWithDelta(0.0008, array_sum($this->lots()), 0.00001);
+        $this->assertEqualsWithDelta(0.9996, array_sum($this->picks()), 0.00001);
+    }
+
+    public function test_a_lot_whose_charge_could_not_be_corrected_goes_back_too(): void
+    {
+        $this->setting('lot_tracking_enabled', true);
+        $this->storeWithLot('WH1', $this->lot('A', 2, '2027-01-01'));
+        $this->storeWithLot('WH2', $this->lot('B', 2, '2027-06-01'));
+        $allocation = $this->allocate();
+        $this->allocations->recordConsumption($allocation, 1);
+        AllocationLotPick::whereHas('lot', fn ($lot) => $lot->where('lot_number', 'A'))->update(['location_deducted_qty' => 2]);
+        ModuleRegistry::save([]);
+        $this->allocations->recordConsumption($allocation, 0);
+
+        $this->send('cancel');
+
+        $this->assertSame(['A' => 2.0, 'B' => 2.0], $this->lots());
     }
 
     public function test_what_was_booked_before_the_update_is_shared_between_the_picks(): void
@@ -706,6 +797,45 @@ class CalledOffOrderMaterialTest extends TestCase
         }
     }
 
+    public function test_the_last_piece_is_not_counted_twice_when_the_machine_finishes_the_step_first(): void
+    {
+        $this->order->update(['line_id' => Line::factory()->create()->id, 'counting_source' => 'machine']);
+        $connection = MachineConnection::create(['name' => 'Sensor', 'protocol' => 'mqtt', 'line_id' => $this->order->line_id, 'is_active' => true]);
+        $mapping = TopicMapping::create([
+            'machine_topic_id' => MachineTopic::create(['machine_connection_id' => $connection->id, 'topic_pattern' => 'count', 'is_active' => true])->id,
+            'action_type' => TopicMapping::ACTION_COUNT_STEP, 'field_path' => '$.count', 'is_active' => true,
+            'action_params' => ['line_id' => $this->order->line_id, 'step_number' => 1, 'also_count_work_order' => true],
+        ]);
+        $pulse = function () use ($mapping) {
+            $result = app(ActionExecutor::class)->executeSingle($mapping, []);
+            $this->assertSame('ok', $result['status'], $result['message']);
+        };
+
+        foreach ([1, 2, 3] as $piece) {
+            $pulse();
+        }
+        $this->machineFinishes($this->step);
+        $this->assertEquals(4, (float) $this->step->fresh()->passed_qty);
+        $this->assertEquals(3, (float) $this->order->fresh()->produced_qty);
+
+        $pulse();
+        $this->assertEquals(4, (float) $this->step->fresh()->passed_qty);
+        // The order counts only pulses, so the last one is new to it.
+        $this->assertEquals(4, (float) $this->order->fresh()->produced_qty);
+    }
+
+    public function test_a_finished_step_still_counts_when_the_one_before_it_has_no_pieces(): void
+    {
+        $second = BatchStep::factory()->create(['batch_id' => $this->batch->id, 'step_number' => 2, 'status' => BatchStep::STATUS_IN_PROGRESS, 'workstation_id' => null, 'passed_qty' => 3, 'scrap_qty' => 0]);
+        $this->order->update(['line_id' => Line::factory()->create()->id]);
+        $this->machineFinishes($second);
+        $this->assertEquals(3, (float) $second->fresh()->passed_qty);
+
+        app(LegacyMachineCounting::class)->countStep(new TopicMapping, ['line_id' => $this->order->line_id, 'step_number' => 2], [], null);
+
+        $this->assertEquals(4, (float) $second->fresh()->passed_qty);
+    }
+
     public function test_pieces_reported_on_the_order_have_used_their_material(): void
     {
         Batch::factory()->create(['work_order_id' => $this->order->id, 'batch_number' => 2, 'target_qty' => 2, 'produced_qty' => 2, 'status' => Batch::STATUS_DONE]);
@@ -810,6 +940,50 @@ class CalledOffOrderMaterialTest extends TestCase
         $this->send('cancel');
 
         $this->assertEqualsWithDelta(8, $this->used(), 0.0001);
+    }
+
+    public function test_scrap_counts_the_same_whichever_batch_is_cancelled_first(): void
+    {
+        $this->steel->update(['stock_quantity' => 100]);
+
+        foreach ([[4, 4, 8], [1, 4, 5]] as [$scrap, $good, $used]) {
+            foreach (['scrap first' => false, 'scrap last' => true] as $case => $reverse) {
+                MaterialAllocation::query()->delete();
+                $this->order = WorkOrder::factory()->create([
+                    'planned_qty' => 8, 'produced_qty' => $good, 'status' => WorkOrder::STATUS_IN_PROGRESS,
+                    'planned_start_at' => null, 'process_snapshot' => $this->order->process_snapshot,
+                ]);
+                $this->batch = Batch::factory()->create(['work_order_id' => $this->order->id, 'target_qty' => 4, 'produced_qty' => 0, 'status' => Batch::STATUS_IN_PROGRESS]);
+                $this->step = BatchStep::factory()->create([
+                    'batch_id' => $this->batch->id, 'step_number' => 1, 'status' => BatchStep::STATUS_IN_PROGRESS,
+                    'workstation_id' => null, 'passed_qty' => 0, 'scrap_qty' => $scrap,
+                ]);
+                $this->allocate();
+                $batches = [$this->batch, $this->secondBatch()];
+
+                foreach ($reverse ? array_reverse($batches) : $batches as $batch) {
+                    $this->batch = $batch;
+                    $this->cancelBatch();
+                }
+
+                $this->assertEqualsWithDelta($used, $this->used(), 0.001, "{$scrap} scrapped, {$case}");
+            }
+        }
+    }
+
+    /** Its scrap may be recorded with the material, not only as pieces. */
+    public function test_recorded_scrap_is_not_taken_off_the_good_pieces_as_well(): void
+    {
+        $this->allocations->recordConsumption($this->allocate(), 3, 1);
+        $this->step->update(['scrap_qty' => 1]);
+        $second = $this->secondBatch();
+        $this->order->update(['planned_qty' => 8, 'produced_qty' => 3]);
+
+        $this->cancelBatch(); // made the three good ones
+        $this->batch = $second;
+        $this->cancelBatch();
+
+        $this->assertEqualsWithDelta(0, (float) $this->allocation()->consumed_qty, 0.0001);
     }
 
     public function test_steps_after_one_a_machine_finished_without_pieces_have_used_their_material(): void
@@ -976,6 +1150,26 @@ class CalledOffOrderMaterialTest extends TestCase
         $this->batch = $order->batches()->where('status', Batch::STATUS_PENDING)->sole();
         $this->cancelBatch();
         $this->assertSame(WorkOrder::STATUS_IN_PROGRESS, $order->fresh()->status);
+    }
+
+    public function test_a_reopened_order_that_made_more_is_finished_when_its_last_batch_is_cancelled(): void
+    {
+        $this->setting('production_flow_mode', 'transfer');
+        ProductionFlow::forget();
+        $finished = now()->subDay();
+        $done = fn (int $number, $at) => Batch::factory()->create([
+            'work_order_id' => $this->order->id, 'batch_number' => $number, 'target_qty' => 4, 'produced_qty' => 4, 'status' => Batch::STATUS_DONE, 'completed_at' => $at,
+        ]);
+        $done(2, $finished);
+        // Reopened to make eight, of which the second four are made by now.
+        $this->order->update(['planned_qty' => 8, 'produced_qty' => 8, 'completed_at' => $finished]);
+        $done(3, now()->subHour());
+
+        $this->cancelBatch();
+
+        $order = $this->order->fresh();
+        $this->assertSame(WorkOrder::STATUS_DONE, $order->status);
+        $this->assertTrue($order->completed_at->isAfter($finished->addHour()));
     }
 
     public function test_an_order_is_finished_whichever_of_its_last_batches_is_cancelled_first(): void

@@ -155,7 +155,15 @@ class LegacyMachineCounting
             }
             $step = $query->latest('id')->first();
             if ($step) {
-                $step->increment('passed_qty', $increment);
+                // Finishing a step passes on all the pieces that reached it, so
+                // one counted after that is already in. With no pieces on the
+                // step before there were none to pass on.
+                $counted = $step->status === BatchStep::STATUS_DONE && $step->incomingQty() > 0
+                    ? min($increment, $step->availableQty())
+                    : $increment;
+                if ($counted > 0) {
+                    $step->increment('passed_qty', $counted);
+                }
                 $stepResult = [
                     'step_number' => $step->step_number,
                     'workstation_id' => $step->workstation_id,

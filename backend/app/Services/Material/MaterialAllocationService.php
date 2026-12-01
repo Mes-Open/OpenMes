@@ -963,8 +963,8 @@ class MaterialAllocationService
      * Which batch made them is not known, so those that took this material share
      * them by what each has left to make. First comes off what is accounted for:
      * finished batches' pieces, good ones on the steps of the others (the order
-     * counts no scrap), and those that cancelled batches were charged for. So no
-     * piece is charged twice, in whichever order batches are cancelled.
+     * counts no scrap), and good ones that cancelled batches were charged for. So
+     * no piece is charged twice, in whichever order batches are cancelled.
      */
     private function piecesReportedOnOrder(MaterialAllocation $allocation): float
     {
@@ -987,15 +987,20 @@ class MaterialAllocationService
         foreach ($taken as $one) {
             $target = (float) $one->batch->target_qty;
 
+            $pieces = $this->piecesOnSteps($one);
+
             if ($one->batch->status === Batch::STATUS_CANCELLED) {
-                // Never more than it was to make: the rest was waste.
+                // Never more than it was to make: the rest was waste. Pieces that
+                // were not good used material too, unless that is recorded as
+                // scrap, which is not part of what was consumed.
                 $needed = max((float) $one->allocated_qty, (float) $one->expected_qty);
-                $reported -= $needed > 0 ? min($target, $target * (float) $one->consumed_qty / $needed) : 0;
+                $made = fn (float $quantity) => $needed > 0 ? min($target, $target * $quantity / $needed) : 0.0;
+                $notGood = max(0.0, $pieces['all'] - $pieces['good'] - $made((float) $one->scrap_qty));
+                $reported -= max(0.0, $made((float) $one->consumed_qty) - $notGood);
 
                 continue;
             }
 
-            $pieces = $this->piecesOnSteps($one);
             $reported -= $pieces['good'];
             $room[$one->id] = max(0.0, $target - $pieces['all']);
         }

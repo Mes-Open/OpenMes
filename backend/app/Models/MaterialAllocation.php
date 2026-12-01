@@ -185,6 +185,21 @@ class MaterialAllocation extends Model
         return $this->belongsTo(Warehouse::class, 'consumption_warehouse_id');
     }
 
+    /**
+     * What it picked from each lot. A lot that moved between warehouses can have
+     * a pick in each.
+     *
+     * @return \Illuminate\Support\Collection<int, array{lot_id: int, lot_number: ?string, picked_qty: float}>
+     */
+    public function pickedLots(): \Illuminate\Support\Collection
+    {
+        return $this->lotPicks->groupBy('material_lot_id')->values()->map(fn ($picks) => [
+            'lot_id' => (int) $picks->first()->material_lot_id,
+            'lot_number' => $picks->first()->lot?->lot_number,
+            'picked_qty' => round((float) $picks->sum('picked_qty'), 4),
+        ]);
+    }
+
     public function lotPicks(): \Illuminate\Database\Eloquent\Relations\HasMany
     {
         return $this->hasMany(AllocationLotPick::class, 'material_allocation_id');
