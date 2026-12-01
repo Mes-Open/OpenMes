@@ -29,7 +29,7 @@ class ProducibleQuantityController extends Controller
         $producible = $materials->producible(
             $snapshot['bom'] ?? [],
             $planned->claims(),
-            $product->isCountedInPieces() ? 0 : 2,
+            $product->quantityDecimals(),
         );
 
         return response()->json(['data' => [

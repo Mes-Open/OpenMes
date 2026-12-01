@@ -10,6 +10,7 @@ use App\Models\WorkOrder;
 use App\Support\ProductionFlow;
 use App\Support\ProductionRules;
 use Carbon\Carbon;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection as EloquentCollection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
@@ -413,6 +414,36 @@ class WorkOrderService
     }
 
     /**
+     * The BOM an order of each product gets when none is chosen, as
+     * {@see buildProcessSnapshot()} builds it, for many products at once.
+     *
+     * @param  list<int>  $productTypeIds
+     * @return array<int, list<array<string, mixed>>|null> by product type id. A
+     *                                                     product without a process is absent, and null means a component
+     *                                                     has been deleted, so no order can be created with that BOM.
+     */
+    public function defaultBoms(array $productTypeIds): array
+    {
+        $templates = $this->defaultTemplates()
+            ->whereIn('product_type_id', $productTypeIds)
+            ->get()
+            ->unique('product_type_id')
+            ->load(['bomItems.material.materialType', 'bomItems.productType', 'bomItems.templateStep']);
+
+        return $templates->mapWithKeys(fn (ProcessTemplate $template) => [
+            $template->product_type_id => $template->bomItems->contains(fn ($item) => ! $item->product_type_id && $item->material === null)
+                ? null
+                : $this->mergeBoms([$template->bomSnapshot()]),
+        ])->all();
+    }
+
+    /** Active templates, the one a product's orders use by default first. */
+    private function defaultTemplates(): Builder
+    {
+        return ProcessTemplate::query()->where('is_active', true)->orderByDesc('version');
+    }
+
+    /**
      * Resolve the process templates backing an order, in selection order.
      * Explicit ids win (deduplicated, order preserved); otherwise fall back to
      * the single highest-version active template for the product type.
@@ -451,10 +482,7 @@ class WorkOrderService
             return new EloquentCollection;
         }
 
-        $active = ProcessTemplate::where('product_type_id', $productTypeId)
-            ->where('is_active', true)
-            ->orderBy('version', 'desc')
-            ->first();
+        $active = $this->defaultTemplates()->where('product_type_id', $productTypeId)->first();
 
         return new EloquentCollection($active ? [$active] : []);
     }

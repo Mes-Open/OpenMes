@@ -14,6 +14,12 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
   theirs, and which component runs out first. It uses the BOMs chosen in the form, and turns
   amber when the order asks for more. It never blocks saving. Products counted in pieces
   get a whole number.
+- **What we can make.** A new page under *Schedule* shows this for every active product:
+  how much available stock allows, how much is left for it after the planned orders, and
+  which component runs out first. The figures are the same as in the order form. Each
+  product is counted on its own: products can share materials, so the quantities don't add
+  up. Parts you make yourself count only as far as they are in stock. Products without a
+  figure say why. The page needs the *Schedule* tab.
 
 ### Changed
 

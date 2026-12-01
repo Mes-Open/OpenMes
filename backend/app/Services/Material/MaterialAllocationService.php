@@ -152,11 +152,42 @@ class MaterialAllocationService
      */
     public function producible(array $bom, array $claimed = [], int $decimals = 2): ?array
     {
-        [$byId, $byCode] = $this->materialsOf([$bom]);
+        return $this->producibleEach([$bom], $claimed, [$decimals])[0];
+    }
+
+    /**
+     * {@see producible()} of many BOMs, each on its own: they can share
+     * materials, so the quantities don't add up.
+     *
+     * @param  array<int, array<int, array<string, mixed>>>  $boms
+     * @param  array<int, float>  $claimed  material id => quantity
+     * @param  array<int, int>  $decimals  by the key of the BOM
+     * @return array<int, array{quantity: float, limited_by: array<string, mixed>}|null> by the key of the BOM
+     */
+    public function producibleEach(array $boms, array $claimed = [], array $decimals = []): array
+    {
+        [$byId, $byCode] = $this->materialsOf($boms);
+        $stock = $this->stockOf($byId, $byCode);
+        $result = [];
+        foreach ($boms as $key => $bom) {
+            $result[$key] = $this->limitOf($this->components($bom, $byId, $byCode), $stock, $claimed, $decimals[$key] ?? 2);
+        }
+
+        return $result;
+    }
+
+    /**
+     * @param  list<array{material: Material|null, material_id: int|null, item: array<string, mixed>, lines: list<array<string, mixed>>}>  $components
+     * @param  array<int, array{available: float, on_hand: float, reserved: float}>  $stock
+     * @param  array<int, float>  $claimed
+     * @return array{quantity: float, limited_by: array<string, mixed>}|null
+     */
+    private function limitOf(array $components, array $stock, array $claimed, int $decimals): ?array
+    {
         $lowest = null;
 
-        foreach ($this->components($bom, $byId, $byCode) as $component) {
-            ['material' => $material, 'item' => $item] = $component;
+        foreach ($components as $component) {
+            ['material' => $material, 'material_id' => $materialId, 'item' => $item] = $component;
             // Measured per 10 000 units: one unit's requirement is rounded to four
             // decimals, which would blur a component used in tiny amounts.
             $perUnit = $this->requiredOf($component, 10000) / 10000;
@@ -164,7 +195,7 @@ class MaterialAllocationService
                 continue;
             }
 
-            $available = $material ? max(0, (float) $material->available_quantity - ($claimed[$material->id] ?? 0)) : 0.0;
+            $available = $material ? max(0, $stock[$materialId]['available'] - ($claimed[$materialId] ?? 0)) : 0.0;
             $possible = $available / $perUnit;
 
             // Compared before rounding: whole pieces hide which one runs out first.
@@ -219,16 +250,7 @@ class MaterialAllocationService
         [$byId, $byCode] = $this->materialsOf($boms);
         $components = array_map(fn (array $bom) => $this->components($bom, $byId, $byCode), $boms);
 
-        $stock = [];
-        foreach ([$byId, $byCode] as $materials) {
-            foreach ($materials as $material) {
-                $stock[$material->id] ??= [
-                    'available' => (float) $material->available_quantity,
-                    'on_hand' => $material->on_hand_quantity,
-                    'reserved' => round((float) $material->reserved_quantity, 4),
-                ];
-            }
-        }
+        $stock = $this->stockOf($byId, $byCode);
 
         $covered = [];
         MaterialAllocation::whereIntegerInRaw('work_order_id', $workOrders->pluck('id'))
@@ -344,6 +366,29 @@ class MaterialAllocationService
             $ids !== [] ? Material::whereIn('id', array_keys($ids))->get()->keyBy('id') : collect(),
             $codes !== [] ? Material::whereIn('code', array_map(strval(...), array_keys($codes)))->get()->keyBy('code') : collect(),
         ];
+    }
+
+    /**
+     * Each material's stock, read once: its decimal casts are slow next to
+     * what is done with them.
+     *
+     * @param  Collection<array-key, Material>  ...$materials
+     * @return array<int, array{available: float, on_hand: float, reserved: float}> by material id
+     */
+    private function stockOf(Collection ...$materials): array
+    {
+        $stock = [];
+        foreach ($materials as $group) {
+            foreach ($group as $material) {
+                $stock[$material->id] ??= [
+                    'available' => (float) $material->available_quantity,
+                    'on_hand' => $material->on_hand_quantity,
+                    'reserved' => round((float) $material->reserved_quantity, 4),
+                ];
+            }
+        }
+
+        return $stock;
     }
 
     /**
