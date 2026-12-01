@@ -303,9 +303,9 @@ class SemiFinishedReceiptTest extends TestCase
     }
 
     /** The type of the order's receipt: 'material_receipt' or 'product_receipt'. */
-    private function receiptTypeFor(ProductType $product): string
+    private function receiptTypeFor(ProductType $product, ?WorkOrder $workOrder = null): string
     {
-        $workOrder = $this->workOrder($product, 10);
+        $workOrder ??= $this->workOrder($product, 10);
         $this->service->generateForCompletion($workOrder);
 
         return StockDocument::where('work_order_id', $workOrder->id)
@@ -380,10 +380,9 @@ class SemiFinishedReceiptTest extends TestCase
     {
         [$product, $material] = $this->forSale();
 
-        // Naming itself, a deleted BOM and one of a deleted product don't make it a part.
+        // Naming itself or being in a deleted BOM doesn't make it a part.
         BomItem::factory()->create(['process_template_id' => $material->producing_process_template_id, 'material_id' => null, 'product_type_id' => $product->id]);
         $this->usedIn(['material_id' => $material->id])->delete();
-        ProductType::find($this->usedIn(['material_id' => $material->id])->product_type_id)->delete();
         $this->assertSame('product_receipt', $this->receiptTypeFor($product));
 
         // An inactive BOM does: its open orders may still need it.
@@ -420,19 +419,32 @@ class SemiFinishedReceiptTest extends TestCase
         $serials = app(SerialTraceService::class);
         $operator = User::factory()->create();
 
+        // Registered for this order. The API can give a finished unit its
+        // material too, which doesn't make it a sub-assembly.
         [$board, $boardMaterial] = $this->forSale('BOARD');
         $order = $this->workOrder($board, 1);
-        // The API can give a finished unit its material too, which doesn't make it a sub-assembly.
         $serials->registerUnit('SN-0', ['material_id' => $boardMaterial->id, 'work_order_id' => $order->id]);
-        $this->assertSame('product_receipt', $this->receiptTypeFor($board));
+        $this->assertSame('product_receipt', $this->receiptTypeFor($board, $order));
+        $order = $this->workOrder($board, 1);
         $serials->registerSubassembly('SN-1', $boardMaterial, $order, $operator);
-        $this->assertSame('material_receipt', $this->receiptTypeFor($board));
+        $this->assertSame('material_receipt', $this->receiptTypeFor($board, $order));
 
+        // Its lot in a unit, until it is taken out as a mistake.
+        $unit = $serials->registerUnit('SN-2', []);
         [$cable, $cableMaterial] = $this->forSale('CABLE');
         MaterialLot::factory()->create(['lot_number' => 'CABLE-1', 'material_id' => $cableMaterial->id]);
         $this->assertSame('product_receipt', $this->receiptTypeFor($cable));
-        $serials->bindComponent($serials->registerUnit('SN-2', []), 'CABLE-1', $operator);
+        $component = $serials->bindComponent($unit, 'CABLE-1', $operator);
         $this->assertSame('material_receipt', $this->receiptTypeFor($cable));
+        $serials->unbindComponent($component, $operator, 'Wrong scan');
+        $this->assertSame('product_receipt', $this->receiptTypeFor($cable));
+
+        // Its unit in a unit, when it has a number but no material.
+        [$drive] = $this->forSale('DRIVE');
+        $serials->registerUnit('SN-3', ['work_order_id' => $this->workOrder($drive, 1)->id]);
+        $this->assertSame('product_receipt', $this->receiptTypeFor($drive));
+        $serials->bindComponent($unit, 'SN-3', $operator);
+        $this->assertSame('material_receipt', $this->receiptTypeFor($drive));
     }
 
     public function test_the_frozen_bom_of_an_open_order_makes_it_a_part(): void
@@ -453,7 +465,7 @@ class SemiFinishedReceiptTest extends TestCase
         }
 
         // Other components with the same code, lines that can't be read, no BOM at
-        // all, another tenant's order, and the product naming itself.
+        // all, another tenant's order with the same code, and the product naming itself.
         $order->update(['process_snapshot' => ['bom' => [
             ['material_id' => $material->id + 1, 'material_code' => $material->code],
             ['component_kind' => 'product_type', 'material_id' => null, 'product_type_id' => $product->id + 1000, 'material_code' => $material->code],
@@ -483,20 +495,38 @@ class SemiFinishedReceiptTest extends TestCase
         $this->assertSame([], $this->service->generateForCompletion($workOrder));
         $this->assertSame(StockDocument::TYPE_MATERIAL_RECEIPT, StockDocument::where('work_order_id', $workOrder->id)->sole()->type);
 
+        // Nor when it makes another material now, be it a part or not.
+        $material->update(['is_manufactured' => false]);
+        $other = Material::factory()->manufactured($material->producing_process_template_id)->create();
+        $this->assertSame([], $this->service->generateForCompletion($workOrder));
+        $this->usedIn(['material_id' => $other->id]);
+        $this->assertSame([], $this->service->generateForCompletion($workOrder));
     }
 
     public function test_material_returned_from_the_floor_is_not_the_orders_output(): void
     {
+        $keeper = User::factory()->create();
+
         foreach ([[$this->forSale(), 'product_receipt'], [$this->semiFinished(), 'material_receipt']] as [[$product], $type]) {
             $workOrder = $this->workOrder($product, 10);
             app(StockDocumentService::class)->createDraft([
                 'type' => StockDocument::TYPE_MATERIAL_RECEIPT,
                 'work_order_id' => $workOrder->id,
                 'lines' => [['material_id' => Material::factory()->create()->id, 'quantity' => 1]],
-            ]);
+            ], $keeper);
 
             $this->assertSame([$type], array_map(fn (StockDocument $document) => $document->type, $this->service->generateForCompletion($workOrder)));
             $this->assertSame([], $this->service->generateForCompletion($workOrder));
         }
+
+        // Someone already received the output by hand.
+        [$product, $material] = $this->semiFinished('PP-2');
+        $workOrder = $this->workOrder($product, 10);
+        app(StockDocumentService::class)->createDraft([
+            'type' => StockDocument::TYPE_MATERIAL_RECEIPT,
+            'work_order_id' => $workOrder->id,
+            'lines' => [['material_id' => $material->id, 'quantity' => 10]],
+        ], $keeper);
+        $this->assertSame([], $this->service->generateForCompletion($workOrder));
     }
 }

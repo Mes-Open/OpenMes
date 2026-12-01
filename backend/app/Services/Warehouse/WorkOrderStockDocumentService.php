@@ -8,9 +8,9 @@ use App\Models\BomItem;
 use App\Models\Material;
 use App\Models\MaterialAllocation;
 use App\Models\MaterialLot;
+use App\Models\SerialUnit;
 use App\Models\SerialUnitComponent;
 use App\Models\StockDocument;
-use App\Models\UnitStepHistory;
 use App\Models\Warehouse;
 use App\Models\WorkOrder;
 use App\Services\Material\LotPickingService;
@@ -96,8 +96,8 @@ class WorkOrderStockDocumentService
         if (! $material) {
             return $this->generateProductReceipt($workOrder);
         }
-        // Already received, maybe while a product for sale still counted as a part.
-        if ($this->receivedAs($workOrder, $material)) {
+        // Maybe while the product still counted as a part, or made another material.
+        if ($this->isReceivedAsMaterial($workOrder, $material)) {
             return null;
         }
 
@@ -268,7 +268,7 @@ class WorkOrderStockDocumentService
     {
         return (bool) $material->materialType?->isSemiFinished()
             || $this->isInBom($material, $workOrder)
-            || $this->isScannedIntoUnits($material)
+            || $this->isSubAssembly($material, $workOrder)
             || $this->isInOpenOrder($material, $workOrder);
     }
 
@@ -279,39 +279,44 @@ class WorkOrderStockDocumentService
     private function isInBom(Material $material, WorkOrder $workOrder): bool
     {
         return BomItem::query()
-            ->whereHas('processTemplate.productType')
             ->where(fn (Builder $line) => $line
                 ->where('material_id', $material->id)
-                ->orWhere(fn (Builder $product) => $product
-                    ->where('product_type_id', $workOrder->product_type_id)
-                    ->whereHas('processTemplate', fn (Builder $template) => $template->where('product_type_id', '!=', $workOrder->product_type_id))))
+                ->whereHas('processTemplate'))
+            ->orWhere(fn (Builder $line) => $line
+                ->where('product_type_id', $workOrder->product_type_id)
+                ->whereHas('processTemplate', fn (Builder $template) => $template->where('product_type_id', '!=', $workOrder->product_type_id)))
             ->exists();
     }
 
     /**
-     * Operators can register a sub-assembly on the label station, and scan it or
-     * its lot into a unit, without any BOM line for it.
+     * No BOM has to list a sub-assembly: operators can register it on the label
+     * station, and scan its number or lot into a unit. A part taken out again,
+     * such as one scanned by mistake, doesn't count.
      */
-    private function isScannedIntoUnits(Material $material): bool
+    private function isSubAssembly(Material $material, WorkOrder $workOrder): bool
     {
-        return SerialUnitComponent::where('material_id', $material->id)->exists()
-            || UnitStepHistory::where('parameters->event', 'subassembly_registered')
-                ->whereHas('serialUnit', fn (Builder $unit) => $unit->where('material_id', $material->id))
+        return SerialUnit::where('work_order_id', $workOrder->id)
+            ->where('material_id', $material->id)
+            ->whereHas('history', fn (Builder $step) => $step->where('parameters->event', 'subassembly_registered'))
+            ->exists()
+            || SerialUnitComponent::installed()
+                ->where(fn (Builder $component) => $component
+                    ->where('material_id', $material->id)
+                    ->orWhereHas('componentUnit.workOrder', fn (Builder $order) => $order->where('product_type_id', $workOrder->product_type_id)))
                 ->exists();
     }
 
     /**
      * An open order keeps the BOM it was created with, so it can still need a
      * part that no BOM lists any more. Only a line that names neither a material
-     * nor a product goes by the material's code. Each different BOM is read once:
-     * many orders share one.
+     * nor a product goes by the material's code, which another tenant can use
+     * too. Each different BOM is read once: many orders share one.
      */
     private function isInOpenOrder(Material $material, WorkOrder $workOrder): bool
     {
         return WorkOrder::query()
-            ->where('tenant_id', $workOrder->tenant_id)
             ->whereNotIn('status', WorkOrder::TERMINAL_STATUSES)
-            ->select(['product_type_id', 'process_snapshot->bom as bom'])
+            ->select(['tenant_id', 'product_type_id', 'process_snapshot->bom as bom'])
             ->distinct()
             ->toBase()
             ->get()
@@ -321,7 +326,8 @@ class WorkOrderStockDocumentService
                     ! empty($line['material_id']) => (int) $line['material_id'] === $material->id,
                     ! empty($line['product_type_id']) => (int) $line['product_type_id'] === (int) $workOrder->product_type_id
                         && (int) $order->product_type_id !== (int) $workOrder->product_type_id,
-                    default => ($line['material_code'] ?? null) === $material->code,
+                    default => ($line['material_code'] ?? null) === $material->code
+                        && (int) $order->tenant_id === (int) $workOrder->tenant_id,
                 }));
     }
 
@@ -386,12 +392,18 @@ class WorkOrderStockDocumentService
             ->exists();
     }
 
-    /** A material receipt of anything else, such as a return from the floor, doesn't count. */
-    private function receivedAs(WorkOrder $workOrder, Material $material): bool
+    /**
+     * Whether the order has its material receipt: one generated here, which has
+     * no author, or one someone made of the same material. Someone's receipt of
+     * anything else, such as a return from the floor, is not the order's output.
+     */
+    private function isReceivedAsMaterial(WorkOrder $workOrder, Material $material): bool
     {
         return StockDocument::where('work_order_id', $workOrder->id)
             ->where('type', StockDocument::TYPE_MATERIAL_RECEIPT)
-            ->whereHas('lines', fn ($line) => $line->where('material_id', $material->id))
+            ->where(fn (Builder $receipt) => $receipt
+                ->whereNull('created_by_id')
+                ->orWhereHas('lines', fn (Builder $line) => $line->where('material_id', $material->id)))
             ->exists();
     }
 
