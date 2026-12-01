@@ -3,6 +3,7 @@
 namespace App\Import\Importers;
 
 use App\Import\AbstractEntityImporter;
+use App\Rules\ExistingIsoWeek;
 use App\Services\CsvImport\WorkOrderImportService;
 use Illuminate\Support\Facades\DB;
 
@@ -69,7 +70,11 @@ class WorkOrderImporter extends AbstractEntityImporter
             $options[] = ['key' => 'import_month', 'type' => 'number', 'label' => __('Month number'), 'min' => 1, 'max' => 12, 'nullable' => true];
         }
 
-        if ($period !== 'none') {
+        if ($period === 'weekly') {
+            // No default: at New Year a filled-in year is often not the one the
+            // week belongs to, and cannot be told from one that was typed in.
+            $options[] = ['key' => 'production_year', 'type' => 'number', 'label' => __('Year'), 'min' => 2000, 'max' => 2100, 'nullable' => true, 'help' => __('The year the week belongs to: 1 January 2027 is in week 53 of 2026. Leave it empty for the week closest to today.')];
+        } elseif ($period === 'monthly') {
             $options[] = ['key' => 'production_year', 'type' => 'number', 'label' => __('Year'), 'min' => 2000, 'max' => 2100, 'default' => now()->year];
         }
 
@@ -81,7 +86,7 @@ class WorkOrderImporter extends AbstractEntityImporter
         return [
             'options.strategy' => ['nullable', 'in:update_or_create,skip_existing,error_on_duplicate'],
             'options.target_line_id' => ['nullable', 'integer', 'exists:lines,id'],
-            'options.import_week' => ['nullable', 'integer', 'min:1', 'max:53'],
+            'options.import_week' => ['nullable', 'integer', 'min:1', 'max:53', new ExistingIsoWeek('options.production_year')],
             'options.import_month' => ['nullable', 'integer', 'min:1', 'max:12'],
             'options.production_year' => ['nullable', 'integer', 'min:2000', 'max:2100'],
         ];

@@ -34,6 +34,17 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
   that was already spoken for. Orders in progress, in the run or outside it, take theirs
   first. A step that is already running stays in the schedule when its order is short. A
   draft can't be applied once there is no longer enough material for an order it placed.
+- **An order planned for a week keeps the year that week belongs to.** The import filled in
+  the calendar year, so at New Year a week could count as the one a year earlier or later:
+  1 January 2027, for example, is in week 53 of 2026. *Year* now starts empty in a weekly
+  import, which saves the year in which the week is closest to today. A year that is
+  entered is the one the week belongs to, and week 53 is refused in a year without one. If
+  the week is changed through the planner API, its year changes with it, and undo restores
+  both. The
+  planner, the material check and line load all use that year. The planner board used to
+  show an order in that week of every year, and the month view left out its last week when
+  that was only partly in view. A migration corrects the years of existing orders by when
+  their week was entered, as far as the order's dates and the import history show it.
 
 ### Fixed
 

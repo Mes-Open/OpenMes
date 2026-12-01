@@ -17,7 +17,6 @@ use App\Services\Schedule\SchedulePlannerService;
 use Carbon\Carbon;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
-use PHPUnit\Framework\Attributes\DataProvider;
 use Spatie\Permission\Models\Permission;
 use Spatie\Permission\Models\Role;
 use Tests\TestCase;
@@ -157,39 +156,18 @@ class PlannedMaterialTest extends TestCase
         $this->assertSame([$late->id], array_keys($this->shortages()));
     }
 
-    public static function weeksWithTheirYear(): array
+    public function test_a_week_is_placed_by_its_iso_year_whatever_the_date_is(): void
     {
-        return [
-            // today, week and year of the order, the Monday it means
-            'coming week 1, entered in December with that year' => ['2026-12-28', 1, 2026, '2027-01-04'],
-            'the same, entered in November' => ['2026-11-25', 1, 2026, '2027-01-04'],
-            'the same, once the year has changed' => ['2027-01-20', 1, 2026, '2027-01-04'],
-            'week 1 that is overdue' => ['2026-08-03', 1, 2026, '2025-12-29'],
-            'week 1 of next year' => ['2026-12-28', 1, 2027, '2027-01-04'],
-            'week 53 still running, with the new year' => ['2027-01-01', 53, 2027, '2026-12-28'],
-            'the same, later: 2027 has no week 53' => ['2027-03-01', 53, 2027, '2026-12-28'],
-            'week 53 of the year that has one' => ['2026-01-02', 53, 2026, '2026-12-28'],
-            'week 52 still running, with the new year' => ['2022-01-01', 52, 2022, '2021-12-27'],
-            'a year plan entered in the first days' => ['2026-01-02', 52, 2026, '2026-12-21'],
-            'a year plan entered before its year' => ['2025-12-01', 52, 2026, '2026-12-21'],
-            'the same, in spring' => ['2026-03-02', 52, 2026, '2026-12-21'],
-            'any other week' => ['2026-12-28', 40, 2027, '2027-10-04'],
-        ];
-    }
+        $overdue = $this->order(60, ['week_number' => 1, 'production_year' => 2026]); // Monday 29 December 2025
+        $other = $this->order(60, ['due_date' => '2025-12-30']);
 
-    #[DataProvider('weeksWithTheirYear')]
-    public function test_a_week_with_its_year_means_the_one_that_was_entered(string $today, int $week, int $year, string $monday): void
-    {
-        Carbon::setTestNow("{$today} 08:00:00");
-        $byWeek = $this->order(60, ['week_number' => $week, 'production_year' => $year]);
-        // An order may be much older than its week: a new import moves it.
-        WorkOrder::whereKey($byWeek->id)->update(['created_at' => Carbon::parse($today)->subMonths(5)]);
+        foreach (['2026-03-02', '2026-11-30', '2026-12-28'] as $today) {
+            Carbon::setTestNow("{$today} 08:00:00");
+            $this->assertSame([$other->id], array_keys($this->shortages()));
+        }
 
-        $other = $this->order(60, ['due_date' => Carbon::parse($monday)->subDay()->toDateString()]);
-        $this->assertSame([$byWeek->id], array_keys($this->shortages()), 'the day before comes first');
-
-        $other->update(['due_date' => Carbon::parse($monday)->addDay()->toDateString()]);
-        $this->assertSame([$other->id], array_keys($this->shortages()), 'the day after comes second');
+        $overdue->update(['production_year' => 2027]);
+        $this->assertSame([$overdue->id], array_keys($this->shortages()));
     }
 
     public function test_an_extra_segment_without_a_shift_is_in_the_orders_own(): void

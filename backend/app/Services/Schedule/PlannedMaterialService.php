@@ -8,7 +8,6 @@ use App\Models\WorkOrder;
 use App\Models\WorkOrderPlacement;
 use App\Services\Material\MaterialAllocationService;
 use App\Services\Schedule\Finite\ResourceCalendar;
-use Carbon\Carbon;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 
@@ -134,7 +133,7 @@ class PlannedMaterialService
             ])
             ->each(fn (WorkOrder $order) => $order->setRawAttributes([
                 ...array_diff_key($order->getAttributes(), ['snapshot_bom' => true]),
-                'process_snapshot' => json_encode(['bom' => json_decode($order->getAttributes()['snapshot_bom'] ?? '[]', true)]),
+                'process_snapshot' => '{"bom":'.($order->getAttributes()['snapshot_bom'] ?? '[]').'}',
             ], true))
             ->sortBy(fn (WorkOrder $order) => [
                 $order->status === WorkOrder::STATUS_IN_PROGRESS ? 0 : 1,
@@ -191,9 +190,14 @@ class PlannedMaterialService
             ! in_array($order->line_id, $lineIds) => PHP_INT_MAX,
             $order->planned_start_at !== null && (! $order->shift_number || BoardCells::isExactPlan($order)) => ResourceCalendar::toMinutes($order->planned_start_at),
             $date !== null => $this->cellStart($date->toDateString(), $order->shift_number, $columns),
-            $order->week_number !== null => ResourceCalendar::toMinutes($this->weekStart($order)),
+            $order->week_number !== null => ResourceCalendar::toMinutes($order->weekStart()),
             default => PHP_INT_MAX,
         };
+
+        // Most orders have none, and there can be thousands of orders.
+        if ($order->extraPlacements->isEmpty()) {
+            return $primary;
+        }
 
         return $order->extraPlacements
             ->whereIn('line_id', $lineIds)
@@ -206,33 +210,5 @@ class PlannedMaterialService
     private function cellStart(string $date, ?int $shift, array $columns): int
     {
         return BoardCells::window($columns, $date, min(max(1, (int) $shift), count($columns)))[0];
-    }
-
-    /**
-     * Without its year, a week number means the one nearest to today. The import
-     * fills in the calendar year it is run in, so at New Year the week can
-     * belong to the next or the previous one:
-     *  - from November, week 1 is the coming one;
-     *  - a year without a week 53 means the one before it, when that has one;
-     *  - in January, last year's week 52 or 53 counts while it is still running.
-     */
-    private function weekStart(WorkOrder $order): Carbon
-    {
-        $week = (int) $order->week_number;
-        $year = (int) $order->production_year;
-        $monday = fn (int $isoYear) => now()->startOfDay()->setISODate($isoYear, $week);
-        // 28 December is always in a year's last week.
-        $hasWeek = fn (int $isoYear) => $week <= Carbon::create($isoYear, 12, 28)->isoWeek();
-
-        return match (true) {
-            $year === 0 => collect([-1, 0, 1])
-                ->map(fn (int $offset) => $monday(now()->isoWeekYear + $offset))
-                ->sortBy(fn (Carbon $start) => abs($start->diffInDays(now())))
-                ->first(),
-            $week === 1 && now()->greaterThanOrEqualTo(Carbon::create($year, 11)) => $monday($year + 1),
-            ! $hasWeek($year) && $hasWeek($year - 1) => $monday($year - 1),
-            $week >= 52 && $hasWeek($year - 1) && now()->year === $year && $monday($year - 1)->addWeek()->isFuture() => $monday($year - 1),
-            default => $monday($year),
-        };
     }
 }

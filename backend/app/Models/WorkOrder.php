@@ -6,7 +6,9 @@ use App\Models\Concerns\HasCustomFields;
 use App\Models\Concerns\HasTenant;
 use App\Models\Concerns\SoftDeletesWithAudit;
 use App\Support\CurrencyRegistry;
+use App\Support\IsoWeek;
 use App\Traits\Auditable;
+use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -141,6 +143,7 @@ class WorkOrder extends Model
         'line_id',
         'due_date',
         'week_number',
+        'production_year',
         'shift_number',
         'end_date',
         'end_shift_number',
@@ -753,6 +756,40 @@ class WorkOrder extends Model
         }
 
         return $query->where('status', $status);
+    }
+
+    /**
+     * The Monday of the week the order is planned for. With a week number,
+     * `production_year` is the ISO year the week belongs to. Without a year it
+     * is the week nearest to today.
+     */
+    public function weekStart(): ?Carbon
+    {
+        if (! $this->week_number) {
+            return null;
+        }
+
+        $year = $this->production_year ?: IsoWeek::nearestYear((int) $this->week_number, now());
+
+        return IsoWeek::monday((int) ($year ?? now()->isoWeekYear), (int) $this->week_number);
+    }
+
+    /**
+     * Scope to orders planned for one of the weeks a range touches, as
+     * {@see weekStart()} reads them.
+     */
+    public function scopePlannedForWeeks($query, Carbon $from, Carbon $to)
+    {
+        return $query->where(function ($weeks) use ($from, $to) {
+            for ($monday = $from->copy()->startOfWeek(); $monday->lte($to); $monday->addWeek()) {
+                [$year, $week] = [$monday->isoWeekYear, $monday->isoWeek()];
+                $weeks->orWhere(fn ($query) => $query
+                    ->where('week_number', $week)
+                    ->where(fn ($query) => $query
+                        ->where('production_year', $year)
+                        ->when(IsoWeek::nearestYear($week, now()) === $year, fn ($query) => $query->orWhereNull('production_year'))));
+            }
+        });
     }
 
     /**

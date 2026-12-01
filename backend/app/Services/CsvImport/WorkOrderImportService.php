@@ -10,6 +10,7 @@ use App\Services\Erp\Concerns\ReportsImportRows;
 use App\Services\Erp\ErpWorkOrderControlService;
 use App\Services\ProcessTemplate\SnapshotService;
 use App\Support\CurrencyRegistry;
+use App\Support\IsoWeek;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 
@@ -186,10 +187,14 @@ class WorkOrderImportService
         $targetLineId = ! empty($options['target_line_id']) ? (int) $options['target_line_id'] : null;
         $targetLine = $targetLineId ? Line::find($targetLineId) : null;
 
+        $week = (int) ($options['import_week'] ?? 0);
+        $year = (int) ($options['production_year'] ?? 0);
         $period = array_filter([
-            'week_number' => ! empty($options['import_week']) ? (int) $options['import_week'] : null,
-            'month_number' => ! empty($options['import_month']) ? (int) $options['import_month'] : null,
-            'production_year' => ! empty($options['production_year']) ? (int) $options['production_year'] : null,
+            'week_number' => $week,
+            'month_number' => (int) ($options['import_month'] ?? 0),
+            // A week is always saved with its ISO year, or it would mean a
+            // different one as time goes by.
+            'production_year' => $year ?: ($week ? IsoWeek::nearestYear($week, now()) : null),
         ]);
 
         $lines = Line::pluck('id', 'code');

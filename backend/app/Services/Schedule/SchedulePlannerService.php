@@ -11,6 +11,7 @@ use App\Models\Shift;
 use App\Models\WorkOrder;
 use App\Models\Workstation;
 use App\Services\WorkOrder\WorkOrderService;
+use App\Support\IsoWeek;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
 
@@ -265,19 +266,8 @@ class SchedulePlannerService
                             ->where('planned_start_at', '<', $rangeEnd)
                             ->where('planned_end_at', '>', $rangeStart);
                     })
-                    ->orWhere(function ($q2) use ($rangeStart, $rangeEnd) {
-                        $q2->whereNull('due_date')
-                            ->where(function ($q3) use ($rangeStart, $rangeEnd) {
-                                // Match by week_number if due_date is null
-                                $weekNumbers = [];
-                                $cursor = $rangeStart->copy();
-                                while ($cursor->lte($rangeEnd)) {
-                                    $weekNumbers[] = $cursor->isoWeek();
-                                    $cursor->addWeek();
-                                }
-                                $q3->whereIn('week_number', array_unique($weekNumbers));
-                            });
-                    });
+                    // Match by week if due_date is null
+                    ->orWhere(fn ($q2) => $q2->whereNull('due_date')->plannedForWeeks($rangeStart, $rangeEnd));
             })
             ->orderBy('priority', 'desc')
             ->orderBy('due_date')
@@ -336,6 +326,10 @@ class SchedulePlannerService
             if (array_key_exists($field, $input)) {
                 $data[$field] = $input[$field] ?: null;
             }
+        }
+
+        if (array_key_exists('week_number', $data)) {
+            $data['production_year'] = $this->yearOfWeek($workOrder, $data['week_number']);
         }
 
         $newPrimary = array_key_exists('line_id', $data) ? $data['line_id'] : $workOrder->line_id;
@@ -530,6 +524,10 @@ class SchedulePlannerService
             'line_id' => $s['line_id'] ?? null,
             'due_date' => $s['due_date'] ?? null,
             'week_number' => $s['week_number'] ?? null,
+            // Changes logged before the year was kept with the week don't have it.
+            'production_year' => array_key_exists('production_year', $s)
+                ? $s['production_year']
+                : $this->yearOfWeek($workOrder, $s['week_number'] ?? null),
             'shift_number' => $s['shift_number'] ?? null,
             'end_date' => $s['end_date'] ?? null,
             'end_shift_number' => $s['end_shift_number'] ?? null,
@@ -555,6 +553,20 @@ class SchedulePlannerService
     }
 
     /**
+     * The year to save when the order's week is set: its own while the week
+     * stays the same, or else the one in which the new week is closest to the
+     * old one, or to today when the old one has passed.
+     */
+    private function yearOfWeek(WorkOrder $workOrder, int|string|null $week): ?int
+    {
+        if (! $week || (int) $week === (int) $workOrder->week_number) {
+            return $workOrder->production_year;
+        }
+
+        return IsoWeek::nearestYear((int) $week, max($workOrder->weekStart(), Carbon::today()));
+    }
+
+    /**
      * Everything the planner can change about an order's schedule, as one
      * comparable/restorable array.
      */
@@ -564,6 +576,7 @@ class SchedulePlannerService
             'line_id' => $workOrder->line_id,
             'due_date' => $workOrder->due_date?->format('Y-m-d'),
             'week_number' => $workOrder->week_number,
+            'production_year' => $workOrder->production_year,
             'shift_number' => $workOrder->shift_number,
             'end_date' => $workOrder->end_date?->format('Y-m-d'),
             'end_shift_number' => $workOrder->end_shift_number,
