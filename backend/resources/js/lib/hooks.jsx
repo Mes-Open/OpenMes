@@ -9,8 +9,10 @@
 // fields that render as a standard card — so a module can contribute without
 // shipping any JSX at all.
 
-
+import { Component } from 'react';
+import { findHookComponent } from './hookComponents';
 import { isSafeHref } from './moduleCards';
+
 // Same target as the page glob in app.jsx (backend/modules), one directory
 // deeper because this file sits in lib/: matches nothing, and yields {}, when
 // no module is installed.
@@ -18,17 +20,11 @@ const moduleComponents = import.meta.glob('../../../modules/*/resources/js/Compo
 
 /**
  * Resolve 'ext:Example/LinePicker' to the component a module ships at
- * `modules/<any>/resources/js/Components/Example/LinePicker.jsx`.
+ * `resources/js/Components/Example/LinePicker.jsx`, whether it was there when
+ * this app was built or installed afterwards.
  */
 export function resolveHookComponent(name) {
-    if (typeof name !== 'string' || ! name.startsWith('ext:')) {
-        return null;
-    }
-
-    const suffix = `/resources/js/Components/${name.slice(4)}.jsx`;
-    const key = Object.keys(moduleComponents).find((path) => path.endsWith(suffix));
-
-    return key ? (moduleComponents[key].default ?? null) : null;
+    return findHookComponent(name, moduleComponents, globalThis.__OPENMES_COMPONENTS__);
 }
 
 /** A contribution that names no component: the same fields a dashboard widget carries. */
@@ -100,4 +96,44 @@ export function hasHook(hooks, name) {
  */
 export function hasRenderableHook(hooks, name) {
     return (hooks?.[name] ?? []).some((c) => ! c.component || resolveHookComponent(c.component) !== null);
+}
+
+/** Shows `fallback` once something in `children` fails to render. */
+class OrFallback extends Component {
+    state = { failed: false };
+
+    static getDerivedStateFromError() {
+        return { failed: true };
+    }
+
+    componentDidCatch(error) {
+        console.error(`[openmes] ${this.props.name}: a module's component failed, showing core's own.`, error);
+    }
+
+    render() {
+        return this.state.failed ? this.props.fallback : this.props.children;
+    }
+}
+
+/**
+ * A core control a module may replace. The first contribution whose component
+ * this installation has is drawn instead of `as`, with the same props. Anything
+ * else contributed here is ignored, and if that component fails to render, the
+ * core control takes its place.
+ */
+export function Replaceable({ name, hooks, as: Core, ...props }) {
+    const contribution = hooks?.[name]?.find((c) => resolveHookComponent(c.component));
+    const core = <Core {...props} />;
+
+    if (! contribution) {
+        return core;
+    }
+
+    const Replacement = resolveHookComponent(contribution.component);
+
+    return (
+        <OrFallback name={name} fallback={core}>
+            <Replacement {...contribution.props} {...props} />
+        </OrFallback>
+    );
 }

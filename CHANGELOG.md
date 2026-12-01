@@ -9,6 +9,14 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Added
 
+- **A module can extend the routing graph of a process template.** The new
+  `display.admin.process_templates.graph` hook replaces it with a module's component.
+  That component can reuse core's graph and add its own nodes and lines around the steps,
+  while editing stays core's. If it fails to render, core's graph is shown. Modules
+  installed from a ZIP can now contribute components to any display hook. They have to be
+  built with the `@openmes/module` from this version. For them, the module contract now
+  includes `@xyflow/react` and `RoutingGraph`. Modules that are already installed keep
+  working. See `HOOKS.md`.
 - **A module can set a shift for a group of lines (one plant's shifts).** A shift with a
   line still runs on that line, and one without still runs on every line. Through the
   new `shifts.coverage` filter, a module can narrow a shift with no line to a group of
