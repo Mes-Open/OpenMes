@@ -17,9 +17,11 @@ import LinkEdge from './LinkEdge';
  *
  * `extra` draws more around the steps, read-only. All ids in it are strings.
  * Pass the same object until something in it changes (useMemo): a new one is
- * laid out again. The view follows only when that changes where things are.
- * - nodes, edges: React Flow's, without positions. Give a node a `width` and a
- *   `height`. An edge can also go to or from a step.
+ * laid out again. With `focusSelected`, the view follows when that changes
+ * where things are. Leave `extra` out, not null, while there is nothing to draw.
+ * - nodes, edges: React Flow's, without positions. Both are needed, if empty.
+ *   Give a node a `width` and a `height`. An edge can also go to or from a step.
+ *   A step's id is its database id, a link's `l` or `i` and digits: prefix yours.
  * - arrange(placed): where everything goes, as {x, y} by id. Needed when there
  *   are nodes. `placed` has {x, y, width, height} of every step, and a step
  *   that is left out stays there.

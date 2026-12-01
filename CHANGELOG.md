@@ -12,7 +12,9 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
 - **A module can extend the routing graph of a process template.** The new
   `display.admin.process_templates.graph` hook replaces it with a module's component.
   That component can reuse core's graph and add its own nodes and lines around the steps,
-  while editing stays core's. If it fails to render, core's graph is shown. Modules
+  while editing stays core's. If it fails to render, core's graph is shown. At any other
+  display hook, a component that fails to render is now left out instead of taking the
+  page with it, and the operator's number input goes back to the plain one. Modules
   installed from a ZIP can now contribute components to any display hook. They have to be
   built with the `@openmes/module` from this version. For them, the module contract now
   includes `@xyflow/react` and `RoutingGraph`. Modules that are already installed keep

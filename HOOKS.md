@@ -362,6 +362,10 @@ app(FilterRegistry::class)->addFilter('operator.can_logout', fn (bool $can, arra
 > - A module is one script, so an error while it loads also takes its pages with it. An
 >   older core shares less: use what it may lack only inside components, or have
 >   `requires_core` name a core that has it.
+> - Module scripts are loaded when the app opens. A tab that was already open when the
+>   module was enabled has its components after a reload. Until then they are missing.
+> - A component that fails to render is left out (or replaced by the core control, at a
+>   `<Replaceable>`), and the rest of the page stays.
 > - A module built before this contributes plain card fields instead.
 
 ### Display hooks

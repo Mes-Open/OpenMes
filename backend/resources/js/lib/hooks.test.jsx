@@ -43,10 +43,12 @@ describe('Replaceable', () => {
         expect(warn.mock.calls).toEqual([[`Hook component not found: ext:Example/Missing (${HOOK})`]]);
     });
 
-    it('keeps the core control when it has none of the components', () => {
+    it('keeps the core control when it has none of the components, and says so once', () => {
+        const hooks = { [HOOK]: [{ title: 'A card' }, { component: 'ext:Example/Absent' }] };
         const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
 
-        expect(draw({ [HOOK]: [{ title: 'A card' }, { component: 'ext:Example/Missing' }] })).toBe('<p>core A</p>');
-        expect(warn.mock.calls).toEqual([[`Hook component not found: ext:Example/Missing (${HOOK})`]]);
+        expect(draw(hooks)).toBe('<p>core A</p>');
+        expect(draw(hooks)).toBe('<p>core A</p>');
+        expect(warn.mock.calls).toEqual([[`Hook component not found: ext:Example/Absent (${HOOK})`]]);
     });
 });
