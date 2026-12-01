@@ -131,11 +131,10 @@ const SHIFT_CELL_HOOK = 'display.operator.workstation.shift_cell';
 // (WorkstationController::outputStopped()). Correcting an earlier entry stays open.
 const OUTPUT_STOPPED = ['BLOCKED', 'PAUSED', 'CHANGE_HOLD', 'REJECTED', 'CANCELLED'];
 
-function ShiftCell({ wo, shift, shiftEntries, qtyEditPolicy, qtyEditWindowMinutes }) {
+function ShiftCell({ wo, shift, shiftEntries, qtyEditPolicy, qtyEditWindowMinutes, moduleCell, onModuleFail }) {
     // Read page-wide rather than threaded through every row: the controller
     // resolved this page's hook points into the `hooks` prop.
     const { hooks } = usePage().props;
-    const [moduleFailed, setModuleFailed] = useState(false);
     const isDone = wo.status === 'DONE';
     const entryKey = `${wo.id}_${shift.id}`;
     const entriesForCell = shiftEntries[entryKey] ?? [];
@@ -189,7 +188,7 @@ function ShiftCell({ wo, shift, shiftEntries, qtyEditPolicy, qtyEditWindowMinute
     // input and correction link — so core draws neither. Read-only cells above
     // (done / step ledger) stay core's, and so does this one when the module's
     // component is not in this installation or fails to render.
-    if (! moduleFailed && hasRenderableHook(hooks, SHIFT_CELL_HOOK)) {
+    if (moduleCell) {
         return (
             <td className="px-2 py-1 text-center" onClick={(e) => e.stopPropagation()}>
                 <Hook
@@ -199,7 +198,7 @@ function ShiftCell({ wo, shift, shiftEntries, qtyEditPolicy, qtyEditWindowMinute
                     workOrder={wo}
                     shift={shift}
                     canCorrect={Boolean(canCorrect)}
-                    onFail={() => setModuleFailed(true)}
+                    onFail={onModuleFail}
                 />
             </td>
         );
@@ -602,7 +601,7 @@ function RowActions({ wo, labelTemplates, routingOpen, onToggleRouting, onComple
  * extra_data keys, hideable) and then the fixed production block — to produce,
  * produced, remaining, one input column per shift, the actions.
  */
-function buildColumns({ allColumns, lineShifts, shiftEntries, qtyEditPolicy, qtyEditWindowMinutes, labelTemplates, openRouting, onToggleRouting, onComplete, onInfo, onReport }) {
+function buildColumns({ allColumns, lineShifts, shiftEntries, qtyEditPolicy, qtyEditWindowMinutes, labelTemplates, openRouting, onToggleRouting, onComplete, onInfo, onReport, moduleCell, onModuleFail }) {
     const configurable = allColumns.map((col) => ({
         id: col.key,
         accessorFn: (wo) => textValue(wo, col),
@@ -637,7 +636,7 @@ function buildColumns({ allColumns, lineShifts, shiftEntries, qtyEditPolicy, qty
             enableSorting: false,
             enableHiding: false,
             meta: { align: 'center', filter: false },
-            cell: ({ row }) => <ShiftCell wo={row.original} shift={shift} shiftEntries={shiftEntries} qtyEditPolicy={qtyEditPolicy} qtyEditWindowMinutes={qtyEditWindowMinutes} />,
+            cell: ({ row }) => <ShiftCell wo={row.original} shift={shift} shiftEntries={shiftEntries} qtyEditPolicy={qtyEditPolicy} qtyEditWindowMinutes={qtyEditWindowMinutes} moduleCell={moduleCell} onModuleFail={onModuleFail} />,
         })),
         {
             id: '_actions',
@@ -764,11 +763,7 @@ function LogOutput({ wo, lineShifts, defaultShiftId, moduleCell, onAddQuantity }
     );
 }
 
-function GroupedTable({ orders, selectedId, onSelect, lineShifts, defaultShiftId, shiftEntries, qtyEditPolicy, qtyEditWindowMinutes, detailColumns, onAddQuantity, onClearFilters }) {
-    const { hooks } = usePage().props;
-    // Once a module's cell fails to render, all of them are core's again, with "Log output".
-    const [moduleFailed, setModuleFailed] = useState(false);
-    const moduleCell = ! moduleFailed && hasRenderableHook(hooks, SHIFT_CELL_HOOK);
+function GroupedTable({ orders, selectedId, onSelect, lineShifts, defaultShiftId, shiftEntries, qtyEditPolicy, qtyEditWindowMinutes, detailColumns, onAddQuantity, onClearFilters, moduleCell, onModuleFail }) {
     const groups = groupOrders(orders);
     const cols = `112px minmax(150px,1fr) 100px 60px 150px ${lineShifts.map(() => '48px').join(' ')} ${moduleCell ? '' : '270px'}`;
     const th = 'font-mono text-[9px] uppercase tracking-[0.1em] text-om-faint';
@@ -838,7 +833,7 @@ function GroupedTable({ orders, selectedId, onSelect, lineShifts, defaultShiftId
                                     </div>
                                     {lineShifts.map((s) => (
                                         <ShiftValue key={s.id} wo={wo} shift={s} shiftEntries={shiftEntries} qtyEditPolicy={qtyEditPolicy} qtyEditWindowMinutes={qtyEditWindowMinutes}
-                                                    moduleCell={moduleCell} onModuleFail={() => setModuleFailed(true)} />
+                                                    moduleCell={moduleCell} onModuleFail={onModuleFail} />
                                     ))}
                                     {!moduleCell && (
                                         <div onClick={(e) => e.stopPropagation()}>
@@ -979,10 +974,17 @@ export default function Workstation() {
         return `/operator/workstation?${params}`;
     };
 
+    // Once a module's cell fails to render, all of them are core's again, with
+    // "Log output". Kept here because the table remounts its cells.
+    const [moduleFailed, setModuleFailed] = useState(false);
+    const moduleCell = ! moduleFailed && hasRenderableHook(hooks, SHIFT_CELL_HOOK);
+    const onModuleFail = useCallback(() => setModuleFailed(true), []);
+
     const columns = useMemo(() => buildColumns({
         allColumns, lineShifts: hasShifts ? lineShifts : [], shiftEntries, qtyEditPolicy, qtyEditWindowMinutes, labelTemplates,
         openRouting, onToggleRouting: toggleRouting, onComplete: setCompleteModal, onInfo: setInfoModal, onReport: openReport,
-    }), [allColumns, lineShifts, hasShifts, shiftEntries, qtyEditPolicy, qtyEditWindowMinutes, labelTemplates, openRouting, workOrders]); // eslint-disable-line react-hooks/exhaustive-deps
+        moduleCell, onModuleFail,
+    }), [moduleCell, allColumns, lineShifts, hasShifts, shiftEntries, qtyEditPolicy, qtyEditWindowMinutes, labelTemplates, openRouting, workOrders]); // eslint-disable-line react-hooks/exhaustive-deps
 
     return (
         <>
@@ -1056,6 +1058,8 @@ export default function Workstation() {
                         detailColumns={detailColumns}
                         onAddQuantity={completeFor}
                         onClearFilters={filter !== 'all' ? () => setFilter('all') : null}
+                        moduleCell={moduleCell}
+                        onModuleFail={onModuleFail}
                     />
                 )}
 

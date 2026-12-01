@@ -365,7 +365,8 @@ app(FilterRegistry::class)->addFilter('operator.can_logout', fn (bool $can, arra
 > - Module scripts are loaded when the app opens. A tab that was already open when the
 >   module was enabled has its components after a reload. Until then they are missing.
 > - A component that fails to render is left out, and the rest of the page stays. At a
->   point that replaces a core control, that control is shown instead.
+>   point that replaces a core control, that control is shown instead: in all the shift
+>   cells, even if another module's work.
 > - A module built before this contributes plain card fields instead.
 
 ### Display hooks
