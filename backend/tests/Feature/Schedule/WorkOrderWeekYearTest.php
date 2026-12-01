@@ -243,6 +243,14 @@ class WorkOrderWeekYearTest extends TestCase
         $edit(['week_number' => 53])->assertJsonValidationErrors(['week_number' => 'There is no week 53 around today. Enter its year.']);
         $this->assertSame([3, 2028], [$order->fresh()->week_number, $order->fresh()->production_year]);
 
+        // A due date in that week says which year it is, also for the week it has.
+        $edit(['week_number' => 53, 'due_date' => '2032-12-29'])->assertOk();
+        $this->assertSame([53, 2032], [$order->fresh()->week_number, $order->fresh()->production_year]);
+        $edit(['week_number' => 53, 'due_date' => '2027-01-02'])->assertOk();
+        $this->assertSame([53, 2026], [$order->fresh()->week_number, $order->fresh()->production_year]);
+        $edit(['week_number' => 53, 'due_date' => '2027-06-01'])->assertOk();
+        $this->assertSame([53, 2026], [$order->fresh()->week_number, $order->fresh()->production_year]);
+
         // Sending back the week it has is fine whatever it is.
         $order->update(['week_number' => 53, 'production_year' => 2026]);
         Carbon::setTestNow('2029-06-01 08:00:00');

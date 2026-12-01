@@ -330,7 +330,13 @@ class SchedulePlannerService
 
         if (array_key_exists('week_number', $data) || ! empty($input['production_year'])) {
             $week = array_key_exists('week_number', $data) ? $data['week_number'] : $workOrder->week_number;
-            $data['production_year'] = $this->yearOfWeek($workOrder, (int) $week, (int) ($input['production_year'] ?? 0));
+            $year = (int) ($input['production_year'] ?? 0);
+            // Sent with a due date in that week, it is the week of that date.
+            $due = ! empty($data['due_date']) ? Carbon::parse($data['due_date']) : null;
+            if (! $year && $due?->isoWeek() === (int) $week) {
+                $year = $due->isoWeekYear;
+            }
+            $data['production_year'] = $this->yearOfWeek($workOrder, (int) $week, $year);
         }
 
         $newPrimary = array_key_exists('line_id', $data) ? $data['line_id'] : $workOrder->line_id;
@@ -553,12 +559,12 @@ class SchedulePlannerService
     }
 
     /**
-     * The year to save when the order's week is set: the one that was sent, or
+     * The year to save when the order's week is set: the one given with it, or
      * its own while the week stays the same, or else the one in which the new
      * week is closest to the old one, or to today when the old one has passed.
      *
      * @param  int  $week  0 when the order is no longer planned for a week
-     * @param  int  $year  0 when none was sent
+     * @param  int  $year  0 when none was given
      */
     private function yearOfWeek(WorkOrder $workOrder, int $week, int $year): ?int
     {
