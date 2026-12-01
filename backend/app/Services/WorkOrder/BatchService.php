@@ -685,8 +685,10 @@ class BatchService
 
             // In transfer flow, it may have been the last one a fully produced
             // order was waiting for. One that was finished before was reopened
-            // to make more, so it goes on until it has.
-            if (ProductionFlow::isTransfer() && ($order->completed_at === null || $this->madeMoreSinceFinished($order))
+            // to make more, so it goes on until another batch has ended: that
+            // would have finished it, had it not waited for this one.
+            if (ProductionFlow::isTransfer()
+                && ($order->completed_at === null || $order->batches()->where('status', Batch::STATUS_DONE)->where('completed_at', '>', $order->completed_at)->exists())
                 && $order->status === WorkOrder::STATUS_IN_PROGRESS && $order->isComplete()
                 && ! $order->batches()->whereNotIn('status', [Batch::STATUS_DONE, Batch::STATUS_CANCELLED])->exists()) {
                 $this->workOrderService->updateWorkOrderStatus($order);
@@ -694,15 +696,6 @@ class BatchService
 
             return true;
         });
-    }
-
-    private function madeMoreSinceFinished(WorkOrder $order): bool
-    {
-        return $order->batches()
-            ->where('status', Batch::STATUS_DONE)
-            ->where('completed_at', '>', $order->completed_at)
-            ->where('produced_qty', '>', 0)
-            ->exists();
     }
 
     private function finishBatchIfComplete(Batch $batch, BatchStep $step, User $user, array $data = []): void

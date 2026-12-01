@@ -2,6 +2,7 @@
 
 namespace App\Services\Material;
 
+use App\Models\AllocationLotPick;
 use App\Models\MaterialAllocation;
 use App\Models\MaterialLot;
 use App\Models\StockMovement;
@@ -10,6 +11,7 @@ use App\Models\Warehouse;
 use App\Services\Warehouse\WarehouseStockService;
 use App\Support\ModuleRegistry;
 use App\Support\Proportion;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -257,7 +259,7 @@ class ConsumptionLocationService
         if ($delta > 0) {
             $room = $picks->map(fn ($pick) => max(0.0, round((float) $pick->picked_qty - (float) $pick->location_deducted_qty, 3)))->all();
             $shares = Proportion::split($delta, $room, $room, 3);
-            $over = Proportion::split(round($delta - array_sum($shares), 3), $picked, decimals: 3);
+            $over = Proportion::split(round($delta - array_sum($shares), 3), $this->whereLotsAreNow($picks, $picked), decimals: 3);
         } else {
             $shares = Proportion::split(-$delta, $charged, $charged, 3);
             $over = Proportion::split(round(-$delta - array_sum($shares), 3), $picked, decimals: 3);
@@ -291,6 +293,27 @@ class ConsumptionLocationService
         ksort($split); // Deterministic lock order, as for the lots.
 
         return $split;
+    }
+
+    /**
+     * A lot that moved can have a pick in each warehouse. What is used beyond
+     * all of them comes from where it is now.
+     *
+     * @param  Collection<int, AllocationLotPick>  $picks
+     * @param  array<int, float>  $picked  by pick
+     * @return array<int, float> the same total for each lot, all of it on one of its picks
+     */
+    private function whereLotsAreNow(Collection $picks, array $picked): array
+    {
+        $weights = array_fill_keys(array_keys($picked), 0.0);
+
+        foreach ($picks->groupBy('material_lot_id') as $ofLot) {
+            $now = $ofLot->first(fn ($pick) => $pick->consumption_warehouse_id === null
+                || $pick->consumption_warehouse_id == $pick->lot?->warehouse_id) ?? $ofLot->last();
+            $weights[$now->id] = $ofLot->sum(fn ($pick) => $picked[$pick->id]);
+        }
+
+        return $weights;
     }
 
     /**

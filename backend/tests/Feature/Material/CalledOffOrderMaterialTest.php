@@ -512,9 +512,13 @@ class CalledOffOrderMaterialTest extends TestCase
         $this->allocations->recordConsumption($this->allocation(), 0);
         $this->assertSame([1.0, 3.0], $left());
 
-        $this->allocations->recordConsumption($this->allocation(), 4);
+        // More than was picked comes from where the lot is now.
+        WarehouseStock::where('warehouse_id', $new->id)->update(['quantity' => 4]);
+        $this->allocations->recordConsumption($this->allocation(), 5);
+        $this->assertSame([0.0, 0.0], $left());
+
         $this->send('cancel');
-        $this->assertEqualsWithDelta(4, (float) BatchStepLotConsumption::where('material_lot_id', $lot->id)->sum('quantity_consumed'), 0.0001);
+        $this->assertEqualsWithDelta(5, (float) BatchStepLotConsumption::where('material_lot_id', $lot->id)->sole()->quantity_consumed, 0.0001);
     }
 
     public function test_undoing_the_migration_puts_the_picks_of_a_lot_together(): void
@@ -605,14 +609,25 @@ class CalledOffOrderMaterialTest extends TestCase
         $this->storeWithLot('WH1', $this->lot('A', 2, '2027-01-01'));
         $this->storeWithLot('WH2', $this->lot('B', 2, '2027-06-01'));
         $allocation = $this->allocate();
-        $this->allocations->recordConsumption($allocation, 1);
-        AllocationLotPick::whereHas('lot', fn ($lot) => $lot->where('lot_number', 'A'))->update(['location_deducted_qty' => 2]);
+        $this->allocations->recordConsumption($allocation, 2);
+        // All of it off the first lot.
+        foreach (AllocationLotPick::with('lot')->get() as $pick) {
+            $pick->update(['location_deducted_qty' => $pick->lot->lot_number === 'A' ? 2 : 0]);
+        }
         ModuleRegistry::save([]);
         $this->allocations->recordConsumption($allocation, 0);
 
         $this->send('cancel');
 
         $this->assertSame(['A' => 2.0, 'B' => 2.0], $this->lots());
+        $this->assertSame(0, BatchStepLotConsumption::count());
+
+        // What was charged is still known once the order is reopened.
+        ModuleRegistry::save(['warehouse']);
+        $this->send('reopen');
+        $this->assertSame(['A' => 2.0, 'B' => 2.0], $this->picks());
+        $this->assertSame(['A' => 2.0, 'B' => 0.0], AllocationLotPick::with('lot')->get()->sortBy('lot.lot_number')
+            ->mapWithKeys(fn ($pick) => [$pick->lot->lot_number => (float) $pick->location_deducted_qty])->all());
     }
 
     public function test_what_was_booked_before_the_update_is_shared_between_the_picks(): void
@@ -824,8 +839,11 @@ class CalledOffOrderMaterialTest extends TestCase
         $this->assertEquals(4, (float) $this->order->fresh()->produced_qty);
     }
 
-    public function test_a_finished_step_still_counts_when_the_one_before_it_has_no_pieces(): void
+    #[\PHPUnit\Framework\Attributes\TestWith([0])]
+    #[\PHPUnit\Framework\Attributes\TestWith([2])]
+    public function test_a_finished_step_still_counts_when_the_one_before_it_has_too_few_pieces(int $before): void
     {
+        $this->step->update(['passed_qty' => $before]);
         $second = BatchStep::factory()->create(['batch_id' => $this->batch->id, 'step_number' => 2, 'status' => BatchStep::STATUS_IN_PROGRESS, 'workstation_id' => null, 'passed_qty' => 3, 'scrap_qty' => 0]);
         $this->order->update(['line_id' => Line::factory()->create()->id]);
         $this->machineFinishes($second);
@@ -969,6 +987,21 @@ class CalledOffOrderMaterialTest extends TestCase
                 $this->assertEqualsWithDelta($used, $this->used(), 0.001, "{$scrap} scrapped, {$case}");
             }
         }
+    }
+
+    /** Counted pieces can exceed what the batch was to make. */
+    public function test_scrap_does_not_hide_good_pieces_of_a_cancelled_batch(): void
+    {
+        $this->allocate();
+        $this->step->update(['passed_qty' => 4, 'scrap_qty' => 1]);
+        $second = $this->secondBatch();
+        $this->order->update(['planned_qty' => 8, 'produced_qty' => 4]);
+
+        $this->cancelBatch(); // made all four
+        $this->batch = $second;
+        $this->cancelBatch();
+
+        $this->assertEqualsWithDelta(0, (float) $this->allocation()->consumed_qty, 0.0001);
     }
 
     /** Its scrap may be recorded with the material, not only as pieces. */

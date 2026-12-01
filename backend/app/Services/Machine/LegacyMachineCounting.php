@@ -156,9 +156,12 @@ class LegacyMachineCounting
             $step = $query->latest('id')->first();
             if ($step) {
                 // Finishing a step passes on all the pieces that reached it, so
-                // one counted after that is already in. With no pieces on the
-                // step before there were none to pass on.
-                $counted = $step->status === BatchStep::STATUS_DONE && $step->incomingQty() > 0
+                // one counted after that is already in. Not when none did, or
+                // when more was counted here than on the step before: finishing
+                // then passed on nothing.
+                $reached = $step->incomingQty();
+                $dealtWith = (float) $step->passed_qty + (float) $step->scrap_qty + (float) $step->rework_held_qty;
+                $counted = $step->status === BatchStep::STATUS_DONE && $reached > 0 && $dealtWith <= $reached
                     ? min($increment, $step->availableQty())
                     : $increment;
                 if ($counted > 0) {

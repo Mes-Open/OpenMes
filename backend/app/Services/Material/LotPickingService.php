@@ -97,8 +97,8 @@ class LotPickingService
         array $chosen,
     ): array {
         return DB::transaction(function () use ($allocation, $material, $requiredQty, $chosen) {
-            // Normalise + collapse duplicate lot lines (the unique index on
-            // (allocation, lot) forbids two rows for the same lot anyway).
+            // Normalise + collapse duplicate lot lines: each line is checked on
+            // its own against what its lot has.
             $lines = [];
             foreach ($chosen as $row) {
                 $lotId = (int) ($row['material_lot_id'] ?? 0);
@@ -292,10 +292,11 @@ class LotPickingService
                     $returned[] = ['material_lot_id' => $pick->material_lot_id, 'qty' => $share, 'strategy' => $pick->picking_strategy];
                 }
 
-                if ($pickedQty - $share <= self::EPSILON) {
+                // One that was charged stays, so a correction still gives it back.
+                if ($pickedQty - $share <= self::EPSILON && (float) $pick->location_deducted_qty <= 0) {
                     $pick->delete();
                 } else {
-                    $pick->update(['picked_qty' => $pickedQty - $share]);
+                    $pick->update(['picked_qty' => max(0, round($pickedQty - $share, 4))]);
                 }
             }
 

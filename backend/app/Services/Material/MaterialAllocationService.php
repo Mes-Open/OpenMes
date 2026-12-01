@@ -804,18 +804,22 @@ class MaterialAllocationService
         $upToDate = (float) $allocation->lotPicks->sum('location_deducted_qty')
             <= (float) $allocation->consumed_qty + (float) $allocation->scrap_qty + $rounding;
 
-        foreach ($allocation->lotPicks as $pick) {
-            // What was charged to it, when that is more than was picked: used
+        // A lot that moved between warehouses can have a pick in each.
+        foreach ($allocation->lotPicks->groupBy('material_lot_id') as $lotId => $picks) {
+            // What was charged to a pick, when that is more than was picked: used
             // beyond the pick, or after the pick was returned.
-            $charged = (float) $pick->location_deducted_qty;
-            $used = $upToDate && $charged - (float) $pick->picked_qty > 0.0005 ? $charged : (float) $pick->picked_qty;
+            $used = $picks->sum(function ($pick) use ($upToDate) {
+                $charged = (float) $pick->location_deducted_qty;
+
+                return $upToDate && $charged - (float) $pick->picked_qty > 0.0005 ? $charged : (float) $pick->picked_qty;
+            });
             if ($used <= 0) {
                 continue;
             }
 
             BatchStepLotConsumption::create([
                 'batch_step_id' => $allocation->batch_step_id,
-                'material_lot_id' => $pick->material_lot_id,
+                'material_lot_id' => $lotId,
                 'sublot_id' => null, // sublots are phase 2
                 'quantity_consumed' => $used,
                 // The allocation's own time once it is settled, so these rows can be told apart.
@@ -996,7 +1000,7 @@ class MaterialAllocationService
                 $needed = max((float) $one->allocated_qty, (float) $one->expected_qty);
                 $made = fn (float $quantity) => $needed > 0 ? min($target, $target * $quantity / $needed) : 0.0;
                 $notGood = max(0.0, $pieces['all'] - $pieces['good'] - $made((float) $one->scrap_qty));
-                $reported -= max(0.0, $made((float) $one->consumed_qty) - $notGood);
+                $reported -= max($pieces['good'], $made((float) $one->consumed_qty) - $notGood);
 
                 continue;
             }
