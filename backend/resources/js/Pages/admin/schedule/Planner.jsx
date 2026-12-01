@@ -458,15 +458,24 @@ export default function Planner() {
 
     // ── Live sync — defer refresh while dragging/saving ────────────────────────
     const pendingRefresh = useRef(false);
+    const spacedRefresh = useRef(null);
     const refreshUnlessBusy = useRef(null);
     refreshUnlessBusy.current = () => {
-        if (saving || draggingRef.current) { pendingRefresh.current = true; return; }
-        refreshContent().then(fetchInsights);
+        if (saving || draggingRef.current) {
+            // Shown after the save. A cancelled drag saves nothing, so it is
+            // also tried again after the gap.
+            pendingRefresh.current = true;
+            spacedRefresh.current?.run();
+            return undefined;
+        }
+        pendingRefresh.current = false;
+        const reloaded = refreshContent();
+        reloaded.then(fetchInsights);
+        return reloaded;
     };
     // Any change to any order reloads the board, and a reload works out the
     // material of the whole plan. While machines keep reporting, that would
     // never stop: the first change shows at once, the next ones together.
-    const spacedRefresh = useRef(null);
     useEffect(() => {
         const runner = createSpacedRunner(() => refreshUnlessBusy.current(), REFRESH_GAP_MS);
         spacedRefresh.current = runner;

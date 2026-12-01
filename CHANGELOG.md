@@ -29,8 +29,8 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
   what orders ahead take. Backlog orders now show shortages as well, each checked against
   what the plan leaves. Starting a batch is still checked against current stock only. With
   5,000 open orders, working this out adds about a second to the board. When orders keep
-  changing, the board now refreshes at most once every 5 seconds. The first change still
-  shows at once.
+  changing, the board now waits 5 seconds after a refresh before it shows the next changes
+  together. The first change, and your own, still show at once.
 - **Automatic scheduling leaves planned orders their material.** A run now also leaves out
   the material of orders it doesn't schedule that are in progress or have a planned start.
   It used to count only the orders in the run, so new orders could be planned with material
@@ -48,7 +48,8 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
   use the saved year. The planner board used to show an order in that week of every year,
   and the month view left out its last week when that was only partly in view. A migration
   corrects the years of existing orders that don't fit when the order was created. Others
-  stay as they were. An order in a week that doesn't exist is now in the backlog: it used
+  stay as they were: if an older order was moved to a week across New Year, its year can
+  still be the old one. Import it again with its week to fix it. An order in a week that doesn't exist is now in the backlog: it used
   to be on no board.
 
 ### Fixed

@@ -799,9 +799,12 @@ class WorkOrder extends Model
     public function weekStart(): ?Carbon
     {
         $week = (int) $this->week_number;
-        $year = (int) ($this->production_year ?: IsoWeek::nearestYear($week, now()));
+        if ($week === 0) {
+            return null;
+        }
+        $year = $this->production_year ?? IsoWeek::nearestYear($week, now());
 
-        return $week && $year && IsoWeek::exists($year, $week) ? IsoWeek::monday($year, $week) : null;
+        return $year !== null && IsoWeek::exists($year, $week) ? IsoWeek::monday($year, $week) : null;
     }
 
     /**
@@ -812,6 +815,7 @@ class WorkOrder extends Model
     {
         return $query->where(fn ($query) => $query
             ->whereNull('week_number')
+            ->orWhereNotBetween('week_number', [1, 53])
             ->orWhere(fn ($last) => $last
                 ->where('week_number', 53)
                 ->where(fn ($year) => $year

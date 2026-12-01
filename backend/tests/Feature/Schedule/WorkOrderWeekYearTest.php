@@ -333,11 +333,14 @@ class WorkOrderWeekYearTest extends TestCase
             'a year plan entered in the first days' => [52, 2026, '2026-01-02', 2026],
             'a year plan entered before its year' => [52, 2026, '2025-12-01', 2026],
             'no year' => [2, null, '2026-12-28', 2027],
+            'no year, in that week' => [2, null, '2027-01-17', 2027],
+            'no year, and that week was over' => [2, null, '2026-03-02', null],
+            'no year has that week' => [53, null, '2029-06-01', null],
         ];
     }
 
     #[DataProvider('savedBefore')]
-    public function test_the_migration_puts_saved_years_right_by_when_the_order_was_created(int $week, ?int $year, string $created, int $isoYear): void
+    public function test_the_migration_puts_saved_years_right_by_when_the_order_was_created(int $week, ?int $year, string $created, ?int $isoYear): void
     {
         Carbon::setTestNow('2027-06-01 08:00:00'); // When it runs makes no difference.
         $order = $this->order(['week_number' => $week, 'production_year' => $year]);
@@ -347,7 +350,7 @@ class WorkOrderWeekYearTest extends TestCase
         $this->migrate();
 
         $saved = DB::table('work_orders')->find($order->id);
-        $this->assertSame($isoYear, (int) $saved->production_year);
+        $this->assertSame($isoYear, $saved->production_year);
         $this->assertSame('2027-01-20 12:00:00', $saved->updated_at);
         $this->assertSame(2020, $month->fresh()->production_year);
 
@@ -375,6 +378,16 @@ class WorkOrderWeekYearTest extends TestCase
         $this->migrate();
 
         $this->assertSame([1, 2026], [$order->fresh()->week_number, $order->fresh()->production_year]);
+    }
+
+    public function test_a_number_that_is_no_week_is_read_as_none(): void
+    {
+        foreach ([0, 54] as $number) {
+            $order = $this->order(['week_number' => $number, 'production_year' => 2026]);
+            $this->assertNull($order->weekStart());
+            $this->assertTrue(WorkOrder::plannerBacklog()->whereKey($order->id)->exists());
+            $this->assertFalse(WorkOrder::whereNot(fn ($week) => $week->withoutWeek())->whereKey($order->id)->exists());
+        }
     }
 
     private function migrate(): void

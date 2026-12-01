@@ -12,8 +12,8 @@ use Illuminate\Support\Facades\DB;
  * could belong to the next or the previous one. From now on the year is read as
  * it is saved, so the existing ones are put right once.
  *
- * Only when the order was created is sure, so a year that fits that stays. The
- * import history doesn't say which orders a run changed: going by it, a run of
+ * Only when the order was created is sure. A year that fits that stays, and a
+ * missing one is filled in only when it does. The import history doesn't say which orders a run changed: going by it, a run of
  * other orders would move one that is overdue. The audit log has no imports
  * that ran in the queue, and undoing a move looks like a new week in it.
  */
@@ -41,7 +41,11 @@ return new class extends Migration
     private function isoYear(int $week, int $year, Carbon $created): ?int
     {
         if ($year === 0) {
-            return IsoWeek::nearestYear($week, $created);
+            // A week that was over may have been set later. Without a year it
+            // stays the one nearest to today.
+            $nearest = IsoWeek::nearestYear($week, $created);
+
+            return $nearest !== null && IsoWeek::monday($nearest, $week)->addWeek()->gt($created) ? $nearest : null;
         }
 
         // The first days of January, while last year's week 52 or 53 is running.
