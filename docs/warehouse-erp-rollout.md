@@ -243,9 +243,12 @@ Order matters: an item must exist before a lot or a balance can reference it.
       AND ABS(m.stock_quantity - COALESCE(ws.total, 0) + COALESCE(open.unbooked, 0)) > 0.001;"
    ```
 
-   **Zero rows is the pass condition.** Any row means a balance was written by a path
-   that skipped reconciliation — stop and investigate before going live, because the
-   allocation engine and MRP read the global figure.
+   **Zero rows is the pass condition.** Any other row than the one below means a balance
+   was written by a path that skipped reconciliation — stop and investigate before going
+   live, because the allocation engine and MRP read the global figure.
+
+   When a batch uses more than it was given, the excess comes off the global figure only
+   with the next stock sync of that material. Until then it shows as a row.
 
 > A balance row whose lot column is empty is the material's **total** in that
 > warehouse; rows carrying a lot are its breakdown. Never add the two together.
