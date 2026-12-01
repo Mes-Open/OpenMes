@@ -1,5 +1,5 @@
 import { renderToStaticMarkup } from 'react-dom/server';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { Replaceable } from './hooks';
 
@@ -19,6 +19,7 @@ describe('Replaceable', () => {
 
     afterEach(() => {
         delete globalThis.__OPENMES_COMPONENTS__;
+        vi.restoreAllMocks();
     });
 
     it('is the core control when nothing is contributed', () => {
@@ -36,10 +37,16 @@ describe('Replaceable', () => {
             { component: 'ext:Example/Second' },
         ] };
 
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+
         expect(draw(hooks)).toBe('<p>first A B</p>');
+        expect(warn.mock.calls).toEqual([[`Hook component not found: ext:Example/Missing (${HOOK})`]]);
     });
 
     it('keeps the core control when it has none of the components', () => {
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+
         expect(draw({ [HOOK]: [{ title: 'A card' }, { component: 'ext:Example/Missing' }] })).toBe('<p>core A</p>');
+        expect(warn.mock.calls).toEqual([[`Hook component not found: ext:Example/Missing (${HOOK})`]]);
     });
 });

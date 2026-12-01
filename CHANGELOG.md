@@ -16,7 +16,9 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
   installed from a ZIP can now contribute components to any display hook. They have to be
   built with the `@openmes/module` from this version. For them, the module contract now
   includes `@xyflow/react` and `RoutingGraph`. Modules that are already installed keep
-  working. See `HOOKS.md`.
+  working. Building a module now includes every `.jsx` file under its
+  `resources/js/Components`, so from core these can only import what the contract lists.
+  See `HOOKS.md`.
 - **A module can set a shift for a group of lines (one plant's shifts).** A shift with a
   line still runs on that line, and one without still runs on every line. Through the
   new `shifts.coverage` filter, a module can narrow a shift with no line to a group of

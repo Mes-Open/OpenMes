@@ -351,12 +351,18 @@ app(FilterRegistry::class)->addFilter('operator.can_logout', fn (bool $can, arra
 
 > A `component` (`ext:<Dir>/<Name>`) is the module's
 > `resources/js/Components/<Dir>/<Name>.jsx`. A build that contained the module has it
-> compiled in. A module installed from a ZIP registers it at runtime: building it with
-> `openmesModule()` from `@openmes/module` does that. Such a component can only import
-> what `packages/module/contract.js` lists and the module's own files. Core's styles
-> cover only the classes core uses and its translations aren't extended, so bring your
-> own CSS and send translated texts in `props`. A module built before this contributes
-> plain card fields instead.
+> compiled in. A module installed from a ZIP registers it at runtime. Building it with
+> `openmesModule()` from `@openmes/module` (and `@vitejs/plugin-react`, for JSX) does
+> that for every `.jsx` file under `resources/js/Components/`. All of them can then only
+> import what `packages/module/contract.js` lists, the module's own files and packages
+> it bundles.
+>
+> - Core's styles cover only the classes core uses, and its translations aren't
+>   extended. Bring your own CSS, and send translated texts in `props`.
+> - A module is one script, so an error while it loads also takes its pages with it. An
+>   older core shares less: use what it may lack only inside components, or have
+>   `requires_core` name a core that has it.
+> - A module built before this contributes plain card fields instead.
 
 ### Display hooks
 

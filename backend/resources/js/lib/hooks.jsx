@@ -98,7 +98,11 @@ export function hasRenderableHook(hooks, name) {
     return (hooks?.[name] ?? []).some((c) => ! c.component || resolveHookComponent(c.component) !== null);
 }
 
-/** Shows `fallback` once something in `children` fails to render. */
+/**
+ * Shows `fallback` once something in `children` fails to render. It stays until
+ * the page is opened again: trying once more would replace `fallback`, and lose
+ * what the user did in it.
+ */
 class OrFallback extends Component {
     state = { failed: false };
 
@@ -122,7 +126,15 @@ class OrFallback extends Component {
  * core control takes its place.
  */
 export function Replaceable({ name, hooks, as: Core, ...props }) {
-    const contribution = hooks?.[name]?.find((c) => resolveHookComponent(c.component));
+    const contribution = (hooks?.[name] ?? []).filter((c) => c.component).filter((c) => {
+        const found = resolveHookComponent(c.component) !== null;
+
+        if (! found) {
+            console.warn(`Hook component not found: ${c.component} (${name})`);
+        }
+
+        return found;
+    })[0];
     const core = <Core {...props} />;
 
     if (! contribution) {

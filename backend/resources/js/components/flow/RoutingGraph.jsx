@@ -15,15 +15,18 @@ import LinkEdge from './LinkEdge';
  * right handle to another's left handle to add a link, select a link and press
  * Delete to remove it. Cycles are refused server-side.
  *
- * `extra` draws more around the steps, read-only. Keep the same object until it
- * changes (useMemo); all but `nodes` and `edges` is optional:
- * - nodes, edges: React Flow's, without positions. A node has a `width` and a
- *   `height`. An edge can also go to or from a step, by its id as a string.
- * - nodeTypes, edgeTypes: what draws them (`step` and `link` are taken).
- * - arrange(placed): where everything goes, as {x, y} by id. `placed` has
- *   {x, y, width, height} of every step. A step that is left out stays there.
- * - frame(stepIds, selectedId, positions): with `focusSelected`, the ids to
- *   show when these steps would be. All ids are strings.
+ * `extra` draws more around the steps, read-only. All ids in it are strings.
+ * Pass the same object until something in it changes (useMemo): a new one is
+ * laid out again. The view follows only when that changes where things are.
+ * - nodes, edges: React Flow's, without positions. Give a node a `width` and a
+ *   `height`. An edge can also go to or from a step.
+ * - arrange(placed): where everything goes, as {x, y} by id. Needed when there
+ *   are nodes. `placed` has {x, y, width, height} of every step, and a step
+ *   that is left out stays there.
+ * - nodeTypes, edgeTypes (optional): what draws them. `step` and `link` are
+ *   taken. Use constants, as React Flow asks.
+ * - frame(stepIds, selectedId, positions) (optional): with `focusSelected`,
+ *   the ids to show when these steps would be.
  */
 
 const NODE_W = 220;
@@ -146,14 +149,12 @@ export default function RoutingGraph({ steps, links: initialLinks, baseUrl, comp
         ? links.filter((l) => l.kind !== 'rework').map((l) => [l.from, l.to])
         : steps.slice(1).map((s, i) => [steps[i].id, s.id])), [explicit, links, steps]);
 
-    const structureKey = [
-        steps.map((s) => s.id).join(','),
-        pairs.map((p) => p.join('-')).join(','),
-        extra.nodes.map((n) => `${n.id}:${n.width}x${n.height}`).join(','),
-        extra.edges.map((e) => `${e.source}>${e.target}`).join(','),
-    ].join('|');
+    const stepsKey = `${steps.map((s) => s.id).join(',')}|${pairs.map((p) => p.join('-')).join(',')}`;
+    const positions = useMemo(() => layoutWithExtra(steps, pairs, extra), [stepsKey, extra]); // eslint-disable-line react-hooks/exhaustive-deps
+    // `extra` can also move the steps.
+    const stepsAt = useMemo(() => JSON.stringify(steps.map((s) => positions[s.id])), [positions]); // eslint-disable-line react-hooks/exhaustive-deps
+    const structureKey = `${stepsKey}|${stepsAt}`;
     const lastKeyRef = useRef(structureKey);
-    const positions = useMemo(() => layoutWithExtra(steps, pairs, extra), [structureKey]); // eslint-disable-line react-hooks/exhaustive-deps
     const nodeTypes = useMemo(() => ({ ...extra.nodeTypes, ...NODE_TYPES }), [extra.nodeTypes]);
     const edgeTypes = useMemo(() => ({ ...extra.edgeTypes, ...EDGE_TYPES }), [extra.edgeTypes]);
 
@@ -163,16 +164,17 @@ export default function RoutingGraph({ steps, links: initialLinks, baseUrl, comp
     // routing, which on a long line shrinks every node past readability.
     // Clearing the selection zooms back out to everything.
     const flowRef = useRef(null);
-    // A ref: drawing or removing a link moves nodes, but not the view.
-    const positionsRef = useRef(positions);
-    positionsRef.current = positions;
+    // The view follows what a new `extra` moves or adds, but not what a link moves.
+    const framedAt = useMemo(() => JSON.stringify(positions), [extra]); // eslint-disable-line react-hooks/exhaustive-deps
+    const frameRef = useRef(null);
+    frameRef.current = extra.frame ? (ids) => extra.frame(ids, String(selectedId), positions) : null;
     const fitOptions = useMemo(() => {
         const focus = focusSelected ? focusNodeIds(steps, selectedId) : null;
         if (!focus) return { padding: 0.2, maxZoom: 1.1 };
-        if (!extra.frame) return { nodes: focus, padding: 0.15, maxZoom: 1.5 };
-        const ids = extra.frame(focus.map((n) => n.id), String(selectedId), positionsRef.current);
+        if (!frameRef.current) return { nodes: focus, padding: 0.15, maxZoom: 1.5 };
+        const ids = frameRef.current(focus.map((n) => n.id));
         return { nodes: ids.map((id) => ({ id })), padding: 0.15, maxZoom: 1.1 };
-    }, [focusSelected, steps, selectedId, extra]);
+    }, [focusSelected, steps, selectedId, framedAt]);
     const firstFitRef = useRef(true);
     useEffect(() => {
         if (!focusSelected) return;
@@ -206,9 +208,10 @@ export default function RoutingGraph({ steps, links: initialLinks, baseUrl, comp
                 data: { step: s, badge: nodeBadge ? nodeBadge(s) : null },
             }));
             return [...stepNodes, ...extra.nodes.map((n) => ({
-                ...(prevById[n.id] ?? {}),
                 ...n,
                 ...EXTRA_NODE,
+                // What React Flow adds. Anything else left out of `n` is gone.
+                measured: prevById[n.id]?.measured,
                 position: positions[n.id] ?? { x: 0, y: 0 },
             }))];
         });
@@ -265,6 +268,8 @@ export default function RoutingGraph({ steps, links: initialLinks, baseUrl, comp
 
     if (steps.length === 0) return null;
 
+    const joinsSteps = ({ source, target }) => [source, target].every((id) => steps.some((s) => String(s.id) === id));
+
     const kindPicker = (
         <Tooltip
             label={__('The kind of the NEXT link you draw between two steps: sequence = the target waits for the source; rework (send back) = the source may be sent back to that earlier step for another pass (dashed red).')}
@@ -292,7 +297,9 @@ export default function RoutingGraph({ steps, links: initialLinks, baseUrl, comp
             edgeTypes={edgeTypes}
             onNodesChange={onNodesChange}
             onEdgesChange={onEdgesChange}
-            onConnect={editable ? onConnect : undefined}
+            // Checked twice: a handle's own isValidConnection replaces this one.
+            onConnect={editable ? (link) => joinsSteps(link) && onConnect(link) : undefined}
+            isValidConnection={joinsSteps}
             onEdgesDelete={editable ? onEdgesDelete : undefined}
             onNodeClick={onSelectStep ? (_, node) => node.type === 'step' && onSelectStep(Number(node.id)) : undefined}
             nodesDraggable

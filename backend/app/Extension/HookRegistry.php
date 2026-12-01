@@ -24,8 +24,9 @@ use Illuminate\Support\Facades\Log;
  * that was present when the core frontend was built has it compiled in. One
  * INSTALLED FROM A ZIP registers it at runtime from its own script, so that
  * script must be built with an @openmes/module that does this. ⚠️ If neither has
- * it, naming one produces an empty region and a console warning. Contribute the
- * data fields instead where core can render them.
+ * it, the region stays empty, or keeps core's control if the point replaces one
+ * (<Hook> and <Replaceable> say so in the browser console). Contribute the data
+ * fields instead where core can render them.
  *
  * Naming a hook point: `display.<page>.<region>`, e.g.
  *   display.auth.login.before
