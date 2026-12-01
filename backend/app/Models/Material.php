@@ -212,6 +212,16 @@ class Material extends Model
         return $query->where('is_manufactured', true);
     }
 
+    /**
+     * What one of a product's processes produces. A product with such a
+     * material is a semi-finished part, and is received into stock as it.
+     */
+    public function scopeProducedByProduct(Builder $query, int $productTypeId): Builder
+    {
+        return $query->manufactured()
+            ->whereHas('producingTemplate', fn ($template) => $template->where('product_type_id', $productTypeId));
+    }
+
     /** Purchased components and raw materials. */
     public function scopePurchased(Builder $query): Builder
     {

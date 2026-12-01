@@ -200,9 +200,7 @@ class WorkOrderStockDocumentService
             return null;
         }
 
-        $materials = Material::query()
-            ->where('is_manufactured', true)
-            ->whereHas('producingTemplate', fn ($q) => $q->where('product_type_id', $workOrder->product_type_id))
+        $materials = Material::producedByProduct($workOrder->product_type_id)
             ->limit(2)
             ->get();
 

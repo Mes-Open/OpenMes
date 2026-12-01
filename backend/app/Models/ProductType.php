@@ -125,6 +125,37 @@ class ProductType extends Model
     }
 
     /**
+     * What makes this product a semi-finished part, or null when it isn't one:
+     * it is kept in stock as a material one of its processes produces, or an
+     * active BOM of another product has it as a part.
+     *
+     * @return array{materials: list<array{code: string, name: string}>, used_in: list<string>}|null
+     *                                                                                               the materials, and the products either way goes into
+     */
+    public function semiFinishedUse(): ?array
+    {
+        $materials = Material::producedByProduct($this->id)->orderBy('code')->get(['id', 'code', 'name']);
+        $usedIn = static::query()
+            ->whereKeyNot($this->id)
+            ->whereHas('processTemplates', fn ($template) => $template
+                ->where('is_active', true)
+                ->whereHas('bomItems', fn ($item) => $item->where(fn ($part) => $part
+                    ->where('product_type_id', $this->id)
+                    ->orWhereIn('material_id', $materials->modelKeys()))))
+            ->orderBy('name')
+            ->pluck('name');
+
+        if ($materials->isEmpty() && $usedIn->isEmpty()) {
+            return null;
+        }
+
+        return [
+            'materials' => $materials->map->only('code', 'name')->all(),
+            'used_in' => $usedIn->all(),
+        ];
+    }
+
+    /**
      * Authenticated stream URL for the product photo, or null when there is
      * none. The stored file is never web-reachable directly.
      *
