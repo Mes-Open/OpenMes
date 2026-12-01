@@ -10,6 +10,7 @@ use App\Models\MaterialLot;
 use App\Models\MaterialType;
 use App\Models\ProcessTemplate;
 use App\Models\ProductType;
+use App\Models\SerialUnit;
 use App\Models\StockDocument;
 use App\Models\Tenant;
 use App\Models\User;
@@ -392,6 +393,12 @@ class SemiFinishedReceiptTest extends TestCase
         $byMaterial->delete();
         $this->assertSame('product_receipt', $this->receiptTypeFor($product));
 
+        // So does the BOM of a deleted product: its process still exists.
+        $ofDeleted = $this->usedIn(['material_id' => $material->id]);
+        $ofDeleted->productType->delete();
+        $this->assertSame('material_receipt', $this->receiptTypeFor($product));
+        $ofDeleted->delete();
+
         $byProduct = $this->usedIn(['material_id' => null, 'product_type_id' => $product->id]);
         $this->assertSame('material_receipt', $this->receiptTypeFor($product));
         $byProduct->delete();
@@ -426,25 +433,53 @@ class SemiFinishedReceiptTest extends TestCase
         $serials->registerUnit('SN-0', ['material_id' => $boardMaterial->id, 'work_order_id' => $order->id]);
         $this->assertSame('product_receipt', $this->receiptTypeFor($board, $order));
         $order = $this->workOrder($board, 1);
-        $serials->registerSubassembly('SN-1', $boardMaterial, $order, $operator);
+        $scrapped = $serials->registerSubassembly('SN-1', $boardMaterial, $order, $operator);
+        $scrapped->update(['status' => SerialUnit::STATUS_SCRAPPED]);
+        $this->assertSame('product_receipt', $this->receiptTypeFor($board, $order));
+        $order = $this->workOrder($board, 1);
+        $serials->registerSubassembly('SN-1A', $boardMaterial, $order, $operator);
         $this->assertSame('material_receipt', $this->receiptTypeFor($board, $order));
 
-        // Its lot in a unit, until it is taken out as a mistake.
+        // Its lot in a unit, until it is taken out as a mistake. The material
+        // picked on the screen is not what was scanned.
         $unit = $serials->registerUnit('SN-2', []);
         [$cable, $cableMaterial] = $this->forSale('CABLE');
+        [$housing, $housingMaterial] = $this->forSale('HOUSING');
         MaterialLot::factory()->create(['lot_number' => 'CABLE-1', 'material_id' => $cableMaterial->id]);
         $this->assertSame('product_receipt', $this->receiptTypeFor($cable));
-        $component = $serials->bindComponent($unit, 'CABLE-1', $operator);
+        $component = $serials->bindComponent($unit, 'CABLE-1', $operator, ['material_id' => $housingMaterial->id]);
         $this->assertSame('material_receipt', $this->receiptTypeFor($cable));
+        $this->assertSame('product_receipt', $this->receiptTypeFor($housing));
         $serials->unbindComponent($component, $operator, 'Wrong scan');
         $this->assertSame('product_receipt', $this->receiptTypeFor($cable));
 
-        // Its unit in a unit, when it has a number but no material.
+        // A bare number has nothing else to go by.
+        $serials->bindComponent($unit, 'H-1', $operator, ['material_id' => $housingMaterial->id]);
+        $this->assertSame('material_receipt', $this->receiptTypeFor($housing));
+    }
+
+    public function test_an_installed_unit_goes_by_its_material_and_without_one_by_its_order(): void
+    {
+        $serials = app(SerialTraceService::class);
+        $operator = User::factory()->create();
         [$drive] = $this->forSale('DRIVE');
-        $serials->registerUnit('SN-3', ['work_order_id' => $this->workOrder($drive, 1)->id]);
+        $order = $this->workOrder($drive, 1);
+        $unit = fn (string $number, array $attributes = []) => $serials->registerUnit($number, $attributes);
+
+        // A unit of another material made on its order, and its own unit in a unit of the same product.
+        $serials->bindComponent($unit('SN-1'), $unit('SN-2', ['work_order_id' => $order->id, 'material_id' => Material::factory()->create()->id])->serial_no, $operator);
+        $serials->bindComponent($unit('SN-3', ['work_order_id' => $this->workOrder($drive, 1)->id]), $unit('SN-4', ['work_order_id' => $order->id])->serial_no, $operator);
         $this->assertSame('product_receipt', $this->receiptTypeFor($drive));
-        $serials->bindComponent($unit, 'SN-3', $operator);
+
+        $serials->bindComponent($unit('SN-5', ['work_order_id' => WorkOrder::factory()->create()->id]), $unit('SN-6', ['work_order_id' => $order->id])->serial_no, $operator);
         $this->assertSame('material_receipt', $this->receiptTypeFor($drive));
+        $order->delete();
+        $this->assertSame('material_receipt', $this->receiptTypeFor($drive));
+
+        // Its unit has the material, and goes into a unit with no order.
+        [$board, $boardMaterial] = $this->forSale('BOARD');
+        $serials->bindComponent($unit('SN-7'), $unit('SN-8', ['material_id' => $boardMaterial->id])->serial_no, $operator);
+        $this->assertSame('material_receipt', $this->receiptTypeFor($board));
     }
 
     public function test_the_frozen_bom_of_an_open_order_makes_it_a_part(): void
@@ -501,6 +536,10 @@ class SemiFinishedReceiptTest extends TestCase
         $this->assertSame([], $this->service->generateForCompletion($workOrder));
         $this->usedIn(['material_id' => $other->id]);
         $this->assertSame([], $this->service->generateForCompletion($workOrder));
+
+        // Nor when it makes none any more.
+        $other->update(['is_manufactured' => false]);
+        $this->assertSame([], $this->service->generateForCompletion($workOrder));
     }
 
     public function test_material_returned_from_the_floor_is_not_the_orders_output(): void
@@ -519,7 +558,7 @@ class SemiFinishedReceiptTest extends TestCase
             $this->assertSame([], $this->service->generateForCompletion($workOrder));
         }
 
-        // Someone already received the output by hand.
+        // Someone already received the output by hand, unless they cancelled it.
         [$product, $material] = $this->semiFinished('PP-2');
         $workOrder = $this->workOrder($product, 10);
         app(StockDocumentService::class)->createDraft([
@@ -528,5 +567,7 @@ class SemiFinishedReceiptTest extends TestCase
             'lines' => [['material_id' => $material->id, 'quantity' => 10]],
         ], $keeper);
         $this->assertSame([], $this->service->generateForCompletion($workOrder));
+        app(StockDocumentService::class)->cancel(StockDocument::where('work_order_id', $workOrder->id)->sole());
+        $this->assertCount(1, $this->service->generateForCompletion($workOrder));
     }
 }

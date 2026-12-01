@@ -93,12 +93,12 @@ class WorkOrderStockDocumentService
     {
         $material = $this->producedMaterial($workOrder);
 
-        if (! $material) {
-            return $this->generateProductReceipt($workOrder);
-        }
         // Maybe while the product still counted as a part, or made another material.
         if ($this->isReceivedAsMaterial($workOrder, $material)) {
             return null;
+        }
+        if (! $material) {
+            return $this->generateProductReceipt($workOrder);
         }
 
         return $this->isPart($material, $workOrder)
@@ -289,21 +289,41 @@ class WorkOrderStockDocumentService
     }
 
     /**
-     * No BOM has to list a sub-assembly: operators can register it on the label
-     * station, and scan its number or lot into a unit. A part taken out again,
-     * such as one scanned by mistake, doesn't count.
+     * No BOM has to list a sub-assembly: operators can register it for the order
+     * on the label station, and scan it into a unit. Mistakes don't count: a
+     * scrapped registration, or a part taken out again.
      */
     private function isSubAssembly(Material $material, WorkOrder $workOrder): bool
     {
         return SerialUnit::where('work_order_id', $workOrder->id)
             ->where('material_id', $material->id)
+            ->where('status', '!=', SerialUnit::STATUS_SCRAPPED)
             ->whereHas('history', fn (Builder $step) => $step->where('parameters->event', 'subassembly_registered'))
             ->exists()
-            || SerialUnitComponent::installed()
-                ->where(fn (Builder $component) => $component
-                    ->where('material_id', $material->id)
-                    ->orWhereHas('componentUnit.workOrder', fn (Builder $order) => $order->where('product_type_id', $workOrder->product_type_id)))
-                ->exists();
+            || $this->isInstalled($material, (int) $workOrder->product_type_id);
+    }
+
+    /**
+     * What was scanned says what it is: its lot or unit, and the material picked
+     * on the screen only for a bare number. That material can be left over from
+     * the scan before. A unit that has no material goes by the product of its
+     * order, unless it is inside a unit of the same product.
+     */
+    private function isInstalled(Material $material, int $productTypeId): bool
+    {
+        $ofProduct = fn (Builder $order) => $order->withTrashed()->where('product_type_id', $productTypeId);
+
+        return SerialUnitComponent::installed()
+            ->where(fn (Builder $component) => $component
+                ->whereHas('materialLot', fn (Builder $lot) => $lot->withTrashed()->where('material_id', $material->id))
+                ->orWhereHas('componentUnit', fn (Builder $unit) => $unit->where('material_id', $material->id))
+                ->orWhere(fn (Builder $number) => $number->where('material_id', $material->id)
+                    ->whereNull('material_lot_id')
+                    ->whereNull('component_serial_unit_id'))
+                ->orWhere(fn (Builder $unit) => $unit
+                    ->whereHas('componentUnit', fn (Builder $part) => $part->whereNull('material_id')->whereHas('workOrder', $ofProduct))
+                    ->whereDoesntHave('unit.workOrder', $ofProduct)))
+            ->exists();
     }
 
     /**
@@ -394,16 +414,19 @@ class WorkOrderStockDocumentService
 
     /**
      * Whether the order has its material receipt: one generated here, which has
-     * no author, or one someone made of the same material. Someone's receipt of
-     * anything else, such as a return from the floor, is not the order's output.
+     * no author, or one someone made of the material and didn't cancel. Someone's
+     * receipt of anything else, such as a return from the floor, is not the
+     * order's output.
      */
-    private function isReceivedAsMaterial(WorkOrder $workOrder, Material $material): bool
+    private function isReceivedAsMaterial(WorkOrder $workOrder, ?Material $material): bool
     {
         return StockDocument::where('work_order_id', $workOrder->id)
             ->where('type', StockDocument::TYPE_MATERIAL_RECEIPT)
             ->where(fn (Builder $receipt) => $receipt
                 ->whereNull('created_by_id')
-                ->orWhereHas('lines', fn (Builder $line) => $line->where('material_id', $material->id)))
+                ->when($material, fn (Builder $query) => $query->orWhere(fn (Builder $byHand) => $byHand
+                    ->where('status', '!=', StockDocument::STATUS_CANCELLED)
+                    ->whereHas('lines', fn (Builder $line) => $line->where('material_id', $material->id)))))
             ->exists();
     }
 

@@ -494,7 +494,8 @@ routing* belongs to that product) and at least one of these is true:
 - a BOM, active or not, lists the material, or a BOM of another product lists the
   product. The BOM an open order was created with counts too;
 - operators registered it as a sub-assembly on the label station for this order, or a
-  unit now contains one of these parts or its lot, added by scan.
+  unit now contains one of these parts or its lot, added by scan (in a unit of the same
+  product, a part must have its material).
 
 If none of these applies yet, set the material's type to *Semi-Finished Product*.
 
