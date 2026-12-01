@@ -591,7 +591,7 @@ class SchedulePlannerService
 
         return match (true) {
             $kept, $week === 0, $week === (int) $workOrder->week_number => $year,
-            default => IsoWeek::nearestYear($week, $change->created_at) ?? $year,
+            default => IsoWeek::nearestYear($week, max($workOrder->weekStart(), $change->created_at)) ?? $year,
         };
     }
 

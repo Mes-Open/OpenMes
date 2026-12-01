@@ -279,19 +279,30 @@ class WorkOrderWeekYearTest extends TestCase
         $this->assertSame([$week, $isoYear], [$order->fresh()->week_number, $order->fresh()->production_year]);
     }
 
-    public function test_undoing_a_change_logged_without_a_year_finds_it(): void
+    public static function movedWeeks(): array
+    {
+        return [
+            // week and year it was moved to, week it was moved from, ISO year of that
+            'across New Year' => [2, 2027, 52, 2026],
+            'far ahead' => [40, 2027, 39, 2027],
+            'overdue' => [9, 2026, 8, 2027],
+        ];
+    }
+
+    #[DataProvider('movedWeeks')]
+    public function test_undoing_a_change_logged_without_a_year_finds_it(int $week, int $year, int $from, int $isoYear): void
     {
         Carbon::setTestNow('2026-12-28 08:00:00');
-        $order = $this->order(['week_number' => 2, 'production_year' => 2027]);
+        $order = $this->order(['week_number' => $week, 'production_year' => $year]);
         $before = collect(app(SchedulePlannerService::class)->placementSnapshot($order))->except('production_year')->all();
         $log = ScheduleChangeLog::create([
             'work_order_id' => $order->id, 'action' => 'reschedule',
-            'before' => ['week_number' => 52] + $before, 'after' => $before,
+            'before' => ['week_number' => $from] + $before, 'after' => $before,
         ]);
 
         $this->actingAs($this->admin)->postJson("/admin/schedule/changes/{$log->id}/undo")->assertOk();
 
-        $this->assertSame([52, 2026], [$order->fresh()->week_number, $order->fresh()->production_year]);
+        $this->assertSame([$from, $isoYear], [$order->fresh()->week_number, $order->fresh()->production_year]);
     }
 
     public static function savedBefore(): array
