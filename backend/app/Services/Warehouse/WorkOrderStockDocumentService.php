@@ -290,39 +290,38 @@ class WorkOrderStockDocumentService
 
     /**
      * No BOM has to list a sub-assembly: operators can register it for the order
-     * on the label station, and scan it into a unit. Mistakes don't count: a
-     * scrapped registration, or a part taken out again.
+     * on the label station, and scan it into a unit. A part taken out again,
+     * such as one scanned by mistake, doesn't count.
      */
     private function isSubAssembly(Material $material, WorkOrder $workOrder): bool
     {
         return SerialUnit::where('work_order_id', $workOrder->id)
             ->where('material_id', $material->id)
-            ->where('status', '!=', SerialUnit::STATUS_SCRAPPED)
             ->whereHas('history', fn (Builder $step) => $step->where('parameters->event', 'subassembly_registered'))
             ->exists()
             || $this->isInstalled($material, (int) $workOrder->product_type_id);
     }
 
     /**
-     * What was scanned says what it is: its lot or unit, and the material picked
-     * on the screen only for a bare number. That material can be left over from
-     * the scan before. A unit that has no material goes by the product of its
-     * order, unless it is inside a unit of the same product.
+     * What was scanned says what it is: its lot or unit. The material picked on
+     * the screen can be left over from the scan before, so it counts only when
+     * they have none. With none picked either, a unit goes by the product of its
+     * order when it is inside a unit of another product.
      */
     private function isInstalled(Material $material, int $productTypeId): bool
     {
-        $ofProduct = fn (Builder $order) => $order->withTrashed()->where('product_type_id', $productTypeId);
+        $order = fn (string $operator) => fn (Builder $order) => $order->withTrashed()->where('product_type_id', $operator, $productTypeId);
 
         return SerialUnitComponent::installed()
             ->where(fn (Builder $component) => $component
                 ->whereHas('materialLot', fn (Builder $lot) => $lot->withTrashed()->where('material_id', $material->id))
                 ->orWhereHas('componentUnit', fn (Builder $unit) => $unit->where('material_id', $material->id))
-                ->orWhere(fn (Builder $number) => $number->where('material_id', $material->id)
+                ->orWhere(fn (Builder $picked) => $picked->where('material_id', $material->id)
                     ->whereNull('material_lot_id')
-                    ->whereNull('component_serial_unit_id'))
-                ->orWhere(fn (Builder $unit) => $unit
-                    ->whereHas('componentUnit', fn (Builder $part) => $part->whereNull('material_id')->whereHas('workOrder', $ofProduct))
-                    ->whereDoesntHave('unit.workOrder', $ofProduct)))
+                    ->whereDoesntHave('componentUnit', fn (Builder $unit) => $unit->whereNotNull('material_id')))
+                ->orWhere(fn (Builder $none) => $none->whereNull('material_id')
+                    ->whereHas('componentUnit', fn (Builder $unit) => $unit->whereNull('material_id')->whereHas('workOrder', $order('=')))
+                    ->whereHas('unit.workOrder', $order('!='))))
             ->exists();
     }
 

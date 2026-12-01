@@ -494,15 +494,16 @@ routing* belongs to that product) and at least one of these is true:
 - a BOM, active or not, lists the material, or a BOM of another product lists the
   product. The BOM an open order was created with counts too;
 - operators registered it as a sub-assembly on the label station for this order, or a
-  unit now contains one of these parts or its lot, added by scan (in a unit of the same
-  product, a part must have its material).
+  unit now contains a piece of it or of its lot, added by scan.
 
-If none of these applies yet, set the material's type to *Semi-Finished Product*.
+If none of these applies yet, or the scans can't tell (a piece with no material, scanned
+with none or the wrong one picked), set the material's type to *Semi-Finished Product*.
 
 With lot tracking on, each batch that produced something becomes a released lot of that
 material, linked to the batch, so traceability runs from the finished product down
-through every level. The lot holds nothing until the receipt is posted. When two manufactured materials are made by the same product, there is no
-telling which one the order made, and it keeps the product receipt.
+through every level. The lot holds nothing until the receipt is posted. When two
+manufactured materials are made by the same product, there is no telling which one the
+order made, and it keeps the product receipt.
 
 A **product for sale** can make a material too, to trace its lots. It keeps the product
 receipt into the finished-goods warehouse. With lot tracking on, its batches still become lots of that material. These

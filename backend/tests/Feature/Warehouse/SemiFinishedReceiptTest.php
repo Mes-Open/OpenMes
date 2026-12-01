@@ -10,7 +10,6 @@ use App\Models\MaterialLot;
 use App\Models\MaterialType;
 use App\Models\ProcessTemplate;
 use App\Models\ProductType;
-use App\Models\SerialUnit;
 use App\Models\StockDocument;
 use App\Models\Tenant;
 use App\Models\User;
@@ -433,11 +432,7 @@ class SemiFinishedReceiptTest extends TestCase
         $serials->registerUnit('SN-0', ['material_id' => $boardMaterial->id, 'work_order_id' => $order->id]);
         $this->assertSame('product_receipt', $this->receiptTypeFor($board, $order));
         $order = $this->workOrder($board, 1);
-        $scrapped = $serials->registerSubassembly('SN-1', $boardMaterial, $order, $operator);
-        $scrapped->update(['status' => SerialUnit::STATUS_SCRAPPED]);
-        $this->assertSame('product_receipt', $this->receiptTypeFor($board, $order));
-        $order = $this->workOrder($board, 1);
-        $serials->registerSubassembly('SN-1A', $boardMaterial, $order, $operator);
+        $serials->registerSubassembly('SN-1', $boardMaterial, $order, $operator);
         $this->assertSame('material_receipt', $this->receiptTypeFor($board, $order));
 
         // Its lot in a unit, until it is taken out as a mistake. The material
@@ -466,20 +461,31 @@ class SemiFinishedReceiptTest extends TestCase
         $order = $this->workOrder($drive, 1);
         $unit = fn (string $number, array $attributes = []) => $serials->registerUnit($number, $attributes);
 
-        // A unit of another material made on its order, and its own unit in a unit of the same product.
-        $serials->bindComponent($unit('SN-1'), $unit('SN-2', ['work_order_id' => $order->id, 'material_id' => Material::factory()->create()->id])->serial_no, $operator);
-        $serials->bindComponent($unit('SN-3', ['work_order_id' => $this->workOrder($drive, 1)->id]), $unit('SN-4', ['work_order_id' => $order->id])->serial_no, $operator);
+        $ofOther = fn () => ['work_order_id' => WorkOrder::factory()->create()->id];
+        $another = Material::factory()->create();
+
+        // Units made on its order that are of another material, by their own or
+        // the picked one, and its units in a unit of the same or no product.
+        $serials->bindComponent($unit('SN-1', $ofOther()), $unit('SN-2', ['work_order_id' => $order->id, 'material_id' => $another->id])->serial_no, $operator);
+        $serials->bindComponent($unit('SN-1'), $unit('SN-3', ['work_order_id' => $order->id])->serial_no, $operator, ['material_id' => $another->id]);
+        $serials->bindComponent($unit('SN-4', ['work_order_id' => $this->workOrder($drive, 1)->id]), $unit('SN-5', ['work_order_id' => $order->id])->serial_no, $operator);
+        $serials->bindComponent($unit('SN-6'), $unit('SN-7', ['work_order_id' => $order->id])->serial_no, $operator);
         $this->assertSame('product_receipt', $this->receiptTypeFor($drive));
 
-        $serials->bindComponent($unit('SN-5', ['work_order_id' => WorkOrder::factory()->create()->id]), $unit('SN-6', ['work_order_id' => $order->id])->serial_no, $operator);
+        $serials->bindComponent($unit('SN-8', $ofOther()), $unit('SN-9', ['work_order_id' => $order->id])->serial_no, $operator);
         $this->assertSame('material_receipt', $this->receiptTypeFor($drive));
         $order->delete();
         $this->assertSame('material_receipt', $this->receiptTypeFor($drive));
 
-        // Its unit has the material, and goes into a unit with no order.
+        // The unit's own material comes before the picked one, which counts
+        // when the unit has neither a material nor an order.
         [$board, $boardMaterial] = $this->forSale('BOARD');
-        $serials->bindComponent($unit('SN-7'), $unit('SN-8', ['material_id' => $boardMaterial->id])->serial_no, $operator);
+        [$cover, $coverMaterial] = $this->forSale('COVER');
+        $serials->bindComponent($unit('SN-6'), $unit('SN-10', ['material_id' => $boardMaterial->id])->serial_no, $operator, ['material_id' => $coverMaterial->id]);
         $this->assertSame('material_receipt', $this->receiptTypeFor($board));
+        $this->assertSame('product_receipt', $this->receiptTypeFor($cover));
+        $serials->bindComponent($unit('SN-6'), $unit('SN-11')->serial_no, $operator, ['material_id' => $coverMaterial->id]);
+        $this->assertSame('material_receipt', $this->receiptTypeFor($cover));
     }
 
     public function test_the_frozen_bom_of_an_open_order_makes_it_a_part(): void
