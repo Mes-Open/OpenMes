@@ -364,8 +364,8 @@ app(FilterRegistry::class)->addFilter('operator.can_logout', fn (bool $can, arra
 >   `requires_core` name a core that has it.
 > - Module scripts are loaded when the app opens. A tab that was already open when the
 >   module was enabled has its components after a reload. Until then they are missing.
-> - A component that fails to render is left out (or replaced by the core control, at a
->   `<Replaceable>`), and the rest of the page stays.
+> - A component that fails to render is left out, and the rest of the page stays. At a
+>   point that replaces a core control, that control is shown instead.
 > - A module built before this contributes plain card fields instead.
 
 ### Display hooks
@@ -404,8 +404,8 @@ The PHP-side context a listener receives:
 
 Notes:
 
-- **`quantity_field`** — `QuantityField.jsx` renders the first contribution's
-  component with `value`, `onChange(value)` (the value, not an event), `variant`
+- **`quantity_field`** — `QuantityField.jsx` renders the first contributed component
+  this installation has, with `value`, `onChange(value)` (the value, not an event), `variant`
   (`big` for a modal's single field, `compact` inline) and every other input prop
   (`min`, `max`, `step`, `aria-label`, …) passed through.
 - **`process_templates.graph`** — the component gets everything core's `RoutingGraph`

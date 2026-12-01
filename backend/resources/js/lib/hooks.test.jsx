@@ -8,7 +8,7 @@ const Core = ({ label }) => <p>core {label}</p>;
 
 const draw = (hooks) => renderToStaticMarkup(<Replaceable name={HOOK} hooks={hooks} as={Core} label="A" />);
 
-// What fails to render is covered by React, which only does so in a browser.
+// Not covered here: what fails to render. React only catches that in a browser.
 describe('Replaceable', () => {
     beforeEach(() => {
         globalThis.__OPENMES_COMPONENTS__ = {

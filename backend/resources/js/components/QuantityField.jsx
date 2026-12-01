@@ -20,10 +20,12 @@ function PlainInput({ variant, onChange, ...rest }) {
  *   onChange  called with the new value — the value, not an event
  *   variant   'big' (a modal's single hero field) or 'compact' (inline forms)
  * Every other prop (aria-label, min, max, step, placeholder, required,
- * className, …) is passed through.
+ * className, …) is passed through, but `name`, `hooks` and `as`, which are
+ * <Replaceable>'s.
  *
  * With nothing contributed — a community install — this is exactly the
- * <input type="number"> it replaced.
+ * <input type="number"> it replaced. It is also what a module's component that
+ * fails to render gives way to.
  */
 export default function QuantityField({ variant = 'compact', ...rest }) {
     const { hooks } = usePage().props;

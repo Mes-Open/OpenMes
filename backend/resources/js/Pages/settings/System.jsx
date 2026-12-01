@@ -1368,7 +1368,7 @@ export default function System() {
 
             {/* ═══ Module tabs (outside form — the module saves itself) ═══ */}
             {activeExtTab(tab) && (
-                <div key={tab} id={`${tab}-panel`} role="tabpanel" aria-labelledby={`${tab}-tab`} className="space-y-6">
+                <div id={`${tab}-panel`} role="tabpanel" aria-labelledby={`${tab}-tab`} className="space-y-6">
                     <Hook name={SYSTEM_TABS_HOOK} hooks={{ [SYSTEM_TABS_HOOK]: [activeExtTab(tab).contribution] }} />
                 </div>
             )}

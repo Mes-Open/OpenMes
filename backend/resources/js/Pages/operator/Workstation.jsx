@@ -135,6 +135,7 @@ function ShiftCell({ wo, shift, shiftEntries, qtyEditPolicy, qtyEditWindowMinute
     // Read page-wide rather than threaded through every row: the controller
     // resolved this page's hook points into the `hooks` prop.
     const { hooks } = usePage().props;
+    const [moduleFailed, setModuleFailed] = useState(false);
     const isDone = wo.status === 'DONE';
     const entryKey = `${wo.id}_${shift.id}`;
     const entriesForCell = shiftEntries[entryKey] ?? [];
@@ -187,8 +188,8 @@ function ShiftCell({ wo, shift, shiftEntries, qtyEditPolicy, qtyEditWindowMinute
     // A module that contributes to this point replaces the whole editable cell —
     // input and correction link — so core draws neither. Read-only cells above
     // (done / step ledger) stay core's, and so does this one when the module's
-    // component is not in this build.
-    if (hasRenderableHook(hooks, SHIFT_CELL_HOOK)) {
+    // component is not in this installation or fails to render.
+    if (! moduleFailed && hasRenderableHook(hooks, SHIFT_CELL_HOOK)) {
         return (
             <td className="px-2 py-1 text-center" onClick={(e) => e.stopPropagation()}>
                 <Hook
@@ -198,6 +199,7 @@ function ShiftCell({ wo, shift, shiftEntries, qtyEditPolicy, qtyEditWindowMinute
                     workOrder={wo}
                     shift={shift}
                     canCorrect={Boolean(canCorrect)}
+                    onFail={() => setModuleFailed(true)}
                 />
             </td>
         );
@@ -663,7 +665,7 @@ function buildColumns({ allColumns, lineShifts, shiftEntries, qtyEditPolicy, qty
 // ─── grouped view (design: workstation table) ────────────────────────────────
 
 /** What a shift cell shows in the grouped view: the shift's count, its correction link, or a module's cell. */
-function ShiftValue({ wo, shift, shiftEntries, qtyEditPolicy, qtyEditWindowMinutes }) {
+function ShiftValue({ wo, shift, shiftEntries, qtyEditPolicy, qtyEditWindowMinutes, moduleCell, onModuleFail }) {
     const { hooks } = usePage().props;
     const entry = (shiftEntries[`${wo.id}_${shift.id}`] ?? [])[0] ?? null;
     const qty = entry ? parseFloat(entry.quantity) : 0;
@@ -673,10 +675,10 @@ function ShiftValue({ wo, shift, shiftEntries, qtyEditPolicy, qtyEditWindowMinut
             && new Date(entry.updated_at).getTime() + qtyEditWindowMinutes * 60 * 1000 > Date.now()));
 
     // A module contributing to the shift cell replaces it here too.
-    if (editable && hasRenderableHook(hooks, SHIFT_CELL_HOOK)) {
+    if (editable && moduleCell) {
         return (
             <div className="text-center" onClick={(e) => e.stopPropagation()}>
-                <Hook name={SHIFT_CELL_HOOK} hooks={hooks} entry={entry} workOrder={wo} shift={shift} canCorrect={Boolean(canCorrect)} />
+                <Hook name={SHIFT_CELL_HOOK} hooks={hooks} entry={entry} workOrder={wo} shift={shift} canCorrect={Boolean(canCorrect)} onFail={onModuleFail} />
             </div>
         );
     }
@@ -764,7 +766,9 @@ function LogOutput({ wo, lineShifts, defaultShiftId, moduleCell, onAddQuantity }
 
 function GroupedTable({ orders, selectedId, onSelect, lineShifts, defaultShiftId, shiftEntries, qtyEditPolicy, qtyEditWindowMinutes, detailColumns, onAddQuantity, onClearFilters }) {
     const { hooks } = usePage().props;
-    const moduleCell = hasRenderableHook(hooks, SHIFT_CELL_HOOK);
+    // Once a module's cell fails to render, all of them are core's again, with "Log output".
+    const [moduleFailed, setModuleFailed] = useState(false);
+    const moduleCell = ! moduleFailed && hasRenderableHook(hooks, SHIFT_CELL_HOOK);
     const groups = groupOrders(orders);
     const cols = `112px minmax(150px,1fr) 100px 60px 150px ${lineShifts.map(() => '48px').join(' ')} ${moduleCell ? '' : '270px'}`;
     const th = 'font-mono text-[9px] uppercase tracking-[0.1em] text-om-faint';
@@ -833,7 +837,8 @@ function GroupedTable({ orders, selectedId, onSelect, lineShifts, defaultShiftId
                                         <div className="h-[5px] rounded-full bg-om-chip overflow-hidden"><div className="h-full bg-om-accent" style={{ width: `${pct}%` }} /></div>
                                     </div>
                                     {lineShifts.map((s) => (
-                                        <ShiftValue key={s.id} wo={wo} shift={s} shiftEntries={shiftEntries} qtyEditPolicy={qtyEditPolicy} qtyEditWindowMinutes={qtyEditWindowMinutes} />
+                                        <ShiftValue key={s.id} wo={wo} shift={s} shiftEntries={shiftEntries} qtyEditPolicy={qtyEditPolicy} qtyEditWindowMinutes={qtyEditWindowMinutes}
+                                                    moduleCell={moduleCell} onModuleFail={() => setModuleFailed(true)} />
                                     ))}
                                     {!moduleCell && (
                                         <div onClick={(e) => e.stopPropagation()}>
