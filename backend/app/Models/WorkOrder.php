@@ -49,6 +49,14 @@ class WorkOrder extends Model
                 $workOrder->assertProductionAvailable();
             }
 
+            // Whichever way an order is finished. A reopened order keeps the time
+            // it was last finished, and OpenOrderUsage reads it: the ERP knows
+            // what had been used by then.
+            if ($workOrder->exists && $workOrder->isDirty('status')
+                && $workOrder->status === self::STATUS_DONE && ! $workOrder->isDirty('completed_at')) {
+                $workOrder->completed_at = now();
+            }
+
             // Recompute only when a scoring-relevant field changed (or the row is
             // new); other saves — status transitions, produced_qty ticks — skip
             // the rule query. Time-based rules are kept fresh by priority:recalculate.
@@ -153,6 +161,9 @@ class WorkOrder extends Model
 
     /** Terminal statuses - no further transitions */
     const TERMINAL_STATUSES = [self::STATUS_DONE, self::STATUS_REJECTED, self::STATUS_CANCELLED];
+
+    /** Closed without being finished. Nothing more is made until the order is reopened. */
+    const CALLED_OFF_STATUSES = [self::STATUS_REJECTED, self::STATUS_CANCELLED];
 
     /**
      * Statuses a blocking issue may move to BLOCKED. A PAUSED or CHANGE_HOLD
@@ -698,6 +709,12 @@ class WorkOrder extends Model
     /**
      * Check if this work order is complete.
      */
+    /** Transfer flow: what its batches have made, without cancelled ones. */
+    public function producedByLiveBatches(): float
+    {
+        return (float) $this->batches()->where('status', '!=', Batch::STATUS_CANCELLED)->sum('produced_qty');
+    }
+
     public function isComplete(): bool
     {
         $allowOverproduction = \App\Support\ProductionRules::allowOverproduction();

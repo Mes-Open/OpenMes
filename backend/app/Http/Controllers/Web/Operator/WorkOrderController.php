@@ -205,6 +205,10 @@ class WorkOrderController extends Controller
                     if ($workOrder->usesStepLedger()) {
                         return back()->with('error', __('Record production on the work order steps.'));
                     }
+                    // Its material has gone back: it has to be reopened first.
+                    if (in_array($workOrder->status, WorkOrder::CALLED_OFF_STATUSES, true)) {
+                        return back()->with('error', __('Production is stopped for this work order.'));
+                    }
                     $updates['status'] = WorkOrder::STATUS_DONE;
                     $updates['completed_at'] = now();
                     if (isset($validated['produced_qty'])) {

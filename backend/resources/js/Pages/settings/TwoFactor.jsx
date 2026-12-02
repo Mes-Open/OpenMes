@@ -39,7 +39,7 @@ export default function TwoFactor() {
     return (
         <>
             <Head title={__('Two-Factor Authentication')} />
-            <div className="p-6 max-w-2xl mx-auto space-y-6">
+            <div className="box-border p-6 max-w-2xl mx-auto space-y-6">
                 <div>
                     <Link href="/settings" className="text-[13px] text-om-muted hover:text-om-ink flex items-center gap-1 transition-colors">
                         <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">

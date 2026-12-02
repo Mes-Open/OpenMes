@@ -24,6 +24,7 @@ use App\Services\Material\MaterialReclassificationService;
 use App\Services\WorkOrder\WorkOrderService;
 use App\Services\WorkOrder\WorkOrderStopService;
 use Illuminate\Http\Request;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\DB;
 use Inertia\Inertia;
 
@@ -155,11 +156,7 @@ class WorkOrderManagementController extends Controller
             'consumed_qty' => (float) $a->consumed_qty,
             'scrap_qty' => (float) $a->scrap_qty,
             'returned_qty' => (float) $a->returned_qty,
-            'lots' => $a->lotPicks->map(fn ($p) => [
-                'lot_id' => $p->material_lot_id,
-                'lot_number' => $p->lot?->lot_number,
-                'picked_qty' => (float) $p->picked_qty,
-            ])->values(),
+            'lots' => $a->pickedLots(),
         ])->values();
 
         // Change control (#182): the stop history with durations, and every change
@@ -534,13 +531,16 @@ class WorkOrderManagementController extends Controller
         try {
             DB::transaction(function () use ($workOrder, $validated, $requested) {
                 $workOrder->setRawAttributes(WorkOrder::whereKey($workOrder->id)->lockForUpdate()->firstOrFail()->getAttributes(), true);
-                $workOrder->update($validated);
+                // The status takes the order's material with it.
+                WorkOrderService::changeStatus($workOrder, $validated['status'] ?? $workOrder->status, Arr::except($validated, 'status'));
                 if ($requested !== null) {
                     $this->workOrderService->updateBomSelection($workOrder, $requested);
                 }
             });
         } catch (\Illuminate\Validation\ValidationException $e) {
             throw $e;
+        } catch (\DomainException|\App\Exceptions\InsufficientStockException $e) {
+            return redirect()->back()->withInput()->with('error', $e->getMessage());
         } catch (\Throwable $e) {
             report($e);
 
@@ -649,11 +649,9 @@ class WorkOrderManagementController extends Controller
             'produced_qty' => 'required|numeric|min:0.01',
         ]);
 
-        $workOrder->update([
-            'status' => WorkOrder::STATUS_DONE,
-            'produced_qty' => $validated['produced_qty'],
-            'completed_at' => now(),
-        ]);
+        if (! WorkOrderService::complete($workOrder, (float) $validated['produced_qty'])) {
+            return redirect()->back()->with('error', 'Only IN_PROGRESS work orders can be completed.');
+        }
 
         return redirect()->back()->with('success', __('Work order :order completed with :quantity produced.', ['order' => $workOrder->order_no, 'quantity' => $validated['produced_qty']]));
     }

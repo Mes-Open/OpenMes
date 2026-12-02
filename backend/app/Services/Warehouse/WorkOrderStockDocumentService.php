@@ -11,6 +11,7 @@ use App\Models\StockDocument;
 use App\Models\Warehouse;
 use App\Models\WorkOrder;
 use App\Services\Material\LotPickingService;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 
@@ -26,7 +27,8 @@ use Illuminate\Support\Facades\Log;
  *
  * Material lines come from what was actually consumed per lot when the shop floor
  * recorded it, and fall back to the order's BOM × produced quantity when it did
- * not — a bakery that books flour by recipe still gets a correct release.
+ * not — a bakery that books flour by recipe still gets a correct release. What
+ * cancelled batches used is listed either way, as it is gone from stock too.
  *
  * A semi-finished part — a product type that some material is produced by — is
  * received as that material into the raw-material warehouse, with one released
@@ -98,17 +100,24 @@ class WorkOrderStockDocumentService
             return null;
         }
 
-        $lines = $this->consumedLines($workOrder);
-
-        if ($lines === []) {
-            $lines = $this->bomLines($workOrder, $quantity ?? $this->producedQuantity($workOrder));
-        }
+        // What cancelled batches used comes on lines of its own, as the lots the
+        // others recorded and the BOM both leave it out.
+        $lines = [
+            ...$this->markBookedAtSource(
+                $this->consumedLines($workOrder, cancelled: false)
+                    ?: $this->bomLines($workOrder, $quantity ?? $this->producedQuantity($workOrder)),
+                $this->bookedMaterials($workOrder, cancelled: false),
+            ),
+            ...$this->markBookedAtSource(
+                $this->consumedLines($workOrder, cancelled: true),
+                $this->bookedMaterials($workOrder, cancelled: true),
+            ),
+            ...$this->usedWithoutLots($this->bookedMaterials($workOrder, cancelled: true)),
+        ];
 
         if ($lines === []) {
             return null;
         }
-
-        $lines = $this->markBookedAtSource($workOrder, $lines);
 
         return $this->documents->createDraft([
             'type' => StockDocument::TYPE_MATERIAL_ISSUE,
@@ -158,7 +167,8 @@ class WorkOrderStockDocumentService
             return null;
         }
 
-        $batches = $workOrder->batches()->where('produced_qty', '>', 0)->orderBy('batch_number')->get();
+        $batches = $workOrder->batches()->where('status', '!=', Batch::STATUS_CANCELLED)
+            ->where('produced_qty', '>', 0)->orderBy('batch_number')->get();
         $trackLots = $this->lots->isLotTrackingEnabled() && $batches->isNotEmpty();
 
         if (! $trackLots) {
@@ -288,14 +298,17 @@ class WorkOrderStockDocumentService
 
     /**
      * Actual consumption recorded against the order's batch steps, one line per
-     * (material, lot) so the release keeps lot traceability.
+     * (material, lot) so the release keeps lot traceability: those of cancelled
+     * batches, or of all the others.
      *
      * @return array<int, array<string, mixed>>
      */
-    private function consumedLines(WorkOrder $workOrder): array
+    private function consumedLines(WorkOrder $workOrder, bool $cancelled): array
     {
         $rows = BatchStepLotConsumption::query()
-            ->whereHas('batchStep.batch', fn ($q) => $q->where('work_order_id', $workOrder->id))
+            ->whereHas('batchStep.batch', fn ($q) => $q->where('work_order_id', $workOrder->id)
+                ->where('status', $cancelled ? '=' : '!=', Batch::STATUS_CANCELLED))
+            ->where('quantity_consumed', '>', 0)
             ->with('materialLot.material')
             ->get();
 
@@ -332,14 +345,12 @@ class WorkOrderStockDocumentService
      * allocated still leaves stock only when the release is posted.
      *
      * @param  array<int, array<string, mixed>>  $lines
+     * @param  Builder<MaterialAllocation>  $booked
      * @return array<int, array<string, mixed>>
      */
-    private function markBookedAtSource(WorkOrder $workOrder, array $lines): array
+    private function markBookedAtSource(array $lines, Builder $booked): array
     {
-        $allocated = MaterialAllocation::query()
-            ->where(fn ($q) => $q->where('work_order_id', $workOrder->id)
-                ->orWhereHas('batch', fn ($b) => $b->where('work_order_id', $workOrder->id)))
-            ->whereIn('status', [MaterialAllocation::STATUS_ALLOCATED, MaterialAllocation::STATUS_CONSUMED])
+        $allocated = $booked
             ->distinct()
             ->pluck('material_id')
             ->map(fn ($id) => (int) $id)
@@ -349,6 +360,55 @@ class WorkOrderStockDocumentService
             ...$line,
             'booked_at_source' => in_array((int) ($line['material_id'] ?? 0), $allocated, true),
         ], $lines);
+    }
+
+    /**
+     * Allocations of the order whose material the shop floor took off stock:
+     * those of cancelled batches, or all the others.
+     *
+     * @return Builder<MaterialAllocation>
+     */
+    private function bookedMaterials(WorkOrder $workOrder, bool $cancelled): Builder
+    {
+        return MaterialAllocation::query()
+            ->where(fn ($q) => $q->where('work_order_id', $workOrder->id)
+                ->orWhereHas('batch', fn ($b) => $b->where('work_order_id', $workOrder->id)))
+            ->whereIn('status', [MaterialAllocation::STATUS_ALLOCATED, MaterialAllocation::STATUS_CONSUMED])
+            ->whereHas('batch', fn (Builder $batch) => $batch->where('status', $cancelled ? '=' : '!=', Batch::STATUS_CANCELLED));
+    }
+
+    /**
+     * What these allocations used and scrapped beyond the lots recorded for
+     * their batches, by the system or by people; one line per material.
+     *
+     * @param  Builder<MaterialAllocation>  $allocations
+     * @return array<int, array<string, mixed>>
+     */
+    private function usedWithoutLots(Builder $allocations): array
+    {
+        $allocations = $allocations->with('material')->get()
+            ->filter(fn (MaterialAllocation $allocation) => $allocation->material !== null);
+
+        $recorded = BatchStepLotConsumption::query()
+            ->whereHas('batchStep', fn ($step) => $step->whereIn('batch_id', $allocations->pluck('batch_id')))
+            ->with(['batchStep:id,batch_id', 'materialLot:id,material_id'])
+            ->get()
+            ->groupBy(fn (BatchStepLotConsumption $row) => $row->batchStep->batch_id.':'.$row->materialLot?->material_id)
+            ->map(fn ($rows) => (float) $rows->sum('quantity_consumed'));
+
+        return $allocations->groupBy('material_id')
+            ->map(fn ($rows) => [
+                'material_id' => $rows->first()->material_id,
+                'unit_of_measure' => $rows->first()->material->unit_of_measure,
+                'quantity' => round($rows->sum(fn (MaterialAllocation $allocation) => max(
+                    0,
+                    (float) $allocation->consumed_qty + (float) $allocation->scrap_qty
+                        - ($recorded[$allocation->batch_id.':'.$allocation->material_id] ?? 0),
+                )), 4),
+                'booked_at_source' => true,
+            ])
+            ->filter(fn (array $line) => $line['quantity'] > 0)
+            ->values()->all();
     }
 
     /**
