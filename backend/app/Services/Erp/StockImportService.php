@@ -8,7 +8,9 @@ use App\Models\Warehouse;
 use App\Models\WarehouseStock;
 use App\Services\Erp\Concerns\NormalizesUnits;
 use App\Services\Erp\Concerns\ReportsImportRows;
+use App\Services\Material\OpenOrderUsage;
 use App\Services\Warehouse\MaterialStockReconciler;
+use App\Services\Warehouse\WarehouseStockService;
 use App\Support\Units\UnitNormalizer;
 
 /**
@@ -22,6 +24,10 @@ use App\Support\Units\UnitNormalizer;
  * stock_quantity, and a silent overwrite would leave them with an unexplained
  * jump and no audit trail.
  *
+ * A material's figure still includes what open orders have booked as consumed:
+ * the ERP gets the release document once the order is finished. That is left
+ * out, or every sync would put the used material back ({@see OpenOrderUsage}).
+ *
  * A row's unit must be the item's unit (after unit aliases): a quantity in the
  * wrong unit fails the row instead of overwriting the balance with a number
  * that means something else. Nothing is converted.
@@ -31,7 +37,11 @@ class StockImportService
     use NormalizesUnits;
     use ReportsImportRows;
 
-    public function __construct(private MaterialStockReconciler $reconciler) {}
+    public function __construct(
+        private MaterialStockReconciler $reconciler,
+        private WarehouseStockService $warehouseStock,
+        private OpenOrderUsage $usage,
+    ) {}
 
     /**
      * @param  array<int, array<string, mixed>>  $rows
@@ -86,11 +96,19 @@ class StockImportService
                     return $unit['error'];
                 }
 
-                $existed = $this->writeBalance($warehouse->id, [
+                // Locked before the bookings are read, as booking locks it too:
+                // one made meanwhile is either read here or applied after this.
+                $balance = $this->warehouseStock->lockOrCreate([
+                    'warehouse_id' => $warehouse->id,
                     'material_id' => $material->id,
-                    'product_type_id' => null,
-                    'material_lot_id' => null,
-                ], $quantity, $unit['unit']);
+                ], $unit['unit']);
+                $existed = ! $balance->wasRecentlyCreated;
+
+                $balance->update([
+                    'quantity' => round($quantity - $this->usage->bookedAt($warehouse->id, $material->id), 3),
+                    'unit_of_measure' => $unit['unit'],
+                    'erp_synced_at' => now(),
+                ]);
 
                 $touchedMaterials[$material->id] = $material->id;
 

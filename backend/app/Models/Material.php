@@ -6,6 +6,7 @@ use App\Models\Concerns\HasCustomFields;
 use App\Models\Concerns\HasTenant;
 use App\Models\Concerns\SoftDeletesWithAudit;
 use App\Services\Material\BomExplosionService;
+use App\Services\Material\OpenOrderUsage;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
@@ -85,9 +86,8 @@ class Material extends Model
     }
 
     /**
-     * stock_quantity for a figure imported from another system, which counts all
-     * the material running batches have taken, also what they have already used:
-     * the other system learns about that only once the order is finished. (For a
+     * stock_quantity for a figure imported from another system, which still
+     * includes what open orders have taken ({@see OpenOrderUsage}). (For a
      * warehouse's own total see MaterialStockReconciler.)
      *
      * Call it on a material locked in the transaction that saves the result, as
@@ -95,9 +95,7 @@ class Material extends Model
      */
     public function stockFromImport(float $quantity): float
     {
-        return round($quantity - (float) MaterialAllocation::heldByRunningBatches()
-            ->where('material_id', $this->id)
-            ->sum('allocated_qty'), 3);
+        return round($quantity - app(OpenOrderUsage::class)->taken($this->id), 3);
     }
 
     public function materialType(): BelongsTo

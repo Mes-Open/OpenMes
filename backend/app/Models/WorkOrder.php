@@ -49,6 +49,14 @@ class WorkOrder extends Model
                 $workOrder->assertProductionAvailable();
             }
 
+            // Whichever way an order is finished. A reopened order keeps the time
+            // it was last finished, and OpenOrderUsage reads it: the ERP knows
+            // what had been used by then.
+            if ($workOrder->exists && $workOrder->isDirty('status')
+                && $workOrder->status === self::STATUS_DONE && ! $workOrder->isDirty('completed_at')) {
+                $workOrder->completed_at = now();
+            }
+
             // Recompute only when a scoring-relevant field changed (or the row is
             // new); other saves — status transitions, produced_qty ticks — skip
             // the rule query. Time-based rules are kept fresh by priority:recalculate.
