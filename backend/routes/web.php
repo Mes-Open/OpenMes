@@ -433,6 +433,7 @@ Route::middleware('auth')->group(function () {
         Route::get('/work-orders', [\App\Http\Controllers\Web\Supervisor\WorkOrderController::class, 'index'])->name('work-orders.index');
         // create/store and bulk before the {workOrder} routes so they aren't bound as an id.
         Route::post('/work-orders/bulk', [\App\Http\Controllers\Web\Supervisor\WorkOrderController::class, 'bulk'])->name('work-orders.bulk');
+        Route::get('/work-orders/producible', \App\Http\Controllers\Web\ProducibleQuantityController::class)->name('work-orders.producible');
         Route::get('/work-orders/create', [\App\Http\Controllers\Web\Supervisor\WorkOrderController::class, 'create'])->name('work-orders.create');
         Route::post('/work-orders', [\App\Http\Controllers\Web\Supervisor\WorkOrderController::class, 'store'])->name('work-orders.store');
         Route::get('/work-orders/{workOrder}', [\App\Http\Controllers\Web\Supervisor\WorkOrderController::class, 'show'])->name('work-orders.show');
@@ -563,6 +564,7 @@ Route::middleware('auth')->group(function () {
         Route::get('/schedule', [SchedulePlannerController::class, 'index'])->name('schedule');
         Route::get('/schedule/capacity', [\App\Http\Controllers\Web\Admin\ScheduleCapacityController::class, 'index'])->name('schedule.capacity');
         Route::get('/schedule/capacity/cell', [\App\Http\Controllers\Web\Admin\ScheduleCapacityController::class, 'cellOrders'])->name('schedule.capacity.cell');
+        Route::get('/schedule/producible', \App\Http\Controllers\Web\Admin\ScheduleProducibleController::class)->name('schedule.producible');
         Route::get('/schedule/check-updates', [SchedulePlannerController::class, 'checkUpdates'])->name('schedule.check-updates');
         Route::get('/schedule/changes', [SchedulePlannerController::class, 'changes'])->name('schedule.changes');
         Route::post('/schedule/changes/{change}/undo', [SchedulePlannerController::class, 'undoChange'])->name('schedule.changes.undo');
@@ -605,6 +607,7 @@ Route::middleware('auth')->group(function () {
         // Declared before the resource so /work-orders/bulk isn't swallowed by
         // the {work_order} wildcard.
         Route::post('/work-orders/bulk', [AdminWorkOrderController::class, 'bulk'])->name('work-orders.bulk');
+        Route::get('/work-orders/producible', \App\Http\Controllers\Web\ProducibleQuantityController::class)->name('work-orders.producible');
         Route::resource('work-orders', AdminWorkOrderController::class);
         Route::post('/work-orders/{workOrder}/cancel', [AdminWorkOrderController::class, 'cancel'])->name('work-orders.cancel');
         Route::post('/work-orders/{workOrder}/accept', [AdminWorkOrderController::class, 'accept'])->name('work-orders.accept');

@@ -122,49 +122,59 @@ class ProcessTemplate extends Model
                     'is_default_variant' => (bool) $step->is_default_variant,
                 ];
             })->toArray(),
-            'bom' => $this->bomItems->map(function ($item) {
-                // Product-type lines are sub-assembly references (no material).
-                if ($item->component_kind === 'product_type') {
-                    return [
-                        'component_kind' => 'product_type',
-                        'material_id' => null,
-                        'product_type_id' => $item->product_type_id,
-                        'material_code' => $item->productType?->code,
-                        'material_name' => $item->productType?->name,
-                        'material_type' => 'product_type',
-                        'tracking_type' => null,
-                        'unit_of_measure' => $item->productType?->unit_of_measure,
-                        'quantity_per_unit' => (float) $item->quantity_per_unit,
-                        'scrap_percentage' => (float) $item->scrap_percentage,
-                        'consumed_at' => $item->consumed_at,
-                        'step_number' => $item->templateStep?->step_number,
-                        'external_code' => null,
-                        'external_system' => null,
-                    ];
-                }
+            'bom' => $this->bomSnapshot(),
+        ];
+    }
 
+    /**
+     * The BOM as orders keep it: `bom` in {@see toSnapshot()}.
+     *
+     * @return list<array<string, mixed>>
+     */
+    public function bomSnapshot(): array
+    {
+        return $this->bomItems->map(function ($item) {
+            // Product-type lines are sub-assembly references (no material).
+            if ($item->component_kind === 'product_type') {
                 return [
-                    'component_kind' => 'material',
-                    'material_id' => $item->material_id,
-                    'product_type_id' => null,
-                    'material_code' => $item->material->code,
-                    'material_name' => $item->material->name,
-                    'material_type' => $item->material->materialType?->code,
-                    'tracking_type' => $item->material->tracking_type,
-                    'unit_of_measure' => $item->material->unit_of_measure,
-                    // Per finished unit whatever the line was typed per: the packing
-                    // step's capacities are folded in here, once, at freeze time.
-                    'quantity_per_unit' => $item->perUnitQuantity(),
-                    'per' => $item->per ?? BomItem::PER_UNIT,
-                    'quantity_per_basis' => (float) $item->quantity_per_unit,
+                    'component_kind' => 'product_type',
+                    'material_id' => null,
+                    'product_type_id' => $item->product_type_id,
+                    'material_code' => $item->productType?->code,
+                    'material_name' => $item->productType?->name,
+                    'material_type' => 'product_type',
+                    'tracking_type' => null,
+                    'unit_of_measure' => $item->productType?->unit_of_measure,
+                    'quantity_per_unit' => (float) $item->quantity_per_unit,
                     'scrap_percentage' => (float) $item->scrap_percentage,
                     'consumed_at' => $item->consumed_at,
                     'step_number' => $item->templateStep?->step_number,
-                    'external_code' => $item->material->external_code,
-                    'external_system' => $item->material->external_system,
+                    'external_code' => null,
+                    'external_system' => null,
                 ];
-            })->toArray(),
-        ];
+            }
+
+            return [
+                'component_kind' => 'material',
+                'material_id' => $item->material_id,
+                'product_type_id' => null,
+                'material_code' => $item->material->code,
+                'material_name' => $item->material->name,
+                'material_type' => $item->material->materialType?->code,
+                'tracking_type' => $item->material->tracking_type,
+                'unit_of_measure' => $item->material->unit_of_measure,
+                // Per finished unit whatever the line was typed per: the packing
+                // step's capacities are folded in here, once, at freeze time.
+                'quantity_per_unit' => $item->perUnitQuantity(),
+                'per' => $item->per ?? BomItem::PER_UNIT,
+                'quantity_per_basis' => (float) $item->quantity_per_unit,
+                'scrap_percentage' => (float) $item->scrap_percentage,
+                'consumed_at' => $item->consumed_at,
+                'step_number' => $item->templateStep?->step_number,
+                'external_code' => $item->material->external_code,
+                'external_system' => $item->material->external_system,
+            ];
+        })->toArray();
     }
 
     /**

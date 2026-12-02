@@ -62,7 +62,7 @@ export function LoadBar({ pct, color, w = 90 }) {
     );
 }
 
-// The order cannot be built from stock as it stands. Scheduling around it is
+// The order cannot be built from the stock left by orders ahead of it. Scheduling around it is
 // the planner's decision, so this informs rather than blocks — but the missing
 // components are named, including subassemblies, which is the case that used to
 // be invisible until an operator tried to start.
@@ -72,7 +72,11 @@ function shortageTitle(wo) {
     const parts = missing.map((m) => {
         const code = m.material_code || m.material_name || '?';
         if (!m.material_exists) return `${code} — ${__('not in stock list')}`;
-        return `${code} −${fmtQty(m.missing_qty)} ${m.unit_of_measure || ''}`.trim();
+        const line = `${code} −${fmtQty(m.missing_qty)} ${m.unit_of_measure || ''}`.trim();
+        // Without this the shortage looks wrong next to a full shelf.
+        return m.claimed_qty > 0
+            ? `${line} (${__('planned orders ahead take :qty', { qty: fmtQty(m.claimed_qty) })})`
+            : line;
     });
     return `${__('Not enough material')}: ${parts.join(', ')}`;
 }

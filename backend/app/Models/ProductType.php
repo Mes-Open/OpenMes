@@ -56,6 +56,12 @@ class ProductType extends Model
         return $unit === '' || in_array($unit, self::COUNTED_UNITS, true);
     }
 
+    /** Decimals a quantity of this product is worked out to. */
+    public function quantityDecimals(): int
+    {
+        return $this->isCountedInPieces() ? 0 : 2;
+    }
+
     protected static function booted(): void
     {
         // Only drop the photo on a permanent delete — a soft delete is

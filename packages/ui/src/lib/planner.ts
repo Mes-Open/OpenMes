@@ -41,6 +41,11 @@ export interface PlannerOrder {
   end_date: string | null;
   placements: PlannerPlacement[];
   week_number: number | null;
+  /**
+   * The Monday of that week, in its own year: null when there is no such week.
+   * Older servers don't send it.
+   */
+  week_start?: string | null;
   month_number: number | null;
   shift_number: number | null;
   end_shift_number: number | null;
@@ -268,6 +273,7 @@ export function onMonthlyDay(wo: PlannerOrder, iso: string, dayNum: number, mont
   if ((wo.placements ?? []).some((p) => p.due_date === iso)) return true;
   if (wo.planned_start_at) return wo.planned_start_at.slice(0, 10) === iso;
   if (wo.due_date) return wo.due_date === iso;
+  if (wo.week_number && wo.week_start !== undefined) return wo.week_start === iso;
   if (wo.week_number) {
     const d = parseDate(iso);
     return !!d && d.getDay() === 1 && isoWeek(iso) === wo.week_number;

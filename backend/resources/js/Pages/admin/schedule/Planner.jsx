@@ -8,6 +8,7 @@ import LiveRefresh from '../../../components/LiveRefresh';
 import ShapeChangeWatcher from '../../../components/ShapeChangeWatcher';
 import { apiCall, apiGet } from '../../../lib/http';
 import { __, formatDate, formatTime } from '../../../lib/i18n';
+import { createSpacedRunner } from '../../../lib/spacedRunner';
 import { todayKey, dayList } from './planner/helpers';
 import { WeeklyView } from './planner/views';
 import { HourlyView, MonthlyView } from './planner/views2';
@@ -35,6 +36,7 @@ const STYLE = `
 const storage = (name) => { try { return window[name] ?? null; } catch { return null; } };
 
 let TOAST_SEQ = 1;
+const REFRESH_GAP_MS = 5000;
 const pad = (n) => String(n).padStart(2, '0');
 
 // Tracks whether a drag is in flight so live-sync refreshes can be deferred
@@ -456,10 +458,30 @@ export default function Planner() {
 
     // ── Live sync — defer refresh while dragging/saving ────────────────────────
     const pendingRefresh = useRef(false);
-    const onWorkOrdersChanged = useCallback(() => {
-        if (saving || draggingRef.current) { pendingRefresh.current = true; return; }
-        refreshContent().then(fetchInsights);
-    }, [saving, refreshContent, fetchInsights]);
+    const spacedRefresh = useRef(null);
+    const refreshUnlessBusy = useRef(null);
+    refreshUnlessBusy.current = () => {
+        if (saving || draggingRef.current) {
+            // Shown after the save. A cancelled drag saves nothing, so it is
+            // also tried again after the gap.
+            pendingRefresh.current = true;
+            spacedRefresh.current?.run();
+            return undefined;
+        }
+        pendingRefresh.current = false;
+        const reloaded = refreshContent();
+        reloaded.then(fetchInsights);
+        return reloaded;
+    };
+    // Any change to any order reloads the board, and a reload works out the
+    // material of the whole plan. While machines keep reporting, that would
+    // never stop: the first change shows at once, the next ones together.
+    useEffect(() => {
+        const runner = createSpacedRunner(() => refreshUnlessBusy.current(), REFRESH_GAP_MS);
+        spacedRefresh.current = runner;
+        return () => runner.stop();
+    }, []);
+    const onWorkOrdersChanged = useCallback(() => spacedRefresh.current?.run(), []);
     useEffect(() => {
         if (!saving && pendingRefresh.current) { pendingRefresh.current = false; refreshContent().then(fetchInsights); }
     }, [saving, refreshContent, fetchInsights]);

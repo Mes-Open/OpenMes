@@ -11,6 +11,7 @@ use App\Models\Shift;
 use App\Models\WorkOrder;
 use App\Models\Workstation;
 use App\Services\WorkOrder\WorkOrderService;
+use App\Support\IsoWeek;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
 
@@ -27,7 +28,7 @@ class SchedulePlannerService
     public const VIEW_MODES = ['weekly', 'daily', 'hourly', 'monthly'];
 
     public function __construct(
-        private readonly \App\Services\Material\MaterialAllocationService $allocation,
+        private readonly PlannedMaterialService $plannedMaterial,
     ) {}
 
     /**
@@ -123,6 +124,10 @@ class SchedulePlannerService
             ->orderBy('due_date')
             ->get();
 
+        // Component cover for everything on the board, in one pass, so a planner
+        // can see an order is unbuildable before scheduling around it.
+        $shortages = $this->plannedMaterial->shortages($backlogOrders);
+
         // High-value orders past due — powers the planner's overdue banner.
         $importantOverdue = WorkOrder::query()
             ->whereIn('status', WorkOrder::ACTIVE_STATUSES)
@@ -146,16 +151,10 @@ class SchedulePlannerService
         $realtimeMode = trim($settings['realtime_mode'] ?? 'polling', '"\'');
 
         return [
-            // Component cover for everything on the board, in one pass, so a
-            // planner can see an order is unbuildable before scheduling around it.
-            'workOrders' => (function () use ($workOrders) {
-                $shortages = $this->allocation->shortagesForWorkOrders($workOrders);
-
-                return $workOrders
-                    ->map(fn ($wo) => $this->flattenOrder($wo, $shortages[$wo->id] ?? []))
-                    ->values()
-                    ->all();
-            })(),
+            'workOrders' => $workOrders
+                ->map(fn ($wo) => $this->flattenOrder($wo, $shortages[$wo->id] ?? []))
+                ->values()
+                ->all(),
             'lines' => $this->flattenLines($lines),
             'allLines' => $this->flattenLines($allLines),
             'shifts' => $shifts->map(fn ($s) => [
@@ -186,6 +185,9 @@ class SchedulePlannerService
                 'status' => $wo->status,
                 'priority' => $wo->priority,
                 'priority_score' => $wo->priority_score,
+                // Against what the planned orders leave.
+                'has_material_shortage' => isset($shortages[$wo->id]),
+                'material_shortages' => $shortages[$wo->id] ?? [],
             ])->values()->all(),
             'maintenanceEvents' => $maintenanceEvents->map(fn ($m) => [
                 'id' => $m->id,
@@ -264,19 +266,8 @@ class SchedulePlannerService
                             ->where('planned_start_at', '<', $rangeEnd)
                             ->where('planned_end_at', '>', $rangeStart);
                     })
-                    ->orWhere(function ($q2) use ($rangeStart, $rangeEnd) {
-                        $q2->whereNull('due_date')
-                            ->where(function ($q3) use ($rangeStart, $rangeEnd) {
-                                // Match by week_number if due_date is null
-                                $weekNumbers = [];
-                                $cursor = $rangeStart->copy();
-                                while ($cursor->lte($rangeEnd)) {
-                                    $weekNumbers[] = $cursor->isoWeek();
-                                    $cursor->addWeek();
-                                }
-                                $q3->whereIn('week_number', array_unique($weekNumbers));
-                            });
-                    });
+                    // Match by week if due_date is null
+                    ->orWhere(fn ($q2) => $q2->whereNull('due_date')->plannedForWeeks($rangeStart, $rangeEnd));
             })
             ->orderBy('priority', 'desc')
             ->orderBy('due_date')
@@ -335,6 +326,17 @@ class SchedulePlannerService
             if (array_key_exists($field, $input)) {
                 $data[$field] = $input[$field] ?: null;
             }
+        }
+
+        if (array_key_exists('week_number', $data) || ! empty($input['production_year'])) {
+            $week = array_key_exists('week_number', $data) ? $data['week_number'] : $workOrder->week_number;
+            $year = (int) ($input['production_year'] ?? 0);
+            // Sent with a due date in that week, it is the week of that date.
+            $due = ! empty($data['due_date']) ? Carbon::parse($data['due_date']) : null;
+            if (! $year && $due?->isoWeek() === (int) $week) {
+                $year = $due->isoWeekYear;
+            }
+            $data['production_year'] = $this->yearOfWeek($workOrder, (int) $week, $year);
         }
 
         $newPrimary = array_key_exists('line_id', $data) ? $data['line_id'] : $workOrder->line_id;
@@ -529,6 +531,9 @@ class SchedulePlannerService
             'line_id' => $s['line_id'] ?? null,
             'due_date' => $s['due_date'] ?? null,
             'week_number' => $s['week_number'] ?? null,
+            'production_year' => array_key_exists('production_year', $s)
+                ? $s['production_year']
+                : $this->yearNotLogged($change, $workOrder, (int) ($s['week_number'] ?? 0)),
             'shift_number' => $s['shift_number'] ?? null,
             'end_date' => $s['end_date'] ?? null,
             'end_shift_number' => $s['end_shift_number'] ?? null,
@@ -554,6 +559,49 @@ class SchedulePlannerService
     }
 
     /**
+     * The year to save when the order's week is set: the one given with it, or
+     * its own while the week stays the same, or else the one in which the new
+     * week is closest to the old one, or to today when the old one has passed.
+     *
+     * @param  int  $week  0 when the order is no longer planned for a week
+     * @param  int  $year  0 when none was given
+     */
+    private function yearOfWeek(WorkOrder $workOrder, int $week, int $year): ?int
+    {
+        if ($week === 0 || ($year === 0 && $week === (int) $workOrder->week_number)) {
+            return $workOrder->production_year;
+        }
+
+        $saved = $year ?: IsoWeek::nearestYear($week, max($workOrder->weekStart(), Carbon::today()));
+        if ($saved === null || ! IsoWeek::exists($saved, $week)) {
+            throw \Illuminate\Validation\ValidationException::withMessages(['week_number' => $saved === null
+                ? __('There is no week :week around today. Enter its year.', ['week' => $week])
+                : __('There is no week :week in :year.', ['week' => $week, 'year' => $saved])]);
+        }
+
+        return $saved;
+    }
+
+    /**
+     * The year of a week restored from a change logged before the year was. At
+     * that time edits left the year alone, so while the order has no week, its
+     * year is still the one of the week it had. Unless that was long over when
+     * the change was made: then it is a calendar year from an import at New
+     * Year. The migration that corrects those leaves out orders without a week.
+     */
+    private function yearNotLogged(ScheduleChangeLog $change, WorkOrder $workOrder, int $week): ?int
+    {
+        $year = $workOrder->production_year;
+        $kept = ! $workOrder->week_number && $year && IsoWeek::exists($year, $week)
+            && IsoWeek::monday($year, $week)->addWeeks(26)->gte($change->created_at);
+
+        return match (true) {
+            $kept, $week === 0, $week === (int) $workOrder->week_number => $year,
+            default => IsoWeek::nearestYear($week, max($workOrder->weekStart(), $change->created_at)) ?? $year,
+        };
+    }
+
+    /**
      * Everything the planner can change about an order's schedule, as one
      * comparable/restorable array.
      */
@@ -563,6 +611,7 @@ class SchedulePlannerService
             'line_id' => $workOrder->line_id,
             'due_date' => $workOrder->due_date?->format('Y-m-d'),
             'week_number' => $workOrder->week_number,
+            'production_year' => $workOrder->production_year,
             'shift_number' => $workOrder->shift_number,
             'end_date' => $workOrder->end_date?->format('Y-m-d'),
             'end_shift_number' => $workOrder->end_shift_number,
@@ -623,8 +672,8 @@ class SchedulePlannerService
         $produced = (float) $wo->produced_qty;
 
         return [
-            // Cannot be built from stock as it stands. Carries the offending
-            // lines so the tile can say what is missing without another call.
+            // Cannot be built from the stock earlier orders leave. Carries the
+            // offending lines so the tile can say what is missing without another call.
             'has_material_shortage' => $shortages !== [],
             'material_shortages' => $shortages,
             'id' => $wo->id,
@@ -655,6 +704,7 @@ class SchedulePlannerService
                 'end_shift_number' => $p->end_shift_number,
             ])->values()->all(),
             'week_number' => $wo->week_number,
+            'week_start' => $wo->weekStart()?->format('Y-m-d'),
             'month_number' => $wo->month_number,
             'shift_number' => $wo->shift_number,
             'end_shift_number' => $wo->end_shift_number,

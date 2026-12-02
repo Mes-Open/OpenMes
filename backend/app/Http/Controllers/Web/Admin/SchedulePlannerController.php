@@ -52,10 +52,7 @@ class SchedulePlannerController extends Controller
         // request never carried, matching the service's partial-update contract.
         $result = $this->planner->updateOrder(
             $workOrder,
-            $request->only([
-                'line_id', 'due_date', 'week_number', 'shift_number', 'end_date',
-                'end_shift_number', 'planned_start_at', 'planned_end_at', 'extra_placements',
-            ]),
+            $request->placementInput(),
             $request->boolean('force_conflict'),
         );
 
