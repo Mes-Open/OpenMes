@@ -201,8 +201,10 @@ class MaterialLotController extends Controller
 
         try {
             $consumption = DB::transaction(function () use ($materialLot, $data, $quantity, $request) {
-                // consume() throws on overflow — bubble up as 422.
-                $materialLot->consume($quantity);
+                // Read again under the lock: a batch may have picked from it or
+                // given some back meanwhile. consume() throws on overflow —
+                // bubble up as 422.
+                MaterialLot::query()->lockForUpdate()->findOrFail($materialLot->getKey())->consume($quantity);
 
                 $row = BatchStepLotConsumption::create([
                     'batch_step_id' => $data['batch_step_id'],

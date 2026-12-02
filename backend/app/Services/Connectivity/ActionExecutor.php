@@ -13,6 +13,8 @@ use App\Models\WorkOrder;
 use App\Services\IssueService;
 use App\Services\Machine\MachineCounterService;
 use App\Services\Production\StepTimeService;
+use App\Services\WorkOrder\BatchService;
+use App\Services\WorkOrder\WorkOrderService;
 use App\Support\MachineTime;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
@@ -133,8 +135,12 @@ class ActionExecutor
             WorkOrder::whereKey($step->batch?->work_order_id)->lockForUpdate()->first();
             $step = BatchStep::whereKey($step->id)->lockForUpdate()->firstOrFail();
 
+            app(BatchService::class)->guardCalledOff($step);
+
             $step->update([
                 'status' => $newStatus,
+                // Whatever was not scrapped goes on, as when an operator finishes it.
+                'passed_qty' => (float) $step->passed_qty + $step->availableQty(),
                 'completed_at' => now(),
             ]);
 
@@ -295,14 +301,18 @@ class ActionExecutor
             throw new \DomainException('Transfer order status must be changed through the production workflow.');
         }
 
-        // Held orders resume through the stop workflow or by resolving their
-        // issue (a line block holds every order on the line); finished orders
-        // do not reopen. A machine message must not bypass either.
-        if (in_array($workOrder->status, [...WorkOrder::HELD_STATUSES, ...WorkOrder::TERMINAL_STATUSES], true)) {
-            throw new \DomainException("Work order {$workOrder->order_no} is {$workOrder->status}; its status cannot be changed from a machine message.");
-        }
+        DB::transaction(function () use ($workOrder, $status) {
+            $locked = WorkOrder::whereKey($workOrder->id)->lockForUpdate()->firstOrFail();
 
-        $workOrder->update(['status' => $status]);
+            // Held orders resume through the stop workflow or by resolving their
+            // issue (a line block holds every order on the line); finished orders
+            // do not reopen. A machine message must not bypass either.
+            if (in_array($locked->status, [...WorkOrder::HELD_STATUSES, ...WorkOrder::TERMINAL_STATUSES], true)) {
+                throw new \DomainException("Work order {$locked->order_no} is {$locked->status}; its status cannot be changed from a machine message.");
+            }
+
+            WorkOrderService::changeStatus($locked, $status);
+        });
 
         return ['order_no' => $workOrder->order_no, 'new_status' => $status];
     }

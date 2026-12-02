@@ -8,6 +8,7 @@ use App\Models\Batch;
 use App\Models\WorkOrder;
 use App\Services\Lot\BatchReleaseService;
 use App\Services\Material\MaterialAllocationService;
+use App\Services\WorkOrder\BatchService;
 use App\Services\WorkOrder\WorkOrderService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -19,6 +20,7 @@ class BatchController extends Controller
         protected WorkOrderService $workOrderService,
         protected BatchReleaseService $releaseService,
         protected MaterialAllocationService $allocationService,
+        protected BatchService $batchService,
     ) {}
 
     /**
@@ -165,17 +167,17 @@ class BatchController extends Controller
     {
         $this->authorize('update', $batch->workOrder);
 
-        if (in_array($batch->status, [Batch::STATUS_DONE, Batch::STATUS_CANCELLED], true)) {
+        try {
+            $cancelled = $this->batchService->cancelBatch($batch);
+        } catch (\DomainException $e) {
+            return response()->json(['message' => $e->getMessage()], 422);
+        }
+
+        if (! $cancelled) {
             return response()->json([
                 'message' => 'Batch is already in a terminal state.',
             ], 422);
         }
-
-        \Illuminate\Support\Facades\DB::transaction(function () use ($batch) {
-            $batch->update(['status' => Batch::STATUS_CANCELLED]);
-            // Restore allocated material stock; no-op if nothing was allocated.
-            $this->allocationService->returnForBatch($batch);
-        });
 
         return response()->json([
             'message' => 'Batch cancelled',
