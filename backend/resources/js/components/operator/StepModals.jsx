@@ -381,7 +381,7 @@ export function LotPickModal({ step, materials, onClose }) {
                 </div>
                 <div className={modalFooterCls}>
                     <Button variant="secondary" type="button" onClick={onClose}>
-                        Cancel
+                        {__('Cancel')}
                     </Button>
                     <Button variant="accent" type="submit" disabled={!allValid || submitting}>
                         {submitting ? '…' : __('Confirm picks & start')}

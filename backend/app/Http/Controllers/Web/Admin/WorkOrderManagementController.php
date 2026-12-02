@@ -261,8 +261,9 @@ class WorkOrderManagementController extends Controller
                 'batches' => $batches,
                 'issues' => $issues,
                 'activity' => $this->activityFeed($workOrder),
-                'allocations' => $allocations,
             ],
+            // Top level, next to stops and changeRequests: the panel reads it from there.
+            'allocations' => $allocations,
             'canReclassify' => $canReclassify,
             'materials' => $canReclassify
                 ? Material::where('is_active', true)->orderBy('code')->get(['id', 'code', 'name'])
