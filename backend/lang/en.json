@@ -8066,5 +8066,12 @@
     "You cannot grant a permission you do not have.": "You cannot grant a permission you do not have.",
     "This account has rights you do not have. Only an administrator can change it.": "This account has rights you do not have. Only an administrator can change it.",
     "You cannot change the type of your own account.": "You cannot change the type of your own account.",
-    "You cannot choose a workstation on a line you are not assigned to.": "You cannot choose a workstation on a line you are not assigned to."
+    "You cannot choose a workstation on a line you are not assigned to.": "You cannot choose a workstation on a line you are not assigned to.",
+    "Lot :lot belongs to another material, not :material.": "Lot :lot belongs to another material, not :material.",
+    "There is no lot :lot of :material to issue.": "There is no lot :lot of :material to issue.",
+    "There is no lot with this number for this material.": "There is no lot with this number for this material.",
+    "Lot :lot is not released, so it cannot be issued.": "Lot :lot is not released, so it cannot be issued.",
+    "Lot :lot holds only :available.": "Lot :lot holds only :available.",
+    "Lot :lot is stored in another warehouse.": "Lot :lot is stored in another warehouse.",
+    "Another line gives this lot number to a different material.": "Another line gives this lot number to a different material."
 }

@@ -2,8 +2,10 @@
 
 namespace App\Http\Requests\Web\Admin;
 
+use App\Models\Material;
 use App\Models\MaterialLot;
 use App\Models\StockDocument;
+use App\Services\Material\LotPickingService;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\Validator;
@@ -42,7 +44,9 @@ class StoreStockDocumentRequest extends FormRequest
      *    release with a product line would post nothing and look like a success),
      *  - and must NOT name the other kind, so a line can't be read two ways,
      *  - a lot must belong to the line's own material — otherwise a release could
-     *    draw down an unrelated lot's quantity, which no later check would catch.
+     *    draw down an unrelated lot's quantity, which no later check would catch,
+     *  - the same for a lot named only by its number, and an issue of a lot-tracked
+     *    material must name a lot that exists (a receipt may bring a new one).
      */
     public function withValidator(Validator $validator): void
     {
@@ -63,6 +67,21 @@ class StoreStockDocumentRequest extends FormRequest
             // One query for every lot referenced by the payload: lot id => material id.
             $lotOwners = MaterialLot::whereIn('id', array_filter(array_column($lines, 'material_lot_id')))
                 ->pluck('material_id', 'id');
+            // And for lots typed by number: lot number => material id.
+            $numberOwners = MaterialLot::whereIn('lot_number', array_filter(array_map(
+                fn ($line) => is_array($line) ? trim((string) ($line['lot_number'] ?? '')) : '',
+                $lines,
+            )))->pluck('material_id', 'lot_number');
+            // Typed numbers mean lots only for lot-tracked materials in a plant that
+            // tracks lots; anywhere else the number is a note and is not checked.
+            $lotTracked = app(LotPickingService::class)->isLotTrackingEnabled()
+                ? Material::whereIn('id', array_filter(array_column($lines, 'material_id')))
+                    ->where('tracking_type', 'batch')
+                    ->pluck('id')
+                    ->flip()
+                : collect();
+            // New numbers given on this document: number => material id of its first line.
+            $numbersInPayload = [];
 
             foreach ($lines as $index => $line) {
                 $field = $expectsMaterial ? 'material_id' : 'product_type_id';
@@ -102,6 +121,31 @@ class StoreStockDocumentRequest extends FormRequest
                     $validator->errors()->add(
                         "lines.{$index}.material_lot_id",
                         __('That lot belongs to a different material.'),
+                    );
+                }
+
+                $number = trim((string) ($line['lot_number'] ?? ''));
+                $materialId = (int) ($line['material_id'] ?? 0);
+
+                if (! $expectsMaterial || ! empty($lotId) || $number === '' || ! isset($lotTracked[$materialId])) {
+                    continue;
+                }
+
+                if (isset($numberOwners[$number]) && (int) $numberOwners[$number] !== $materialId) {
+                    $validator->errors()->add(
+                        "lines.{$index}.lot_number",
+                        __('That lot belongs to a different material.'),
+                    );
+                } elseif (! isset($numberOwners[$number]) && $type === StockDocument::TYPE_MATERIAL_ISSUE) {
+                    $validator->errors()->add(
+                        "lines.{$index}.lot_number",
+                        __('There is no lot with this number for this material.'),
+                    );
+                } elseif (! isset($numberOwners[$number])
+                    && ($numbersInPayload[$number] ??= $materialId) !== $materialId) {
+                    $validator->errors()->add(
+                        "lines.{$index}.lot_number",
+                        __('Another line gives this lot number to a different material.'),
                     );
                 }
             }
