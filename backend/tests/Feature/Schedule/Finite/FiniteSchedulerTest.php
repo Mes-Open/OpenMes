@@ -243,9 +243,169 @@ class FiniteSchedulerTest extends TestCase
         $this->assertSame(ScheduledOperationStatus::InfeasibleMaterial, $second['status']);
         $this->assertEquals(5, $second['reasons'][0]['shortages'][0]['missing_qty']);
 
-        // Each order on its own is still covered — the planner board's question.
+        // Each order on its own is still covered — the question asked when one starts.
         $this->assertSame([], app(\App\Services\Material\MaterialAllocationService::class)
             ->shortagesForWorkOrders(\App\Models\WorkOrder::whereKey([$first->id])->get()));
+    }
+
+    public function test_material_of_orders_planned_outside_the_run_is_left_to_them(): void
+    {
+        $line = $this->line();
+        $material = Material::factory()->create(['stock_quantity' => 15, 'reserved_quantity' => 0]);
+        $bom = [['material_id' => $material->id, 'material_code' => $material->code, 'quantity_per_unit' => 1, 'scrap_percentage' => 0]];
+        $other = $this->order($line, [['estimated_duration_minutes' => 60]]);
+        $order = $this->order($line, [['estimated_duration_minutes' => 60]]);
+        foreach ([$other, $order] as $o) {
+            $o->update(['process_snapshot' => array_merge($o->process_snapshot, ['bom' => $bom])]);
+        }
+
+        // A due date alone is a deadline: it takes nothing from the run.
+        $other->update(['due_date' => $this->monday->copy()->addDays(2)]);
+        $this->assertSame(ScheduledOperationStatus::Scheduled, $this->opsFor($this->schedule(['workOrderIds' => [$order->id]]), $order)[0]['status']);
+
+        $other->update(['planned_start_at' => $this->monday->copy()->addDays(2)]);
+        $op = $this->opsFor($this->schedule(['workOrderIds' => [$order->id]]), $order)[0];
+
+        $this->assertSame(ScheduledOperationStatus::InfeasibleMaterial, $op['status']);
+        $this->assertEquals(5, $op['reasons'][0]['shortages'][0]['missing_qty']);
+        $this->assertEquals(10, $op['reasons'][0]['shortages'][0]['claimed_qty']);
+
+        // In the run itself it claims nothing twice.
+        $both = $this->schedule(['scope' => \App\Services\Schedule\Finite\SchedulingRequest::SCOPE_ALL, 'workOrderIds' => [$order->id, $other->id]]);
+        $this->assertCount(1, array_filter(
+            [$this->opsFor($both, $order)[0], $this->opsFor($both, $other)[0]],
+            fn ($result) => $result['status'] === ScheduledOperationStatus::InfeasibleMaterial,
+        ));
+    }
+
+    /** Two orders for 10 pieces each, one kilogram a piece. @return array{0: \App\Models\WorkOrder, 1: \App\Models\WorkOrder} */
+    private function twoOrdersOfOneMaterial(float $stock): array
+    {
+        $line = $this->line();
+        $material = Material::factory()->create(['stock_quantity' => $stock, 'reserved_quantity' => 0]);
+
+        return array_map(function () use ($line, $material) {
+            $order = $this->order($line, [['estimated_duration_minutes' => 60]]);
+            $order->update(['process_snapshot' => array_merge($order->process_snapshot, [
+                'bom' => [['material_id' => $material->id, 'material_code' => $material->code, 'quantity_per_unit' => 1, 'scrap_percentage' => 0]],
+            ])]);
+
+            return $order;
+        }, [0, 1]);
+    }
+
+    public function test_a_running_order_in_the_run_takes_its_material_before_one_planned_later(): void
+    {
+        [$running, $later] = $this->twoOrdersOfOneMaterial(15);
+        $running->update(['status' => \App\Models\WorkOrder::STATUS_IN_PROGRESS]);
+        $later->update(['planned_start_at' => $this->monday->copy()->addWeeks(3)]);
+
+        $this->assertSame(ScheduledOperationStatus::Scheduled, $this->opsFor($this->schedule(), $running)[0]['status']);
+    }
+
+    public function test_a_running_step_keeps_its_workstation_when_its_order_is_short(): void
+    {
+        [$short] = $this->twoOrdersOfOneMaterial(5);
+        $short->update(['status' => \App\Models\WorkOrder::STATUS_IN_PROGRESS]);
+        $station = $this->station($short->line);
+        $short->update(['process_snapshot' => array_merge($short->process_snapshot, ['steps' => [
+            ['step_number' => 10, 'name' => 'Cut', 'estimated_duration_minutes' => 60, 'required_operators' => 1, 'workstation_id' => $station->id],
+            ['step_number' => 20, 'name' => 'Weld', 'estimated_duration_minutes' => 60, 'required_operators' => 1, 'workstation_id' => $station->id],
+        ]])]);
+        $batch = \App\Models\Batch::factory()->create(['work_order_id' => $short->id, 'target_qty' => 10, 'status' => \App\Models\Batch::STATUS_IN_PROGRESS]);
+        foreach ([[10, 'IN_PROGRESS'], [20, 'PENDING']] as [$number, $status]) {
+            \App\Models\BatchStep::factory()->create([
+                'batch_id' => $batch->id, 'step_number' => $number, 'status' => $status, 'workstation_id' => $station->id,
+                'started_at' => $status === 'IN_PROGRESS' ? now() : null,
+            ]);
+        }
+
+        $statuses = array_column($this->opsFor($this->schedule(['workOrderIds' => [$short->id]]), $short), 'status');
+
+        $this->assertSame([ScheduledOperationStatus::Scheduled, ScheduledOperationStatus::InfeasibleMaterial], $statuses);
+    }
+
+    public function test_a_draft_is_stale_once_what_it_placed_is_short(): void
+    {
+        [$order, $other] = $this->twoOrdersOfOneMaterial(15);
+        $material = Material::sole();
+        $service = app(\App\Services\Schedule\Finite\ScheduleSimulationService::class);
+        $generate = fn (bool $respect = true) => $service->generate(
+            $this->request(['workOrderIds' => [$order->id], 'respectMaterial' => $respect]),
+            \App\Models\User::factory()->create(),
+        );
+        // Past the draft's horizon, so nothing else it reads changes.
+        $plan = fn (array $attributes) => \App\Models\WorkOrder::whereKey($other->id)->update($attributes);
+        $later = $this->monday->copy()->addWeeks(6);
+        $draft = $generate();
+        $code = function () use ($service, &$draft) {
+            return $service->staleReason($draft->fresh())['code'] ?? null;
+        };
+        $this->assertNull($code());
+
+        // Planned, the other order takes 10 of the 15.
+        $plan(['planned_start_at' => $later]);
+        $this->assertSame('material', $code());
+        $this->assertStringContainsString($order->order_no, $service->staleReason($draft->fresh())['message']);
+        $this->assertStringNotContainsString($other->order_no, $service->staleReason($draft->fresh())['message']);
+
+        // Short itself it takes nothing, until it starts and keeps what there is.
+        $plan(['planned_qty' => 20]);
+        $this->assertNull($code());
+        $plan(['status' => \App\Models\WorkOrder::STATUS_IN_PROGRESS]);
+        $this->assertSame('material', $code());
+        $plan(['status' => \App\Models\WorkOrder::STATUS_DONE]);
+        $this->assertNull($code());
+
+        // Stock matters only when it no longer covers what was placed.
+        $material->update(['stock_quantity' => 11]);
+        $this->assertNull($code());
+        $material->update(['stock_quantity' => 9]);
+        $this->assertSame('material', $code());
+
+        // An order the draft left out as short does not make it stale, nor does
+        // any when the run ignored material.
+        $draft = $generate();
+        $this->assertNull($code());
+        $draft = $generate(false);
+        $this->assertNull($code());
+    }
+
+    public function test_a_draft_ignores_a_shortage_of_an_order_it_could_not_place(): void
+    {
+        [$order] = $this->twoOrdersOfOneMaterial(15);
+        $other = Material::factory()->create(['stock_quantity' => 10, 'reserved_quantity' => 0]);
+        // It has its material, but no duration to be placed with.
+        $unplaced = $this->order($order->line, [['estimated_duration_minutes' => null]]);
+        $unplaced->update(['process_snapshot' => array_merge($unplaced->process_snapshot, [
+            'bom' => [['material_id' => $other->id, 'material_code' => $other->code, 'quantity_per_unit' => 1, 'scrap_percentage' => 0]],
+        ])]);
+        $service = app(\App\Services\Schedule\Finite\ScheduleSimulationService::class);
+        $draft = $service->generate($this->request(['workOrderIds' => [$order->id, $unplaced->id]]), \App\Models\User::factory()->create());
+        $row = collect($draft->summary['work_orders'])->firstWhere('work_order_id', $unplaced->id);
+        $this->assertSame([false, null], [$row['material_constrained'], $row['planned_start_at']]);
+
+        $other->update(['stock_quantity' => 5]);
+
+        $this->assertNull($service->staleReason($draft->fresh()));
+    }
+
+    public function test_a_draft_notices_an_order_that_becomes_covered_when_another_leaves(): void
+    {
+        [$order, $first] = $this->twoOrdersOfOneMaterial(100);
+        $second = $this->order($order->line, [['estimated_duration_minutes' => 60]]);
+        $second->update(['process_snapshot' => $first->process_snapshot]);
+        $later = $this->monday->copy()->addWeeks(6);
+        $order->update(['planned_qty' => 40]);
+        $first->update(['planned_qty' => 60, 'planned_start_at' => $later]);
+        $second->update(['planned_qty' => 90, 'planned_start_at' => $later->copy()->addDay()]); // short behind the first
+        $service = app(\App\Services\Schedule\Finite\ScheduleSimulationService::class);
+        $draft = $service->generate($this->request(['workOrderIds' => [$order->id]]), \App\Models\User::factory()->create());
+        $this->assertNull($service->staleReason($draft->fresh()));
+
+        $first->update(['status' => \App\Models\WorkOrder::STATUS_CANCELLED]);
+
+        $this->assertSame('material', $service->staleReason($draft->fresh())['code']);
     }
 
     public function test_operators_constrain_parallel_work(): void
