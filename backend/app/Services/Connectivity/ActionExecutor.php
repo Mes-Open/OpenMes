@@ -12,7 +12,9 @@ use App\Models\TopicMapping;
 use App\Models\WorkOrder;
 use App\Services\IssueService;
 use App\Services\Machine\MachineCounterService;
+use App\Services\Production\StepTimeService;
 use App\Support\MachineTime;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 
@@ -126,10 +128,19 @@ class ActionExecutor
             default => throw new \RuntimeException("Unsupported step result: {$result} — only a completed step can be reported; use a Create Issue mapping for failures."),
         };
 
-        $step->update([
-            'status' => $newStatus,
-            'completed_at' => now(),
-        ]);
+        DB::transaction(function () use ($step, $newStatus) {
+            // Same lock order as BatchService: the work order, then the step.
+            WorkOrder::whereKey($step->batch?->work_order_id)->lockForUpdate()->first();
+            $step = BatchStep::whereKey($step->id)->lockForUpdate()->firstOrFail();
+
+            $step->update([
+                'status' => $newStatus,
+                'completed_at' => now(),
+            ]);
+
+            // Operator and machine time still running on the step ends with it.
+            app(StepTimeService::class)->closeOpenForStep($step, null, $step->completed_at);
+        });
 
         return ['step_id' => $step->id, 'new_status' => $newStatus];
     }

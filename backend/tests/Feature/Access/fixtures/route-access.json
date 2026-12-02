@@ -7093,8 +7093,8 @@
         },
         "POST api/v1/batch-steps/{batchStep}/start": {
             "guest": "deny",
-            "Admin": "allow-422",
-            "Supervisor": "allow-422",
+            "Admin": "allow",
+            "Supervisor": "allow",
             "Operator": "deny",
             "no-role": "deny"
         },

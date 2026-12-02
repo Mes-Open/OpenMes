@@ -3,7 +3,6 @@
 namespace App\Http\Controllers\Web\Operator;
 
 use App\Http\Controllers\Controller;
-use App\Http\Requests\Operator\RecordShiftQuantityRequest;
 use App\Http\Requests\Operator\RecordWorkOrderQuantityRequest;
 use App\Http\Requests\SetWorkstationStateRequest;
 use App\Models\Batch;
@@ -137,8 +136,10 @@ class WorkstationController extends Controller
         // Build all available columns: system fields + extra_data keys
         $allColumns = $this->buildAllColumns($workOrders, $line);
 
-        // Load active shifts for shift columns
-        $shifts = Shift::active()->get();
+        // Shift columns: the shifts that run on this line — a shift another
+        // line (or another plant's group of lines) owns is no column here, nor
+        // a broader shift that this line's own shift overlaps and replaces.
+        $shifts = Shift::effectiveOn((int) $lineId);
 
         // Load today's shift entries for these work orders
         $today = now()->toDateString();
@@ -435,7 +436,7 @@ class WorkstationController extends Controller
     /**
      * Record production quantity for a specific shift.
      */
-    public function shiftEntry(RecordShiftQuantityRequest $request, WorkOrder $workOrder)
+    public function shiftEntry(\App\Http\Requests\Web\Operator\ShiftEntryRequest $request, WorkOrder $workOrder)
     {
         return \Illuminate\Support\Facades\DB::transaction(function () use ($request, $workOrder) {
             $current = WorkOrder::whereKey($workOrder->id)->lockForUpdate()->firstOrFail();
@@ -444,7 +445,7 @@ class WorkstationController extends Controller
         });
     }
 
-    private function shiftEntryLocked(RecordShiftQuantityRequest $request, WorkOrder $workOrder)
+    private function shiftEntryLocked(\App\Http\Requests\Web\Operator\ShiftEntryRequest $request, WorkOrder $workOrder)
     {
         $workOrder->assertProductionAvailable();
 

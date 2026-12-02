@@ -95,6 +95,10 @@ class CustomFieldService
      * Build the stored custom_fields map from a request: coerce scalar inputs,
      * store new uploads, preserve or remove existing files. Pass the host model's
      * current custom_fields as $existing on update so untouched files survive.
+     *
+     * Old files go only once every upload is stored. If one fails, the files
+     * stored before it are deleted and the old ones stay, since the record
+     * still points at them.
      */
     public function fromRequest(Request $request, string $entityType, ?array $existing = null): array
     {
@@ -102,6 +106,8 @@ class CustomFieldService
         $input = (array) $request->input('custom_fields', []);
         $removeFiles = (array) $request->input('custom_field_files_remove', []);
         $out = [];
+        $stored = [];
+        $obsolete = [];
 
         foreach ($this->definitionsFor($entityType) as $def) {
             $type = $this->typeOf($def);
@@ -111,14 +117,20 @@ class CustomFieldService
                 $uploaded = $request->file("custom_field_files.{$key}");
 
                 if ($uploaded instanceof UploadedFile) {
-                    $this->deleteStoredFile($existing[$key] ?? null);
                     try {
-                        $out[$key] = $this->storeFile($uploaded, $type);
-                    } catch (\InvalidArgumentException $e) {
-                        throw ValidationException::withMessages(["custom_field_files.{$key}" => $e->getMessage()]);
+                        $out[$key] = $stored[] = $this->storeFile($uploaded, $type);
+                    } catch (\Throwable $e) {
+                        foreach ($stored as $file) {
+                            $this->deleteStoredFile($file);
+                        }
+
+                        throw $e instanceof \InvalidArgumentException
+                            ? ValidationException::withMessages(["custom_field_files.{$key}" => $e->getMessage()])
+                            : $e;
                     }
+                    $obsolete[] = $existing[$key] ?? null;
                 } elseif (in_array($key, $removeFiles, true)) {
-                    $this->deleteStoredFile($existing[$key] ?? null);
+                    $obsolete[] = $existing[$key] ?? null;
                 } elseif (isset($existing[$key])) {
                     $out[$key] = $existing[$key];
                 }
@@ -132,6 +144,10 @@ class CustomFieldService
                     $out[$key] = $cast;
                 }
             }
+        }
+
+        foreach ($obsolete as $file) {
+            $this->deleteStoredFile($file);
         }
 
         return $out;

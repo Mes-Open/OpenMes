@@ -269,13 +269,24 @@ class WorkOrderController extends Controller
      */
     public function show(Request $request, WorkOrder $workOrder)
     {
-        $lineId = app(OperatorWorkstationSelection::class)->resolveLine($request);
+        $selection = app(OperatorWorkstationSelection::class);
+        $selection->resolveLine($request);
+        // Before the access check: a link may carry the workstation (`?workstation=`)
+        // that the order is routed through. servesWorkOrder() still decides whether
+        // the operator may work there. Also the station whose steps the page
+        // unfolds; the other stations' steps are folded away behind it.
+        $selectedWorkstation = $selection->resolve(
+            $request,
+            (int) $workOrder->line_id,
+            allowOtherLines: \App\Support\ProductionRules::workstationRoutingEnabled(),
+        )?->only(['id', 'name', 'code']);
 
-        // Verify work order belongs to selected line
-        if ($workOrder->line_id != $lineId) {
+        // On the selected line, or routed through the operator's workstation.
+        if (! $selection->servesWorkOrder($request, $workOrder)) {
             return redirect()->route('operator.queue')
                 ->with('error', __('This work order does not belong to the selected line.'));
         }
+        $syncLineId = $selection->syncLineId($request, $workOrder);
 
         $workOrder->load([
             'line',
@@ -373,6 +384,7 @@ class WorkOrderController extends Controller
                 $step->setAttribute('manual_correction_allowed', $workOrder->counting_source === 'operator' && $manualCorrectionsEnabled
                     && ((int) $step->started_by_id === (int) $request->user()->id || $request->user()->hasAnyRole(['Admin', 'Supervisor'])));
                 $step->setAttribute('prerequisites_met', $step->prerequisitesMet());
+                $step->setAttribute('can_skip', $step->canSkip());
                 $step->setAttribute('incoming_qty', $step->incomingQty());
                 $step->setAttribute('available_qty', $step->availableQty());
                 $step->setAttribute('whole_pieces', $wholePieces);
@@ -380,12 +392,6 @@ class WorkOrderController extends Controller
                 $step->unsetRelation('batch');
             }
         }
-
-        // The station the operator picked in the queue (or their workstation
-        // account): the page folds the other stations' steps away behind it.
-        $selectedWorkstation = app(\App\Services\Production\OperatorWorkstationSelection::class)
-            ->resolve($request, (int) $workOrder->line_id, allowOtherLines: (bool) json_decode(\Illuminate\Support\Facades\DB::table('system_settings')->where('key', 'workstation_routing_enabled')->value('value') ?? 'false', true));
-        $selectedWorkstation = $selectedWorkstation?->only(['id', 'name', 'code']);
 
         // Regions an installed module may contribute to: extra sections after the
         // BOM, and a replacement for the operator's number inputs. `{}` when none.
@@ -408,7 +414,7 @@ class WorkOrderController extends Controller
 
         $lotManualEntry = \App\Services\Lot\BatchLotRules::manualEntryAllowed();
 
-        return Inertia::render('operator/WorkOrderDetail', compact('batchableQty', 'lotManualEntry', 'hooks', 'qualityCheckTemplate', 'workOrder', 'issueTypes', 'scrapReasons', 'workstations', 'defaultWorkstationId', 'line', 'labelTemplates', 'processPhotos', 'stepPhotos', 'stepMedia', 'stepChecklists', 'stepOutputs', 'issueCustomFields', 'engineeringDocuments', 'materialShortages', 'materialLines', 'flowMode', 'selectedWorkstation', 'serialUnits'));
+        return Inertia::render('operator/WorkOrderDetail', compact('batchableQty', 'lotManualEntry', 'hooks', 'qualityCheckTemplate', 'workOrder', 'issueTypes', 'scrapReasons', 'workstations', 'defaultWorkstationId', 'line', 'labelTemplates', 'processPhotos', 'stepPhotos', 'stepMedia', 'stepChecklists', 'stepOutputs', 'issueCustomFields', 'engineeringDocuments', 'materialShortages', 'materialLines', 'flowMode', 'selectedWorkstation', 'serialUnits', 'syncLineId'));
     }
 
     /**
@@ -420,8 +426,9 @@ class WorkOrderController extends Controller
      */
     public function panel(Request $request, WorkOrder $workOrder): JsonResponse
     {
-        $lineId = app(OperatorWorkstationSelection::class)->resolveLine($request);
-        if ((int) $workOrder->line_id !== (int) $lineId) {
+        $selection = app(OperatorWorkstationSelection::class);
+        $selection->resolveLine($request);
+        if (! $selection->servesWorkOrder($request, $workOrder)) {
             return response()->json(['message' => __('This work order does not belong to the selected line.')], 403);
         }
 
@@ -467,6 +474,8 @@ class WorkOrderController extends Controller
                     'workstation' => $step->workstation ? ['id' => $step->workstation->id, 'name' => $step->workstation->name] : null,
                     'started_at' => $step->started_at?->toIso8601String(),
                     'prerequisites_met' => $step->prerequisitesMet(),
+                    // An optional or variant step not yet finished: the panel offers Skip.
+                    'can_skip' => $step->canSkip(),
                     'production_blocker' => $transfer ? $step->productionBlocker() : $workOrder->plannedStartBlocker(),
                     'completion_blocker' => $step->status === BatchStep::STATUS_IN_PROGRESS ? $step->completionBlocker() : null,
                     // Gates the panel cannot clear itself: the full order page holds those forms.

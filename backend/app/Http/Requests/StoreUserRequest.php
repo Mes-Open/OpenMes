@@ -4,7 +4,9 @@ namespace App\Http\Requests;
 
 use App\Http\Requests\Concerns\AllowsModuleFields;
 use App\Http\Requests\Concerns\ValidatesWorkforceIds;
+use App\Models\User;
 use App\Models\Worker;
+use App\Support\AccountRights;
 use App\Support\InspectionPermissions;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
@@ -42,9 +44,9 @@ class StoreUserRequest extends FormRequest
             'username' => ['required', 'string', 'max:255', $this->usernameUniqueness()],
             'email' => ['required', 'string', 'email', 'max:255', $this->emailUniqueness()],
             'password' => $this->passwordRules(),
-            'role' => ['required_if:account_type,user', 'nullable', 'exists:roles,name'],
-            'account_type' => ['required', 'in:user,workstation'],
-            'workstation_id' => ['nullable', 'exists:workstations,id', 'required_if:account_type,workstation'],
+            'role' => ['bail', 'required_if:account_type,user', 'nullable', 'string', 'exists:roles,name', $this->assignableRole()],
+            'account_type' => ['bail', 'required', 'in:user,workstation', $this->assignableAccountType()],
+            'workstation_id' => ['bail', 'nullable', 'integer', 'exists:workstations,id', 'required_if:account_type,workstation', $this->reachableWorkstation()],
             'worker_id' => ['bail', 'nullable', 'integer', 'prohibits:worker_code', $this->linkableWorker(), $this->workerAccountUniqueness()],
             'worker_code' => ['nullable', 'string', 'max:50', $this->workerCodeUniqueness()],
             'worker_phone' => ['nullable', 'string', 'max:50'],
@@ -58,7 +60,7 @@ class StoreUserRequest extends FormRequest
             // Never to a shared workstation login: these rights are for a named
             // person who answers for the decision.
             'permissions' => ['nullable', 'array', 'prohibited_if:account_type,workstation'],
-            'permissions.*' => ['string', 'distinct', Rule::in(InspectionPermissions::ALL)],
+            'permissions.*' => ['bail', 'string', 'distinct', Rule::in(InspectionPermissions::ALL), $this->grantablePermission()],
         ]);
     }
 
@@ -70,6 +72,64 @@ class StoreUserRequest extends FormRequest
             'permissions.prohibited_if' => __('Quality permissions can only be granted to a personal account, not a shared workstation login.'),
             'worker_id.prohibits' => __('Choose either a new worker code or an existing worker, not both.'),
         ];
+    }
+
+    /** The account being edited; none when creating one. */
+    protected function account(): ?User
+    {
+        return null;
+    }
+
+    /** Nobody hands out a role with rights they do not hold themselves. */
+    private function assignableRole(): \Closure
+    {
+        return function (string $attribute, mixed $value, \Closure $fail) {
+            // A workstation login ignores this field: it always gets Operator.
+            if ($this->input('account_type') !== 'workstation'
+                && ! AccountRights::mayAssignRole($this->user(), $value, $this->account())) {
+                $fail(__('You cannot give this role: it has rights you do not have, or the account is your own.'));
+            }
+        };
+    }
+
+    /**
+     * A workstation login is given the Operator role, so the same rule covers
+     * it. Nobody but an administrator changes the type of their own account.
+     */
+    private function assignableAccountType(): \Closure
+    {
+        return function (string $attribute, mixed $value, \Closure $fail) {
+            $account = $this->account();
+            if ($account && $account->account_type !== $value
+                && $this->user()->is($account) && ! $this->user()->hasRole('Admin')) {
+                $fail(__('You cannot change the type of your own account.'));
+            } elseif ($value === 'workstation' && ! AccountRights::mayAssignRole($this->user(), 'Operator', $this->account())) {
+                $fail(__('You cannot give this role: it has rights you do not have, or the account is your own.'));
+            }
+        };
+    }
+
+    /** A workstation login works on its station's line. The one it already has may stay. */
+    private function reachableWorkstation(): \Closure
+    {
+        return function (string $attribute, mixed $value, \Closure $fail) {
+            $account = $this->account();
+            $unchanged = $account && $account->account_type === $this->input('account_type')
+                && $account->workstation_id === (int) $value;
+
+            if (! $unchanged && ! AccountRights::mayUseWorkstation($this->user(), (int) $value)) {
+                $fail(__('You cannot choose a workstation on a line you are not assigned to.'));
+            }
+        };
+    }
+
+    private function grantablePermission(): \Closure
+    {
+        return function (string $attribute, mixed $value, \Closure $fail) {
+            if (! AccountRights::mayGrant($this->user(), $value, $this->account())) {
+                $fail(__('You cannot grant a permission you do not have.'));
+            }
+        };
     }
 
     protected function moduleFieldFilter(): string

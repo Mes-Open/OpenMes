@@ -62,6 +62,8 @@ export default function UserForm({ form, roles = [], workstations = [], crews = 
     const effectiveRole = isUser ? data.role : 'Operator';
     const roleGrants = rolePermissions[effectiveRole] ?? [];
     const granted = data.permissions ?? [];
+    // The server reports a refused permission under its place in the list ("permissions.0").
+    const permissionErrors = [...new Set(Object.entries(errors).filter(([key]) => key.split('.')[0] === 'permissions').map(([, message]) => message))];
     const togglePermission = (key, on) => {
         setData('permissions', on ? [...new Set([...granted, key])] : granted.filter((k) => k !== key));
     };
@@ -88,6 +90,7 @@ export default function UserForm({ form, roles = [], workstations = [], crews = 
                     value={data.account_type}
                     onChange={(v) => setData((d) => ({ ...d, account_type: v, ...(v === 'workstation' ? { permissions: [] } : {}) }))}
                 />
+                {errors.account_type && <p className="mt-1 text-xs text-om-blocked">{errors.account_type}</p>}
             </div>
 
             <Field label={__("Name")} error={errors.name} required>
@@ -287,7 +290,7 @@ export default function UserForm({ form, roles = [], workstations = [], crews = 
                             </div>
                         );
                     })}
-                    {errors.permissions && <p className="text-xs text-om-blocked">{errors.permissions}</p>}
+                    {permissionErrors.map((message) => <p key={message} className="text-xs text-om-blocked">{message}</p>)}
                 </section>
             )}
 

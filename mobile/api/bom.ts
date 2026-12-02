@@ -37,6 +37,7 @@ export interface Material {
   stock_quantity?: number | string | null;
   reserved_quantity?: number | string | null;
   available_quantity?: number | string | null;
+  on_hand_quantity?: number | string | null;
   min_stock_level?: number | string | null;
   supplier_name?: string | null;
   supplier_code?: string | null;

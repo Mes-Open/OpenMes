@@ -90,14 +90,15 @@ class WorkOrderMaterialShortageTest extends TestCase
 
     public function test_reserved_stock_does_not_count_as_available(): void
     {
-        $part = $this->material('PART', 150);
+        $part = $this->material('PART', 50);
         $part->update(['reserved_quantity' => 100]);
 
         $order = $this->order([$this->line($part, 1)]);
 
         $short = $this->service->shortagesForWorkOrders(collect([$order]))[$order->id] ?? null;
 
-        // 150 on hand, 100 already spoken for → only 50 free against 100 needed.
+        // 150 on hand, 100 already taken by running batches → only 50 free
+        // against 100 needed.
         $this->assertNotNull($short);
         $this->assertSame(50.0, $short[0]['available_qty']);
         $this->assertSame(50.0, $short[0]['missing_qty']);
@@ -110,7 +111,7 @@ class WorkOrderMaterialShortageTest extends TestCase
         // like the system having lost the stock; the operator walks to a shelf
         // that is visibly not empty and stops trusting the screen. Both halves
         // travel with the shortage so the message can say where it went.
-        $part = $this->material('PART', 500);
+        $part = $this->material('PART', 0);
         $part->update(['reserved_quantity' => 500]);
 
         $order = $this->order([$this->line($part, 1)]);
