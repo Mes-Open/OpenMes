@@ -8,6 +8,8 @@ use App\Models\StockDocument;
 use App\Models\StockMovement;
 use App\Models\User;
 use App\Models\Warehouse;
+use App\Models\WarehouseStock;
+use App\Services\Material\LotPickingService;
 use App\Services\Material\StockMovementService;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\DB;
@@ -250,6 +252,11 @@ class StockDocumentService
             ? Material::find($line->material_id)
             : null;
 
+        // A cancellation reverses the lot the posting linked, so it resolves nothing.
+        if ($material && ! $reverse) {
+            $this->linkLotByNumber($document, $line, $material, $user);
+        }
+
         // Before anything moves: an issue the stock cannot cover is refused here, not
         // rolled back after the balances have already been written.
         if ($material) {
@@ -311,6 +318,120 @@ class StockDocumentService
             // plain runtime failure; posting turns it back into a form error.
             throw ValidationException::withMessages([
                 'lines' => __('Could not read the stock balance to update. Try again.'),
+            ]);
+        }
+    }
+
+    /**
+     * Turn a typed lot number into the lot the line moves.
+     *
+     * The document form names a lot by its number, not its id. Left at that, a
+     * receipt raised the material's stock while its lot stayed empty (or never
+     * existed), so a lot-tracked material had stock nobody could pick and that no
+     * lot accounted for. Now the number is looked up; a receipt creates the lot it
+     * brings in, as an import or a semi-finished receipt does, and an issue must
+     * name a released lot that holds the quantity at this warehouse. Without lots
+     * (on the material or in the plant) the number stays a note, as it always was.
+     */
+    private function linkLotByNumber(StockDocument $document, $line, Material $material, ?User $user): void
+    {
+        $number = trim((string) $line->lot_number);
+
+        if ($line->material_lot_id !== null || $number === '' || $material->tracking_type !== 'batch'
+            || ! app(LotPickingService::class)->isLotTrackingEnabled()) {
+            return;
+        }
+
+        $lot = $this->lotNumbered($document, $number);
+        $isIssue = $document->direction() < 0;
+
+        if (! $lot && $isIssue) {
+            throw ValidationException::withMessages([
+                'lines' => __('There is no lot :lot of :material to issue.', ['lot' => $number, 'material' => $material->code]),
+            ]);
+        }
+
+        $lot ??= $this->createLotFor($document, $line, $material, $number, $user);
+
+        if ((int) $lot->material_id !== (int) $material->id) {
+            throw ValidationException::withMessages([
+                'lines' => __('Lot :lot belongs to another material, not :material.', ['lot' => $number, 'material' => $material->code]),
+            ]);
+        }
+
+        if ($isIssue) {
+            $this->guardLotIssue($document, $lot, (float) $line->quantity);
+        }
+
+        $line->material_lot_id = $lot->id;
+        $line->save();
+    }
+
+    /** The lot with this number; numbers are unique per tenant, across materials. */
+    private function lotNumbered(StockDocument $document, string $number): ?MaterialLot
+    {
+        return MaterialLot::where('lot_number', $number)
+            ->where('tenant_id', $document->tenant_id)
+            ->lockForUpdate()
+            ->first();
+    }
+
+    /**
+     * The lot a receipt brings in, empty until adjustLot() books the line into it.
+     * Two receipts of the same new lot can race to create it: the loser re-reads
+     * the winner's lot. The savepoint keeps the posting's transaction usable after
+     * the unique index refuses the second insert.
+     */
+    private function createLotFor(StockDocument $document, $line, Material $material, string $number, ?User $user): MaterialLot
+    {
+        try {
+            return DB::transaction(fn () => MaterialLot::create([
+                'tenant_id' => $document->tenant_id,
+                'material_id' => $material->id,
+                'warehouse_id' => $document->warehouse_id,
+                'lot_number' => $number,
+                'unit_of_measure' => $line->unit_of_measure ?: ($material->unit_of_measure ?? 'pcs'),
+                'quantity_received' => (float) $line->quantity,
+                'quantity_available' => 0,
+                'received_at' => now(),
+                'status' => MaterialLot::STATUS_RELEASED,
+                'created_by_id' => $user?->id,
+            ]));
+        } catch (UniqueConstraintViolationException) {
+            return $this->lotNumbered($document, $number)
+                ?? throw ValidationException::withMessages([
+                    'lines' => __('Could not read the stock balance to update. Try again.'),
+                ]);
+        }
+    }
+
+    /**
+     * An issue may only draw a released lot, no more than it holds, and from the
+     * warehouse it is in. adjustLot() would otherwise clamp the lot at zero and
+     * the shortfall would vanish from its trail.
+     */
+    private function guardLotIssue(StockDocument $document, MaterialLot $lot, float $quantity): void
+    {
+        if ($lot->status !== MaterialLot::STATUS_RELEASED) {
+            throw ValidationException::withMessages([
+                'lines' => __('Lot :lot is not released, so it cannot be issued.', ['lot' => $lot->lot_number]),
+            ]);
+        }
+
+        if ($quantity > (float) $lot->quantity_available + 0.00005) {
+            throw ValidationException::withMessages([
+                'lines' => __('Lot :lot holds only :available.', ['lot' => $lot->lot_number, 'available' => (float) $lot->quantity_available]),
+            ]);
+        }
+
+        $storedHere = WarehouseStock::where('warehouse_id', $document->warehouse_id)
+            ->where('material_lot_id', $lot->id)
+            ->where('quantity', '>', 0)
+            ->exists();
+
+        if (! $storedHere && $lot->warehouse_id !== null && (int) $lot->warehouse_id !== (int) $document->warehouse_id) {
+            throw ValidationException::withMessages([
+                'lines' => __('Lot :lot is stored in another warehouse.', ['lot' => $lot->lot_number]),
             ]);
         }
     }

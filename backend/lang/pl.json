@@ -8066,5 +8066,12 @@
     "You cannot grant a permission you do not have.": "Nie możesz nadać uprawnienia, którego nie masz.",
     "This account has rights you do not have. Only an administrator can change it.": "To konto ma uprawnienia, których nie masz. Może je zmienić tylko administrator.",
     "You cannot change the type of your own account.": "Nie możesz zmienić typu własnego konta.",
-    "You cannot choose a workstation on a line you are not assigned to.": "Nie możesz wybrać stanowiska na linii, do której nie masz przypisania."
+    "You cannot choose a workstation on a line you are not assigned to.": "Nie możesz wybrać stanowiska na linii, do której nie masz przypisania.",
+    "Lot :lot belongs to another material, not :material.": "Partia :lot należy do innego materiału, nie do :material.",
+    "There is no lot :lot of :material to issue.": "Nie ma partii :lot materiału :material do wydania.",
+    "There is no lot with this number for this material.": "Ten materiał nie ma partii o takim numerze.",
+    "Lot :lot is not released, so it cannot be issued.": "Partia :lot nie jest zwolniona, więc nie można jej wydać.",
+    "Lot :lot holds only :available.": "Partia :lot ma tylko :available.",
+    "Lot :lot is stored in another warehouse.": "Partia :lot leży w innym magazynie.",
+    "Another line gives this lot number to a different material.": "Inna pozycja przypisuje ten numer partii innemu materiałowi."
 }
