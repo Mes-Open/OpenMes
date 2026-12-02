@@ -546,6 +546,66 @@ class ConsumptionLocationTest extends TestCase
         $this->assertEquals(0.0, (float) $allocation->fresh()->location_deducted_qty);
     }
 
+    /**
+     * One lot shared out over ten batches, each picking $each of it. Every batch but
+     * the last has booked what it used.
+     *
+     * @return array{Warehouse, Material, MaterialLot, MaterialAllocation}
+     */
+    private function lotUsedByTenBatches(float $each, float $lotHolds, ?float $storeHolds = null): array
+    {
+        $this->blockNegativeStock(true);
+        $store = $this->warehouse('ST-01');
+        $material = Material::factory()->create(['code' => 'PASTE-01']);
+        $lot = MaterialLot::factory()->create(['material_id' => $material->id, 'warehouse_id' => $store->id, 'lot_number' => 'LOT-PASTE']);
+        $this->stockAt($store, $material, $storeHolds ?? $lotHolds);
+        $this->stockAt($store, $material, $lotHolds, $lot);
+
+        for ($i = 1; $i <= 10; $i++) {
+            $allocation = $this->allocationOnLine($store, $material, $each);
+            $allocation->lotPicks()->create(['material_lot_id' => $lot->id, 'picked_qty' => $each, 'picking_strategy' => 'fefo']);
+
+            if ($i < 10) {
+                $this->service->deduct($allocation, $each);
+            }
+        }
+
+        return [$store, $material, $lot, $allocation];
+    }
+
+    public function test_bookings_with_four_decimals_use_a_lot_up_to_the_last_of_it(): void
+    {
+        // 0.3126 a batch, as a recipe with a scrap allowance gives. Rounded to three
+        // decimals it was booked as 0.313 nine times, which left 0.309 for the last
+        // batch, and a plant blocking negative stock refused it for good.
+        [$store, $material, $lot, $allocation] = $this->lotUsedByTenBatches(0.3126, 3.126);
+        $this->assertEqualsWithDelta(0.3126, $this->balance($store, $material, $lot), 0.00001);
+
+        $movements = $this->service->deduct($allocation, 0.3126);
+
+        $this->assertEqualsWithDelta(-0.3126, (float) $movements[0]->quantity, 0.00001);
+        $this->assertEqualsWithDelta(0, $this->balance($store, $material, $lot), 0.00001);
+        $this->assertEqualsWithDelta(0, $this->balance($store, $material), 0.00001);
+        $this->assertEqualsWithDelta(0.3126, (float) $allocation->fresh()->location_deducted_qty, 0.00001);
+        $this->assertEqualsWithDelta(0.3126, (float) $allocation->lotPicks()->first()->location_deducted_qty, 0.00001);
+    }
+
+    public function test_a_lot_short_by_a_ten_thousandth_is_still_refused(): void
+    {
+        // The store holds plenty of the material; only this lot is short.
+        [$store, $material, $lot, $allocation] = $this->lotUsedByTenBatches(0.3126, 3.1259, 500);
+
+        try {
+            $this->service->deduct($allocation, 0.3126);
+            $this->fail('A lot holding less than is being consumed should have been refused.');
+        } catch (\DomainException $e) {
+            $this->assertStringContainsString('LOT-PASTE', $e->getMessage());
+            $this->assertStringContainsString('0.3125', $e->getMessage());
+        }
+
+        $this->assertEqualsWithDelta(0.3125, $this->balance($store, $material, $lot), 0.00001);
+    }
+
     public function test_a_correction_credits_each_location_its_own_share_back(): void
     {
         $first = $this->warehouse('WS-A');

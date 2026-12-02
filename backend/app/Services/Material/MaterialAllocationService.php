@@ -462,8 +462,8 @@ class MaterialAllocationService
                 }
 
                 if ($material) {
-                    // To three decimals, as stock is stored. Nothing to take is never too much.
-                    if ($blockNegative && $released > 0 && round($material->available_quantity - $released, 3) < 0) {
+                    // To four decimals, as stock is stored. Nothing to take is never too much.
+                    if ($blockNegative && $released > 0 && round($material->available_quantity - $released, 4) < 0) {
                         throw new InsufficientStockException($material, $released, $material->available_quantity);
                     }
 
@@ -800,10 +800,10 @@ class MaterialAllocationService
             return;
         }
 
-        // Charges have one decimal less than picks. They are out of date when
-        // they add up to more than was used: a correction could not be booked,
-        // for example with the Warehouses module off.
-        $rounding = 0.0005 * $allocation->lotPicks->count();
+        // Charges are kept to four decimals, as picks are, and each share of one is
+        // rounded. They are out of date when they add up to more than was used: a
+        // correction could not be booked, for example with the Warehouses module off.
+        $rounding = 0.00005 * $allocation->lotPicks->count();
         $upToDate = (float) $allocation->lotPicks->sum('location_deducted_qty')
             <= (float) $allocation->consumed_qty + (float) $allocation->scrap_qty + $rounding;
 
@@ -813,7 +813,7 @@ class MaterialAllocationService
             // beyond the pick, or after the pick was returned.
             $charged = (float) $picks->sum('location_deducted_qty');
             $picked = (float) $picks->sum('picked_qty');
-            $used = $upToDate && $charged - $picked > 0.0005 * $picks->count() ? $charged : $picked;
+            $used = $upToDate && $charged - $picked > 0.00005 * $picks->count() ? $charged : $picked;
             if ($used <= 0) {
                 continue;
             }
