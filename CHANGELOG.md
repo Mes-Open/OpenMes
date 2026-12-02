@@ -475,6 +475,8 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
   They are now *wyniki kroku* in the template editor, on the operator's order screen and in
   the related messages.
 
+- **The planner no longer cuts off a line's name.** In a row with one lane of orders the
+  name under the line code lost the bottom of its letters, or disappeared completely.
 - **User administration no longer gives more rights than the editor has.** Someone who is
   not an administrator but can open Admin → Users could give any role or quality
   permission, and change an account with more rights than their own. They can now give
