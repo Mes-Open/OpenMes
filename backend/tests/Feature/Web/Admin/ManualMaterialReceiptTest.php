@@ -35,6 +35,23 @@ class ManualMaterialReceiptTest extends TestCase
         $this->assertDatabaseCount('stock_movements', 1);
     }
 
+    public function test_a_receipt_takes_four_decimals_as_stock_keeps(): void
+    {
+        $this->seed(\Database\Seeders\RolesAndPermissionsSeeder::class);
+        $admin = User::factory()->create();
+        $admin->assignRole('Admin');
+        $material = Material::factory()->create(['stock_quantity' => 0, 'reserved_quantity' => 0]);
+        $url = "/admin/materials/{$material->id}/receipts";
+
+        $this->actingAs($admin)->post($url, ['quantity' => 0.12345, 'reference' => 'PZ-101'])->assertSessionHasErrors('quantity');
+        $this->post($url, ['quantity' => 0.00004, 'reference' => 'PZ-102'])->assertSessionHasErrors('quantity');
+        $this->assertDatabaseCount('stock_movements', 0);
+
+        $this->post($url, ['quantity' => 0.0004, 'reference' => 'PZ-103'])->assertSessionHasNoErrors()->assertRedirect();
+        $this->post($url, ['quantity' => 1.2345, 'reference' => 'PZ-104'])->assertSessionHasNoErrors()->assertRedirect();
+        $this->assertSame('1.2349', $material->fresh()->stock_quantity);
+    }
+
     public function test_operator_cannot_receive_material(): void
     {
         $this->seed(\Database\Seeders\RolesAndPermissionsSeeder::class);

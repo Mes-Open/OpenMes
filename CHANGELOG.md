@@ -13,6 +13,19 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Fixed
 
+- **The last of a lot can be used when a recipe has four decimals.** Lots and picks kept
+  four decimals, but location balances, the plant-wide stock and what was charged to each
+  pick kept three. Every booking of a quantity like 0.0713 kg a piece was rounded at the
+  location, and the roundings added up: the last batch of a lot was refused as more than
+  the location held, and with negative stock blocked it could never end. All stock
+  quantities are now stored, booked and shown with four decimals, and a manual receipt
+  takes four too. A migration widens the columns without changing any value. It does
+  not repair balances that have already drifted; correct those with a stock adjustment.
+  Right after the upgrade, a few small movements of less than a thousandth can appear:
+  orders still open give back what the rounding over-charged, and a stock sync settles
+  differences between the plant-wide stock and the stores that were too small to count
+  before. The API now returns these quantities with four decimals (`"12.5000"` instead
+  of `"12.500"`).
 - **A step left running on a finished order no longer stops machine time.** It counted as a
   second running step at its workstation, so a machine signal could not tell which step it
   was for and recorded nothing. A signal now goes to the one step of an open order. A

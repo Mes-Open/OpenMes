@@ -214,8 +214,9 @@ class LotPickingService
             $picks = $allocation->lotPicks()->with('lot')->lockForUpdate()->get()->reverse();
             $remaining = $qty;
 
-            // What is unused first. Then, for rounding (what was charged has one
-            // decimal less) or picks that fall short, whatever is left.
+            // What is unused first. Then, for a charge that is out of date (a
+            // correction that was not booked) or picks that fall short, whatever
+            // is left.
             foreach ([true, false] as $onlyUnused) {
                 foreach ($picks as $pick) {
                     $charged = (float) $pick->location_deducted_qty;
@@ -268,9 +269,9 @@ class LotPickingService
             $caps = $picks->map(fn ($pick) => (float) $pick->picked_qty)->all();
             $unused = $picks->map(fn ($pick) => max(0.0, (float) $pick->picked_qty - (float) $pick->location_deducted_qty))->all();
             $shares = Proportion::split($toReturn, $unused, $caps);
-            // What was charged can be more than was used: it has one decimal
-            // less, and a correction may not have been booked. The rest goes
-            // back to the lots that still have room for it.
+            // What was charged can be more than was used: a correction may not
+            // have been booked, or it was charged before stock had four decimals.
+            // The rest goes back to the lots that still have room for it.
             $room = $picks->map(fn ($pick, $index) => max(0.0, round($caps[$index] - $shares[$index], 4)))->all();
             $rest = Proportion::split(round($toReturn - array_sum($shares), 4), $room, $room);
 

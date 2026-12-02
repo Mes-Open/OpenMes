@@ -24,7 +24,8 @@ const MOVEMENT_TYPE_COLORS = {
     adjustment: 'text-purple-700',
 };
 
-function fmt(val, decimals = 3) {
+// Four decimals, as stock is stored and booked.
+function fmt(val, decimals = 4) {
     return Number(val ?? 0).toFixed(decimals);
 }
 
@@ -203,7 +204,7 @@ export default function MaterialShow({ material, lots = [], recentMovements = []
                 <form onSubmit={receive} className="space-y-4">
                     <p>{material.name} · {material.unit_of_measure}</p>
                     <p className="text-sm text-om-muted">{__('Enter the delivered quantity, not the target balance. Use a unique delivery reference for this material.')} {' '}{__('This receipt updates total stock only. It does not receive stock into a lot or warehouse location.')}</p>
-                    <TextField label={__('Receipt quantity')} type="number" min="0.001" step="0.001" required value={receipt.data.quantity} onChange={value => receipt.setData('quantity', value)} error={receipt.errors.quantity} />
+                    <TextField label={__('Receipt quantity')} type="number" min="0.0001" step="0.0001" required value={receipt.data.quantity} onChange={value => receipt.setData('quantity', value)} error={receipt.errors.quantity} />
                     <TextField label={__('Delivery reference')} required value={receipt.data.reference} onChange={value => receipt.setData('reference', value)} error={receipt.errors.reference} />
                     <Button type="submit" variant="primary" loading={receipt.processing}>{__('Record receipt')}</Button>
                 </form>

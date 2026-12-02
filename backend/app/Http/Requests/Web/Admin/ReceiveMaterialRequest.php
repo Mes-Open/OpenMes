@@ -14,7 +14,7 @@ class ReceiveMaterialRequest extends FormRequest
     public function rules(): array
     {
         return [
-            'quantity' => ['required', 'numeric', 'min:0.001', 'max:999999999', 'decimal:0,3'],
+            'quantity' => ['required', 'numeric', 'min:0.0001', 'max:999999999', 'decimal:0,4'],
             'reference' => ['required', 'string', 'max:120'],
         ];
     }
