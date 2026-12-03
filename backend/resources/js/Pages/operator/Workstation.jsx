@@ -18,7 +18,7 @@ import StationPicker from '../../components/operator/StationPicker';
 import ReportIssueDialog from '../../components/operator/ReportIssueDialog';
 import ListToolbar, { FilteredEmpty, useOrderSelection, useStoredState } from '../../components/operator/ListToolbar';
 import { applyFilter, dueInfo, groupOrders, orderSearchText, pillCls, progressOf, statusMeta } from '../../components/operator/operatorUi';
-import { detailColumnsFor, detailLine } from './workstationDetails';
+import { columnVisibilityToSave, detailColumnsFor, detailLine, readColumnVisibility } from './workstationDetails';
 
 // Layout ref: OpenMES Operator.dc.html (workstation view + execution panel).
 // The grouped table is the default view; the configurable table stays beside it.
@@ -763,7 +763,7 @@ function LogOutput({ wo, lineShifts, defaultShiftId, moduleCell, onAddQuantity }
     );
 }
 
-function GroupedTable({ orders, selectedId, onSelect, lineShifts, defaultShiftId, shiftEntries, qtyEditPolicy, qtyEditWindowMinutes, detailColumns, onAddQuantity, onClearFilters }) {
+function GroupedTable({ orders, selectedId, onSelect, lineShifts, defaultShiftId, shiftEntries, qtyEditPolicy, qtyEditWindowMinutes, detailColumns, wideOutput, onAddQuantity, onClearFilters }) {
     const { hooks } = usePage().props;
     const moduleCell = hasRenderableHook(hooks, SHIFT_CELL_HOOK);
     const groups = groupOrders(orders);
@@ -771,8 +771,7 @@ function GroupedTable({ orders, selectedId, onSelect, lineShifts, defaultShiftId
     // own grid, so only fixed or fr tracks line up with the header. The last
     // column needs room for the shift picker and quantity field, or the step
     // counter and its link; a lone "Add quantity" button needs far less.
-    const wideOutput = lineShifts.length > 0 || orders.some((wo) => wo.uses_step_ledger);
-    const cols = `140px minmax(180px,1fr) 110px 80px 170px ${lineShifts.map(() => '48px').join(' ')} ${moduleCell ? '' : (wideOutput ? '270px' : '150px')}`;
+    const cols = `140px minmax(180px,1fr) 110px 80px 170px ${lineShifts.map(() => '48px').join(' ')} ${moduleCell ? '' : (lineShifts.length || wideOutput ? '270px' : '150px')}`;
     const th = 'font-mono text-[9px] uppercase tracking-[0.1em] text-om-faint';
 
     return (
@@ -887,15 +886,15 @@ export default function Workstation() {
     const storageKey = `ws_cols_${line?.id ?? 0}`;
     const [columnVisibility, setColumnVisibility] = useState(() => {
         try {
-            const saved = JSON.parse(localStorage.getItem(storageKey) ?? 'null');
-            if (Array.isArray(saved)) return Object.fromEntries(allColumns.map((c) => [c.key, saved.includes(c.key)]));
-        } catch { /* fall through to the defaults */ }
-        return Object.fromEntries(allColumns.filter((c) => !c.default).map((c) => [c.key, false]));
+            return readColumnVisibility(JSON.parse(localStorage.getItem(storageKey) ?? 'null'), allColumns);
+        } catch {
+            return readColumnVisibility(null, allColumns);
+        }
     });
     const rememberColumns = (visibility) => {
         setColumnVisibility(visibility);
         try {
-            localStorage.setItem(storageKey, JSON.stringify(allColumns.filter((c) => visibility[c.key] !== false).map((c) => c.key)));
+            localStorage.setItem(storageKey, JSON.stringify(columnVisibilityToSave(visibility, allColumns)));
         } catch { /* private mode etc. — the choice just doesn't survive a reload */ }
     };
 
@@ -965,6 +964,9 @@ export default function Workstation() {
     // Extra detail under the product in the grouped view: the line's own columns
     // the operator keeps visible in the table view.
     const detailColumns = detailColumnsFor(allColumns, columnVisibility);
+    // Whether any order on the line shows the step counter in the last column;
+    // from all orders, not the filtered ones, so the table does not jump.
+    const stepCounterShown = workOrders.some((wo) => wo.uses_step_ledger && wo.status !== 'DONE' && !OUTPUT_STOPPED.includes(wo.status));
 
     const weekUrl = (wk) => {
         const params = new URLSearchParams();
@@ -1057,6 +1059,7 @@ export default function Workstation() {
                         qtyEditPolicy={qtyEditPolicy}
                         qtyEditWindowMinutes={qtyEditWindowMinutes}
                         detailColumns={detailColumns}
+                        wideOutput={stepCounterShown}
                         onAddQuantity={completeFor}
                         onClearFilters={filter !== 'all' ? () => setFilter('all') : null}
                     />
