@@ -203,6 +203,11 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Changed
 
+- **Clearer Polish labels for the production flow setting.** In Settings → System →
+  Production, the section is now "Przekazywanie sztuk między krokami" and its options
+  "Całą partią" and "Na bieżąco". The old title used the same word as one of the options,
+  which made that option look like the default. English is unchanged.
+
 - **Modules hear about a change only once it is committed.** `ResourceChanged` now waits for the
   database commit, as webhooks and live broadcasts already did. A write that is rolled back no
   longer reaches a module listener, for example a shift refused for overlapping another.
