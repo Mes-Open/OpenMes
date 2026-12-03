@@ -4,6 +4,7 @@ import { Breadcrumbs, Button, Icon, ProgressBar, StatusBadge, StatusPill, Steppe
 
 import ResourceFormDrawer, { useResourceDrawer } from '../../../components/ResourceFormDrawer';
 import { workOrderInitial } from './workOrderInitial';
+import { formatStepTime, stepSeconds } from './stepTime';
 import { woFields } from './fields';
 import AppDataTable from '../../../components/AppDataTable';
 import AppLayout from '../../../layouts/AppLayout';
@@ -615,10 +616,12 @@ function stepMeta(step) {
     const estimated = step.estimated_duration_minutes ?? null;
     const actual = step.duration_minutes ?? null;
     if (actual != null) {
-        const overTime = estimated != null && actual > estimated;
+        // duration_minutes is whole minutes; the timestamps carry seconds.
+        const seconds = stepSeconds(step);
+        const overTime = estimated != null && (seconds != null ? seconds > estimated * 60 : actual > estimated);
         return (
             <span className={`font-medium ${overTime ? 'text-om-blocked' : 'text-om-running'}`}>
-                {__(':n min', { n: actual })}{estimated ? ` / ${__('est. :n min', { n: estimated })}` : ''}
+                {seconds != null ? formatStepTime(seconds) : __(':n min', { n: actual })}{estimated ? ` / ${__('est. :n min', { n: estimated })}` : ''}
             </span>
         );
     }

@@ -305,6 +305,11 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Fixed
 
+- **Step times on the work order page show seconds.** A step finished in a few seconds
+  read "0 min", because the stored duration is whole minutes. The page now works the
+  time out from the step's start and completion timestamps ("5 s", "3 min 12 s",
+  "1 h 5 min") and still compares it with the estimate.
+
 - **The planner no longer cuts off a line's name.** In a row with one lane of orders the
   name under the line code lost the bottom of its letters, or disappeared completely.
 - **User administration no longer gives more rights than the editor has.** Someone who is
