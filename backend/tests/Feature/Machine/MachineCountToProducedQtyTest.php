@@ -73,6 +73,19 @@ class MachineCountToProducedQtyTest extends TestCase
         return [$workOrder, $workstation, $tag->fresh()];
     }
 
+    /**
+     * Manual entry at the station is about the order's counting source here.
+     * A started batch step would route the quantity through the steps instead
+     * (WholeBatchStationEntryTest), so the step is put back to not started.
+     */
+    private function withoutStartedStep(WorkOrder $workOrder): WorkOrder
+    {
+        BatchStep::whereIn('batch_id', $workOrder->batches()->pluck('id'))
+            ->update(['status' => BatchStep::STATUS_PENDING, 'started_at' => null]);
+
+        return $workOrder;
+    }
+
     public function test_unconfigured_source_keeps_legacy_counting_for_whole_batch_orders(): void
     {
         [$workOrder, , $tag] = $this->scenario(WorkOrder::COUNTING_OPERATOR);
@@ -135,6 +148,7 @@ class MachineCountToProducedQtyTest extends TestCase
         $operator->assignRole('Operator');
 
         [$workOrder] = $this->scenario(WorkOrder::COUNTING_MACHINE, planned: 100);
+        $this->withoutStartedStep($workOrder);
 
         $response = $this->actingAs($operator)
             ->withSession(['selected_line_id' => $workOrder->line_id])
@@ -151,6 +165,7 @@ class MachineCountToProducedQtyTest extends TestCase
         $operator->assignRole('Operator');
 
         [$workOrder] = $this->scenario(WorkOrder::COUNTING_OPERATOR, planned: 100);
+        $this->withoutStartedStep($workOrder);
 
         $this->actingAs($operator)
             ->withSession(['selected_line_id' => $workOrder->line_id])
