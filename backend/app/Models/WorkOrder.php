@@ -533,6 +533,13 @@ class WorkOrder extends Model
             return true;
         }
 
+        // Pages that list orders already hold the batches and their steps:
+        // answer from those instead of a query per order.
+        if ($this->relationLoaded('batches') && $this->batches->every(fn (Batch $b) => $b->relationLoaded('steps'))) {
+            return $this->batches->contains(fn (Batch $b) => $b->status !== Batch::STATUS_CANCELLED
+                && $b->steps->contains(fn ($step) => $step->started_at !== null));
+        }
+
         return $this->batches()
             ->where('status', '!=', Batch::STATUS_CANCELLED)
             ->whereHas('steps', fn ($q) => $q->whereNotNull('started_at'))

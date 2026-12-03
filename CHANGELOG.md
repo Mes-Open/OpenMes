@@ -311,10 +311,12 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
   step, that marked the order done while its batches were still mid-routing, and the
   receipt posted on completion carried none of the batches' lots. The station now
   refuses it ("Record production on the work order steps.") once a step of a live batch
-  has started, and offers "Record output" instead, which opens the order. Transfer flow
-  already refused it. A routed order nobody has started stays countable by quantity,
-  for lines that only count at the station. The admin and supervisor "complete with
-  quantity" actions are unchanged.
+  has started, and offers "Record output" instead, which opens the order. The same
+  holds for a "done" status on the Queue board (board-status workflow) and for
+  correcting an earlier shift entry. Transfer flow already refused all three. A routed
+  order nobody has started stays countable by quantity, for lines that only count at
+  the station. Machine counts and the admin and supervisor "complete with quantity"
+  actions are unchanged.
 
 - **The planner no longer cuts off a line's name.** In a row with one lane of orders the
   name under the line code lost the bottom of its letters, or disappeared completely.

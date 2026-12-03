@@ -143,6 +143,63 @@ class WholeBatchStationEntryTest extends TestCase
         $this->assertTrue($batch->workOrder->fresh()->recordsOutputOnSteps());
     }
 
+    public function test_done_board_status_cannot_close_the_order_once_a_step_has_started(): void
+    {
+        \Illuminate\Support\Facades\DB::table('system_settings')->updateOrInsert(['key' => 'workflow_mode'], ['value' => json_encode('board_status')]);
+        $done = \App\Models\LineStatus::create(['name' => 'Done', 'color' => '#22c55e', 'sort_order' => 9, 'line_id' => $this->line->id, 'is_done_status' => true]);
+        $batch = $this->makeBatch();
+        $this->startFirstStep($batch);
+
+        $this->asOperator()->post("/operator/work-order/{$batch->work_order_id}/line-status", ['line_status_id' => $done->id, 'produced_qty' => 3])
+            ->assertSessionHas('error', 'Record production on the work order steps.');
+
+        $order = $batch->workOrder->fresh();
+        $this->assertNotSame(WorkOrder::STATUS_DONE, $order->status);
+        $this->assertEquals(0, (float) $order->produced_qty);
+    }
+
+    public function test_queue_marks_which_orders_record_output_on_steps(): void
+    {
+        $started = $this->makeBatch();
+        $this->startFirstStep($started);
+        $untouched = $this->makeBatch();
+
+        $this->asOperator()->get('/operator/queue')
+            ->assertOk()
+            ->assertInertia(function (AssertableInertia $page) use ($started, $untouched) {
+                $orders = collect($page->toArray()['props']['activeWorkOrders'])->keyBy('id');
+                $this->assertTrue($orders[$started->work_order_id]['output_on_steps']);
+                $this->assertFalse($orders[$untouched->work_order_id]['output_on_steps']);
+            });
+    }
+
+    public function test_an_earlier_shift_entry_cannot_be_corrected_once_a_step_has_started(): void
+    {
+        \Illuminate\Support\Facades\DB::table('system_settings')->updateOrInsert(['key' => 'production_qty_edit_policy'], ['value' => json_encode('full')]);
+        $batch = $this->makeBatch();
+        $shift = Shift::create(['line_id' => $this->line->id, 'name' => 'Day', 'code' => 'D', 'start_time' => '00:00', 'end_time' => '23:59', 'is_active' => true]);
+        $this->asOperator()->post("/operator/workstation/{$batch->work_order_id}/shift-entry", ['shift_id' => $shift->id, 'quantity' => 1])
+            ->assertSessionHasNoErrors();
+        $entry = \App\Models\WorkOrderShiftEntry::where('work_order_id', $batch->work_order_id)->firstOrFail();
+        $this->startFirstStep($batch);
+
+        $this->asOperator()->put("/operator/shift-entry/{$entry->id}/correct", ['quantity' => 3])->assertForbidden();
+
+        $this->assertEquals(1, (float) $entry->fresh()->quantity);
+        $this->assertEquals(1, (float) $batch->workOrder->fresh()->produced_qty);
+    }
+
+    public function test_user_without_an_operator_role_is_forbidden(): void
+    {
+        $batch = $this->makeBatch();
+        $stranger = User::factory()->create();
+
+        $this->actingAs($stranger)->withSession(['selected_line_id' => $this->line->id])
+            ->post("/operator/workstation/{$batch->work_order_id}/complete", ['produced_qty' => 1])
+            ->assertForbidden();
+        $this->assertEquals(0, (float) $batch->workOrder->fresh()->produced_qty);
+    }
+
     public function test_guest_is_sent_to_login(): void
     {
         $batch = $this->makeBatch();
