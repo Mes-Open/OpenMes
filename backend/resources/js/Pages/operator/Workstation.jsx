@@ -159,7 +159,7 @@ function ShiftCell({ wo, shift, shiftEntries, qtyEditPolicy, qtyEditWindowMinute
         router.post(`/operator/workstation/${wo.id}/shift-entry`, { shift_id: shift.id, quantity: qty });
     }, [inputVal, wo.id, shift.id]);
 
-    if (isDone || wo.uses_step_ledger) {
+    if (isDone || wo.output_on_steps) {
         return (
             <div className="text-center" onClick={(e) => e.stopPropagation()}>
                 <span className="font-mono text-[13px] text-om-faint">{entryQty > 0 ? Math.round(entryQty) : 0}</span>
@@ -527,12 +527,12 @@ function RowActions({ wo, labelTemplates, routingOpen, onToggleRouting, onComple
             {/* compact: one row, and no +1 at all when no step can take a piece — the
                 link beside it opens the order, where the step says why. */}
             {wo.uses_step_ledger && <QuickStepCount order={wo} compact />}
-            {wo.uses_step_ledger && (
+            {wo.output_on_steps && (
                 <Link href={`/operator/work-order/${wo.id}`} className="px-3 py-2 text-sm font-semibold text-om-accent whitespace-nowrap">
                     {__('Record output')}
                 </Link>
             )}
-            {!isDone && !wo.uses_step_ledger && (
+            {!isDone && !wo.output_on_steps && (
                 <Tooltip label={__("Add produced quantity")}>
                     <IconButton
                         variant="primary"
@@ -667,7 +667,7 @@ function ShiftValue({ wo, shift, shiftEntries, qtyEditPolicy, qtyEditWindowMinut
     const { hooks } = usePage().props;
     const entry = (shiftEntries[`${wo.id}_${shift.id}`] ?? [])[0] ?? null;
     const qty = entry ? parseFloat(entry.quantity) : 0;
-    const editable = wo.status !== 'DONE' && !wo.uses_step_ledger;
+    const editable = wo.status !== 'DONE' && !wo.output_on_steps;
     const canCorrect = editable && entry && qty > 0 && qtyEditPolicy !== 'none'
         && (qtyEditPolicy === 'full' || (qtyEditPolicy === 'timed'
             && new Date(entry.updated_at).getTime() + qtyEditWindowMinutes * 60 * 1000 > Date.now()));
@@ -709,6 +709,11 @@ function LogOutput({ wo, lineShifts, defaultShiftId, moduleCell, onAddQuantity }
                 <Link href={`/operator/work-order/${wo.id}`} className="text-[12px] font-semibold text-om-accent whitespace-nowrap">{__('Record output')}</Link>
             </div>
         );
+    }
+    // Its batches are already being worked step by step: a quantity added here
+    // would close the order behind the routing's back. The steps record it.
+    if (wo.output_on_steps) {
+        return <Link href={`/operator/work-order/${wo.id}`} className="text-[12px] font-semibold text-om-accent whitespace-nowrap">{__('Record output')}</Link>;
     }
     if (wo.counting_source === 'machine') return <span className="text-[12px] text-om-faint">{__('Machine-counted')}</span>;
     // A module owns the quantity cell on this install: its shift cells are the input.
@@ -937,14 +942,14 @@ export default function Workstation() {
     // otherwise the start / add-quantity dialog, as before.
     const handleRowClick = (wo) => {
         select(wo.id);
-        if (wo.uses_step_ledger) { router.visit(`/operator/work-order/${wo.id}`); return; }
+        if (wo.output_on_steps) { router.visit(`/operator/work-order/${wo.id}`); return; }
         if (wo.status === 'DONE') return;
         if (wo.status !== 'IN_PROGRESS') startFor(wo); else completeFor(wo);
     };
 
     // The panel's footer for an order counted by quantity: start it, then add pieces.
     const quantityAction = (() => {
-        if (!selected || selected.uses_step_ledger) return null;
+        if (!selected || selected.output_on_steps) return null;
         if (selected.status === 'IN_PROGRESS') return { label: __('Add produced quantity'), onClick: () => completeFor(selected) };
         if (['PENDING', 'ACCEPTED', 'PAUSED'].includes(selected.status)) return { label: __('Start Production'), onClick: () => startFor(selected) };
         return null;

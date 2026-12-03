@@ -519,6 +519,27 @@ class WorkOrder extends Model
     }
 
     /**
+     * Whether this order's output is recorded through its batch steps, so a
+     * quantity must not be added straight onto the order: always for a routed
+     * order in transfer flow, and in whole-batch flow as soon as a step of a
+     * live batch has started. Adding a quantity there closed the order while
+     * its batches were still mid-routing, and posted the receipt without the
+     * batches' lots. A routed order nobody has started stays countable by
+     * quantity, for lines that only count at the station.
+     */
+    public function recordsOutputOnSteps(): bool
+    {
+        if ($this->usesStepLedger()) {
+            return true;
+        }
+
+        return $this->batches()
+            ->where('status', '!=', Batch::STATUS_CANCELLED)
+            ->whereHas('steps', fn ($q) => $q->whereNotNull('started_at'))
+            ->exists();
+    }
+
+    /**
      * Extra schedule segments beyond the primary placement — the order also
      * runs on these lines/dates (a multi-line staircase or concurrent runs).
      */

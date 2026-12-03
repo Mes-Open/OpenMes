@@ -127,6 +127,11 @@ class WorkstationController extends Controller
                 }
             }
             $order->setAttribute('quick_count_targets', $targets);
+            // Same test as WorkOrder::recordsOutputOnSteps(), on the loaded batches:
+            // the station offers no direct quantity entry for such an order.
+            $order->setAttribute('output_on_steps', $order->uses_step_ledger || $order->batches->contains(
+                fn (Batch $b) => $b->status !== Batch::STATUS_CANCELLED && $b->steps->contains(fn ($s) => $s->started_at !== null)
+            ));
             $order->unsetRelation('batches');
         }
 
@@ -358,7 +363,7 @@ class WorkstationController extends Controller
     {
         $workOrder->assertProductionAvailable();
 
-        if ($workOrder->usesStepLedger()) {
+        if ($workOrder->recordsOutputOnSteps()) {
             return back()->withErrors(['produced_qty' => __('Record production on the work order steps.')]);
         }
 
@@ -446,7 +451,7 @@ class WorkstationController extends Controller
     {
         $workOrder->assertProductionAvailable();
 
-        if ($workOrder->usesStepLedger()) {
+        if ($workOrder->recordsOutputOnSteps()) {
             return back()->withErrors(['quantity' => __('Record production on the work order steps.')]);
         }
 
