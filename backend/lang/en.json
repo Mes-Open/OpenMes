@@ -8066,5 +8066,7 @@
     "You cannot grant a permission you do not have.": "You cannot grant a permission you do not have.",
     "This account has rights you do not have. Only an administrator can change it.": "This account has rights you do not have. Only an administrator can change it.",
     "You cannot change the type of your own account.": "You cannot change the type of your own account.",
-    "You cannot choose a workstation on a line you are not assigned to.": "You cannot choose a workstation on a line you are not assigned to."
+    "You cannot choose a workstation on a line you are not assigned to.": "You cannot choose a workstation on a line you are not assigned to.",
+    ":n s": ":n s",
+    ":m min :s s": ":m min :s s"
 }
