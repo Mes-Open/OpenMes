@@ -305,6 +305,13 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Fixed
 
+- **The operator station's grouped table lines up.** The product column took all spare
+  width while status, due date and progress were squeezed, and the last column kept 270px
+  even when it held only an "Add quantity" button. Columns are now balanced, the order
+  number has room (and shows in full on hover), and the last column is sized to what it
+  holds. The line under the product name now follows the columns the operator keeps
+  visible in the table view, and leaves out yes/no fields, which showed as a bare "true".
+
 - **The planner no longer cuts off a line's name.** In a row with one lane of orders the
   name under the line code lost the bottom of its letters, or disappeared completely.
 - **User administration no longer gives more rights than the editor has.** Someone who is

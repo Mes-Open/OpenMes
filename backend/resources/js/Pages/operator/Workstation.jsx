@@ -18,6 +18,7 @@ import StationPicker from '../../components/operator/StationPicker';
 import ReportIssueDialog from '../../components/operator/ReportIssueDialog';
 import ListToolbar, { FilteredEmpty, useOrderSelection, useStoredState } from '../../components/operator/ListToolbar';
 import { applyFilter, dueInfo, groupOrders, orderSearchText, pillCls, progressOf, statusMeta } from '../../components/operator/operatorUi';
+import { detailColumnsFor, detailLine } from './workstationDetails';
 
 // Layout ref: OpenMES Operator.dc.html (workstation view + execution panel).
 // The grouped table is the default view; the configurable table stays beside it.
@@ -766,13 +767,18 @@ function GroupedTable({ orders, selectedId, onSelect, lineShifts, defaultShiftId
     const { hooks } = usePage().props;
     const moduleCell = hasRenderableHook(hooks, SHIFT_CELL_HOOK);
     const groups = groupOrders(orders);
-    const cols = `112px minmax(150px,1fr) 100px 60px 150px ${lineShifts.map(() => '48px').join(' ')} ${moduleCell ? '' : '270px'}`;
+    // One flexible column (the product) and fixed ones around it: each row is its
+    // own grid, so only fixed or fr tracks line up with the header. The last
+    // column needs room for the shift picker and quantity field, or the step
+    // counter and its link; a lone "Add quantity" button needs far less.
+    const wideOutput = lineShifts.length > 0 || orders.some((wo) => wo.uses_step_ledger);
+    const cols = `140px minmax(180px,1fr) 110px 80px 170px ${lineShifts.map(() => '48px').join(' ')} ${moduleCell ? '' : (wideOutput ? '270px' : '150px')}`;
     const th = 'font-mono text-[9px] uppercase tracking-[0.1em] text-om-faint';
 
     return (
         <div className="bg-om-card border border-om-line rounded-xl overflow-x-auto" data-testid="workstation-grouped">
             <div className="min-w-max">
-                <div className="grid gap-2.5 items-center px-4 py-2.5 bg-om-panel border-b border-om-line2" style={{ gridTemplateColumns: cols }}>
+                <div className="grid gap-x-3 items-center px-4 py-2.5 bg-om-panel border-b border-om-line2" style={{ gridTemplateColumns: cols }}>
                     <span className={th}>{__('Order')}</span>
                     <span className={th}>{__('Product')}</span>
                     <span className={th}>{__('Status')}</span>
@@ -794,7 +800,7 @@ function GroupedTable({ orders, selectedId, onSelect, lineShifts, defaultShiftId
                             const st = statusMeta(wo.status);
                             const due = dueInfo(wo.due_date, wo.status);
                             const { planned, produced, remaining, pct } = progressOf(wo);
-                            const details = detailColumns.map((c) => textValue(wo, c)).filter(Boolean).join(' · ');
+                            const details = detailLine(wo, detailColumns, formatExtraValue);
                             return (
                                 <div
                                     key={wo.id}
@@ -804,12 +810,12 @@ function GroupedTable({ orders, selectedId, onSelect, lineShifts, defaultShiftId
                                     onClick={() => onSelect(wo.id)}
                                     onKeyDown={(e) => { if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); onSelect(wo.id); } }}
                                     data-testid={`ws-row-${wo.id}`}
-                                    className={`grid gap-2.5 items-center px-4 py-3 border-b border-om-line2 cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-om-accent/40 ${
+                                    className={`grid gap-x-3 items-center px-4 py-3 border-b border-om-line2 cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-om-accent/40 ${
                                         wo.id === selectedId ? 'bg-om-accent-bg' : 'hover:bg-om-panel'
                                     } ${wo.status === 'DONE' ? 'opacity-60' : ''}`}
                                     style={{ gridTemplateColumns: cols }}
                                 >
-                                    <Link href={`/operator/work-order/${wo.id}`} onClick={(e) => e.stopPropagation()}
+                                    <Link href={`/operator/work-order/${wo.id}`} onClick={(e) => e.stopPropagation()} title={wo.order_no}
                                           className="font-mono text-[12.5px] font-medium text-om-ink hover:text-om-accent truncate">
                                         {wo.order_no}
                                     </Link>
@@ -879,7 +885,7 @@ export default function Workstation() {
     // Which configurable columns the reader keeps on, remembered per line in
     // the browser (as the list of visible keys; `default` decides the first time).
     const storageKey = `ws_cols_${line?.id ?? 0}`;
-    const [savedVisibility] = useState(() => {
+    const [columnVisibility, setColumnVisibility] = useState(() => {
         try {
             const saved = JSON.parse(localStorage.getItem(storageKey) ?? 'null');
             if (Array.isArray(saved)) return Object.fromEntries(allColumns.map((c) => [c.key, saved.includes(c.key)]));
@@ -887,6 +893,7 @@ export default function Workstation() {
         return Object.fromEntries(allColumns.filter((c) => !c.default).map((c) => [c.key, false]));
     });
     const rememberColumns = (visibility) => {
+        setColumnVisibility(visibility);
         try {
             localStorage.setItem(storageKey, JSON.stringify(allColumns.filter((c) => visibility[c.key] !== false).map((c) => c.key)));
         } catch { /* private mode etc. — the choice just doesn't survive a reload */ }
@@ -955,8 +962,9 @@ export default function Workstation() {
     const hasShifts = lineShifts.length > 0;
     // The shift running now is the one a new count goes to by default.
     const defaultShiftId = lineShifts.find((s) => s.code && s.code === shiftSummary?.shift?.code)?.id ?? lineShifts[0]?.id ?? null;
-    // Extra detail under the product in the grouped view: the line's own columns.
-    const detailColumns = allColumns.filter((c) => c.source === 'extra_data' && c.default);
+    // Extra detail under the product in the grouped view: the line's own columns
+    // the operator keeps visible in the table view.
+    const detailColumns = detailColumnsFor(allColumns, columnVisibility);
 
     const weekUrl = (wk) => {
         const params = new URLSearchParams();
@@ -1068,7 +1076,7 @@ export default function Workstation() {
                                 data={visible}
                                 columns={columns}
                                 getRowId={(wo) => String(wo.id)}
-                                columnVisibility={savedVisibility}
+                                columnVisibility={columnVisibility}
                                 onColumnVisibilityChange={rememberColumns}
                                 paginated={false}
                                 striped={false}
