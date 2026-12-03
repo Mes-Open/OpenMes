@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Web\Operator;
 
 use App\Http\Controllers\Controller;
+use App\Http\Requests\Operator\RecordWorkOrderQuantityRequest;
 use App\Http\Requests\SetWorkstationStateRequest;
 use App\Models\Batch;
 use App\Models\IssueType;
@@ -226,7 +227,7 @@ class WorkstationController extends Controller
         $lineId = $request->session()->get('selected_line_id');
 
         if (! $lineId || (int) $workstation->line_id !== (int) $lineId) {
-            return redirect()->back()->with('error', 'That workstation is not on your selected line.');
+            return redirect()->back()->with('error', __('That workstation is not on your selected line.'));
         }
 
         $note = $request->validated()['note'] ?? null;
@@ -239,7 +240,7 @@ class WorkstationController extends Controller
             'manual',
         );
 
-        return redirect()->back()->with('success', 'Machine state updated.');
+        return redirect()->back()->with('success', __('Machine state updated.'));
     }
 
     /**
@@ -327,25 +328,25 @@ class WorkstationController extends Controller
         $lineId = $request->session()->get('selected_line_id');
 
         if ($workOrder->line_id != $lineId) {
-            return back()->with('error', 'Work order does not belong to this line.');
+            return back()->with('error', __('Work order does not belong to this line.'));
         }
 
         $workOrder->assertProductionAvailable();
 
         if (! in_array($workOrder->status, [WorkOrder::STATUS_PENDING, WorkOrder::STATUS_ACCEPTED])) {
-            return back()->with('error', 'Work order cannot be started from current status.');
+            return back()->with('error', __('Work order cannot be started from current status.'));
         }
 
         $workOrder->update(['status' => WorkOrder::STATUS_IN_PROGRESS]);
 
-        return back()->with('success', "Production started: {$workOrder->order_no}");
+        return back()->with('success', __('Production started: :order', ['order' => $workOrder->order_no]));
     }
 
     /**
      * Add produced quantity to a work order.
      * Auto-starts if PENDING/ACCEPTED, auto-completes if produced >= planned.
      */
-    public function complete(Request $request, WorkOrder $workOrder)
+    public function complete(RecordWorkOrderQuantityRequest $request, WorkOrder $workOrder)
     {
         return \Illuminate\Support\Facades\DB::transaction(function () use ($request, $workOrder) {
             $current = WorkOrder::whereKey($workOrder->id)->lockForUpdate()->firstOrFail();
@@ -354,7 +355,7 @@ class WorkstationController extends Controller
         });
     }
 
-    private function completeLocked(Request $request, WorkOrder $workOrder)
+    private function completeLocked(RecordWorkOrderQuantityRequest $request, WorkOrder $workOrder)
     {
         $workOrder->assertProductionAvailable();
 
@@ -365,11 +366,11 @@ class WorkstationController extends Controller
         $lineId = $request->session()->get('selected_line_id');
 
         if ($workOrder->line_id != $lineId) {
-            return back()->with('error', 'Work order does not belong to this line.');
+            return back()->with('error', __('Work order does not belong to this line.'));
         }
 
         if ($workOrder->status === WorkOrder::STATUS_DONE) {
-            return back()->with('error', 'Work order is already completed.');
+            return back()->with('error', __('Work order is already completed.'));
         }
 
         if ($reason = $this->outputStopped($workOrder)) {
@@ -377,12 +378,10 @@ class WorkstationController extends Controller
         }
 
         if (! $workOrder->allowsOperatorEntry()) {
-            return back()->with('error', 'This work order is machine-counted; quantities are recorded automatically from the machine.');
+            return back()->with('error', __('This work order is machine-counted; quantities are recorded automatically from the machine.'));
         }
 
-        $validated = $request->validate([
-            'produced_qty' => 'required|numeric|min:1',
-        ]);
+        $validated = $request->validated();
 
         $addedQty = (float) $validated['produced_qty'];
         $newProduced = (float) $workOrder->produced_qty + $addedQty;
@@ -399,8 +398,12 @@ class WorkstationController extends Controller
             $updates['status'] = WorkOrder::STATUS_IN_PROGRESS;
         }
 
-        // Auto-complete if produced >= planned
+        // Auto-complete if produced >= planned — unless the order is routed
+        // through process steps that are not finished yet.
         if ($newProduced >= $planned) {
+            if ($refused = $this->refuseIncompleteCompletion($workOrder, 'produced_qty')) {
+                return $refused;
+            }
             $updates['status'] = WorkOrder::STATUS_DONE;
             $updates['completed_at'] = now();
         }
@@ -409,7 +412,7 @@ class WorkstationController extends Controller
 
         $remaining = max(0, $planned - $newProduced);
 
-        return back()->with('success', "{$workOrder->order_no}: +{$addedQty} produced (remaining: {$remaining})");
+        return back()->with('success', __(':order: +:qty produced (remaining: :remaining)', ['order' => $workOrder->order_no, 'qty' => $addedQty, 'remaining' => $remaining]));
     }
 
     /**
@@ -453,11 +456,11 @@ class WorkstationController extends Controller
         $lineId = $request->session()->get('selected_line_id');
 
         if ($workOrder->line_id != $lineId) {
-            return back()->with('error', 'Work order does not belong to this line.');
+            return back()->with('error', __('Work order does not belong to this line.'));
         }
 
         if ($workOrder->status === WorkOrder::STATUS_DONE) {
-            return back()->with('error', 'Work order is already completed.');
+            return back()->with('error', __('Work order is already completed.'));
         }
 
         if ($reason = $this->outputStopped($workOrder)) {
@@ -465,7 +468,7 @@ class WorkstationController extends Controller
         }
 
         if (! $workOrder->allowsOperatorEntry()) {
-            return back()->with('error', 'This work order is machine-counted; quantities are recorded automatically from the machine.');
+            return back()->with('error', __('This work order is machine-counted; quantities are recorded automatically from the machine.'));
         }
 
         $validated = $request->validated();
@@ -478,6 +481,14 @@ class WorkstationController extends Controller
         $produced = (float) $workOrder->produced_qty;
         if (\App\Support\ProductionRules::exceedsPlan($workOrder, $produced + $qty)) {
             return back()->with('error', \App\Support\ProductionRules::exceedsPlanMessage((float) $workOrder->planned_qty - $produced));
+        }
+
+        // Checked before the shift row is written, so a refused entry leaves
+        // nothing behind.
+        if ($produced + $qty >= (float) $workOrder->planned_qty) {
+            if ($refused = $this->refuseIncompleteCompletion($workOrder, 'quantity')) {
+                return $refused;
+            }
         }
 
         // Find or create shift entry for today, then add quantity
@@ -519,6 +530,25 @@ class WorkstationController extends Controller
         $shift = Shift::find($validated['shift_id']);
         $remaining = max(0, $planned - $totalProduced);
 
-        return back()->with('success', "{$workOrder->order_no} [{$shift->code}]: +{$qty} (remaining: {$remaining})");
+        return back()->with('success', __(':order [:shift]: +:qty (remaining: :remaining)', ['order' => $workOrder->order_no, 'shift' => $shift->code, 'qty' => $qty, 'remaining' => $remaining]));
+    }
+
+    /**
+     * Whole-batch flow: a quantity that reaches the plan closes the order, which
+     * must not skip unfinished process steps, checklists or an open block.
+     * As JSON a 422; on the web back with the field error and an error flash,
+     * so the workstation (whose quantity modal is already closed) shows a toast.
+     */
+    private function refuseIncompleteCompletion(WorkOrder $workOrder, string $field): ?\Illuminate\Http\RedirectResponse
+    {
+        $message = $workOrder->processCompletionBlocker();
+        if (! $message) {
+            return null;
+        }
+        if (request()->expectsJson()) {
+            throw \Illuminate\Validation\ValidationException::withMessages([$field => $message]);
+        }
+
+        return back()->withErrors([$field => $message])->with('error', $message);
     }
 }

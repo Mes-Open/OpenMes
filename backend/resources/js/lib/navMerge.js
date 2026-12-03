@@ -111,9 +111,10 @@ export function groupMatch(match, children) {
  * Put module links into the supervisor sidebar's groups.
  *
  * MenuRegistry::addSupervisorItem() names a group by its short key (orders,
- * production, reports); supervisorNav.js keys the same groups `supervisor-<key>`.
- * A group that gets links also matches their paths, so it opens and lights up on
- * the module's own screens.
+ * production, materials, logistics, reports); supervisorNav.js keys the same
+ * groups `supervisor-<key>`. A group that gets links also matches their paths,
+ * so it opens and lights up on the module's own screens, and takes the first
+ * link's badge when it has none of its own.
  *
  * @param {Array<object>} groups  SUPERVISOR_GROUPS
  * @param {Record<string, Array<object>>} items  short group key => sidebar children
@@ -125,6 +126,39 @@ export function mergeSupervisorItems(groups, items) {
             return group;
         }
 
-        return { ...group, match: groupMatch(group.match, extra), children: mergeChildren(group.children, extra) };
+        return {
+            ...group,
+            badge: group.badge ?? extra.find((child) => child.badge)?.badge,
+            match: groupMatch(group.match, extra),
+            children: mergeChildren(group.children, extra),
+        };
+    });
+}
+
+/**
+ * Drop sidebar entries whose href an install hides (`moduleNav.hidden`, filter
+ * `nav.hidden`). A group left without children disappears with them.
+ *
+ * A node with an `href` and no children renders as a flat link — a module group
+ * that is a single screen comes as `{ href, children: [] }` — so it is a link
+ * here too: hidden when its href is listed, kept otherwise. Only a group that
+ * had children and lost them all disappears.
+ */
+export function withoutHidden(nodes, hidden) {
+    if (! Array.isArray(hidden) || hidden.length === 0) {
+        return nodes;
+    }
+
+    const isLink = (node) => ! node.children?.length;
+
+    return nodes.flatMap((node) => {
+        if (isLink(node)) {
+            return node.href && hidden.includes(node.href) ? [] : [node];
+        }
+        // Judged on the children it had, not on the href it may carry too: a
+        // group whose every child is hidden goes, it does not become a link.
+        const children = withoutHidden(node.children, hidden);
+
+        return children.length > 0 ? [{ ...node, children }] : [];
     });
 }

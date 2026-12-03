@@ -73,9 +73,16 @@ class HandleInertiaRequests extends Middleware
                 //   operator: [{label,url,order,prefix}] extra tabs on the operator
                 //           panel's top bar (OperatorLayout), Inertia links.
                 'operator' => fn () => app(\App\Services\MenuRegistry::class)->getOperatorItems(),
-                //   supervisor: {orders|production|reports: [{label,url,order,icon}]}
-                //           entries in the supervisor sidebar's groups.
+                //   supervisor: { <group>: [{label,url,order,icon,badge}] } entries in the
+                //           supervisor sidebar's groups (MenuRegistry::SUPERVISOR_GROUPS).
                 'supervisor' => fn () => app(\App\Services\MenuRegistry::class)->getSupervisorItems(),
+                //   hidden: [href] built-in sidebar entries an install hides
+                //           (filter `nav.hidden`) - e.g. a module that replaces a
+                //           core screen. Only the link goes; the page still works.
+                'hidden' => fn () => array_values(array_unique(array_filter(
+                    (array) app(\App\Extension\FilterRegistry::class)->filter('nav.hidden', [], ['user' => $request->user()]),
+                    'is_string',
+                ))),
             ],
             // Compiled frontends of modules installed after this app was built.
             // Their pages are not in the bundle — nothing rebuilds it on a

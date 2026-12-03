@@ -228,7 +228,7 @@ $menu->addGroupItem('yourmod', 'Overview', url('/modules/your-module'), order: 1
 $menu->addItem('warehouses', 'Certificates', '/admin/certificates', order: 35, icon: 'file-badge', tab: 'materials');
 
 // The supervisor sees their own sidebar; reach it with addSupervisorItem()
-// (groups: orders | production | reports). The module's routes must let Supervisor in.
+// (see "Supervisor sidebar" below). The module's routes must let Supervisor in.
 $menu->addSupervisorItem('production', 'Register', '/admin/register', order: 90, icon: 'list-checks');
 ```
 
@@ -252,6 +252,42 @@ $menu->addOperatorItem('Team', url('/operator/team'), order: 30);
 Operator tabs are Inertia links — the page behind them is a React page under the
 module's `resources/js/Pages/`. They arrive in the browser as `moduleNav.operator`
 and render tinted like sidebar entries.
+
+### Supervisor sidebar
+
+Supervisors have their own menu (their pages live under `/supervisor`), so
+`addItem` / `addGroup` entries, which target the admin sidebar, never reach
+them. A module whose screen a supervisor uses registers it here too:
+
+```php
+// group (orders | production | materials | logistics | reports - any other key
+// throws), label, url, order, optional Lucide icon and badge.
+$menu->addSupervisorItem('production', 'Pallets', url('/modules/pallets'), order: 60, icon: 'boxes', badge: 'BH');
+```
+
+They arrive as `moduleNav.supervisor` and merge into the supervisor dropdowns.
+What a supervisor may open is still decided by the route's own middleware.
+
+### Traceability
+
+The traceability console (`/admin/traceability`) takes two filters, both
+speaking the same section shape:
+
+```php
+// A code core does not know (your carton, your container): return a result
+// for it, or pass $found through. The first module that answers wins.
+$filters->addFilter('traceability.resolve', fn ($found, array $ctx) => $found ?? $this->resolve($ctx['term']));
+
+// Add sections to any result. $ctx: type (batch | material_lot | pallet | serial
+// | component | work_order | customer_order | module), model (what the term
+// resolved to, or null) and term.
+$filters->addFilter('traceability.sections', fn (array $sections, array $ctx) => [...$sections, ...$this->sections($ctx)]);
+```
+
+A result is `['kind', 'id', 'status' => null, 'facts' => [['label', 'value', 'mono', 'link']], 'sections' => [...]]`;
+a section is `['key', 'title', 'columns' => [['key', 'label', 'mono', 'link']], 'rows' => [[...]], 'empty' => null]`.
+Labels are translated by the module. A column or fact with `link` renders its
+value as an identifier that opens its own trace.
 
 ### Translations
 
@@ -418,7 +454,11 @@ operator.tabs          list of {key, label, url, prefixes}   the operator top ba
 operator.module_tabs   list of {label, url, order, prefix}   module tabs, per request
 operator.can_logout    bool (default true)                   whether the operator chrome shows its logout button
 production.step_start_blockers  list of strings (default [])  reasons a step may not start; the first one refuses it
+nav.hidden             list of hrefs (default [])            built-in sidebar links to hide (admin and supervisor)
 ```
+
+`nav.hidden` receives `['user' => $user]` and hides only the link - the page keeps
+working at its address. Use it when a module replaces a core screen.
 
 `operator.tabs` and `operator.can_logout` receive `['user' => $user]` as context.
 `operator.module_tabs` runs over what `addOperatorItem()` registered, on every
@@ -433,6 +473,18 @@ operator reads) to refuse the start; core throws it as a `DomainException`, whic
 the operator panel shows and the API returns as 422. Keep the listener read-only
 and cheap: it runs on every start, and on PostgreSQL a failing query inside it
 aborts the start's transaction.
+
+#### Validation rules of the QC template API
+
+```
+validation.api.qc_templates   rule array   POST /api/v1/process-templates/{id}/qc-templates, PATCH /api/v1/qc-templates/{id}
+```
+
+Context: `action` (`store` / `update`) and `template` (the edited
+`QualityCheckTemplate`, `null` on create). A module that keeps its own rules for
+control templates applies them here too, so the API refuses what its screen
+refuses — e.g. a closure on `parameters.*` that rejects a maximum below the
+minimum. Add rules; do not remove core ones.
 
 ---
 
@@ -503,7 +555,8 @@ class SyncToErp implements ShouldQueue
 `display.auth.login.before`, `display.auth.login.after`.
 
 **Filters** (`App\Extension\FilterRegistry`): `operator.tabs`,
-`operator.module_tabs`, `operator.can_logout`, `import.entities`.
+`operator.module_tabs`, `operator.can_logout`, `import.entities`,
+`traceability.resolve`, `traceability.sections`, `validation.api.qc_templates`.
 
 ---
 

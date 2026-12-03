@@ -9,6 +9,35 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Added
 
+- **Change history on a process template.** *Change history* on the template page
+  lists every change to the template, newest first. Each entry is a plain sentence
+  with who made the change and when, e.g. *Step 3 "Mixing" deleted*, *Checklist item
+  "Check pH" added* on a step, or *Name: Mixing → Blending*. Recorded changes:
+  - the template itself (name, active flag, ideal cycle);
+  - its steps and the order of the steps;
+  - each step's checklist items, outputs, media and photos;
+  - BOM lines.
+
+  Changes are recorded whether they come from the admin panel, the REST API or the
+  ERP import.
+
+- **New version as a copy.** *New version* (on the template page and in the list of
+  versions) creates the next version of a product's process template as a full copy:
+  steps, checklists, outputs, media and photos with their files, BOM and quality-check
+  templates. The copy starts inactive, so it can be edited before new orders use it;
+  orders keep the version they were released with. The list shows which version each
+  copy was made from. *New template* still starts empty.
+
+- **Modules can hide built-in sidebar links.** Filter `nav.hidden` (list of hrefs) removes
+  core entries from the admin and supervisor sidebar, e.g. when a module replaces a core
+  screen; the page itself keeps working at its address. See HOOKS.md.
+
+- **Modules can label issues on the Issues page.** A module fills the `issues.references`
+  filter (issue id → label, e.g. a non-conformance number) and *Issues* shows a **Reference number**
+  column (searchable, sortable) plus the label in the disposition and actions dialogs.
+  Without such a module nothing changes. Labels load with the page, so an issue filed
+  since shows its label after a reload.
+
 - **A module can set a shift for a group of lines (one plant's shifts).** A shift with a
   line still runs on that line, and one without still runs on every line. Through the
   new `shifts.coverage` filter, a module can narrow a shift with no line to a group of
@@ -83,8 +112,9 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
 - **Icons, access tabs and supervisor entries for module menu items.** `MenuRegistry::addItem()`
   and `addGroupItem()` take an optional Lucide `icon` and a `tab`; an entry with a tab is hidden
   from users who do not hold it, instead of leading them to a 403. `addSupervisorItem()` adds
-  an entry to the supervisor sidebar (orders, production, reports), which never showed module
-  entries before.
+  an entry (with an optional icon and badge) to a supervisor dropdown (orders, production,
+  materials, logistics, reports), which never showed module entries before, so a supervisor
+  could open a module's register or approval queue only by typing its address. See HOOKS.md.
 - **Dashboard widgets that stay current.** `WidgetRegistry::register()` also takes a
   callable, called on every dashboard render and returning the card (or null for none). A
   count or status built in a module's `boot()` used to keep the value of the moment the
@@ -119,6 +149,33 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
   amber **QC** marker in its shift and a new *Quality* insight (filter *Quality*) that names the
   hold and links to *Quality tasks* or *Issues*; performing the control or resolving the issue
   clears it, and an acknowledged insight reopens when a new hold appears.
+
+- **Shelf life on the product, batch expiry known from the start.** A product type takes a
+  shelf life (days or months). A new batch gets its expiry date when it is created — the
+  creation day plus the shelf life, months without overflow (31 Jan + 1 month = 28/29 Feb) —
+  and the operator's batch bar shows it next to the LOT, so the date printed during packaging
+  comes from the system. Releasing for sale no longer overwrites an existing expiry with
+  "completion + 3 years"; that default remains only for a batch of a product without a shelf
+  life that has no expiry yet.
+
+- **Batch LOT rules.** A LOT belongs to one live batch: creating, renaming or restoring a batch
+  with a LOT another batch uses is refused (and a partial unique index backs it). New setting
+  *Batch LOT can be typed by hand* (Settings → System → Production Rules, on by default): off,
+  the operator and the API cannot type a LOT and every batch LOT comes from the LOT sequence.
+
+- **Ship only goods released for sale** (setting, off by default). A pallet ships only when its
+  batch — or every started batch of its work order — is released for sale and the order is not
+  blocked by an open non-conformance.
+
+- **Modules can validate QC templates written over the API.** Filter
+  `validation.api.qc_templates` on `POST /api/v1/process-templates/{id}/qc-templates` and
+  `PATCH /api/v1/qc-templates/{id}`. See HOOKS.md.
+
+- **Modules can extend the traceability console.** Two filters: `traceability.resolve`
+  answers for a code only a module knows (its carton, its container), `traceability.sections`
+  adds sections to any trace (a batch's cartons and pallets, the containers a lot went
+  into). Recall readiness then covers what modules record, in one place. See HOOKS.md.
+
 - **Scan-to-load verification (#400).** A shipment (one truck / load) now carries the list
   of pallets and cartons it must take, and the dock scans every label against that list
   before the truck leaves. Supervisors and admins plan loads under *Warehouses → Shipments*
@@ -203,6 +260,33 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Changed
 
+- **Process template edits reach orders that have not started, and only those.** An
+  order now freezes each step's checklist items, typed outputs and work-instruction media
+  together with its steps. Editing a template (steps, checklist, outputs, media — from the
+  admin pages, the REST API or an import) leaves orders **in progress** exactly as they
+  were released: a checklist item added later does not block them, a deleted required
+  output still has to be recorded, new media is not shown. Orders **not started yet**
+  (PENDING / ACCEPTED, nothing produced, no step started) take the edit: their steps
+  get a new configuration version (reason *process template edited*, kept in the order's
+  version history) and the steps of their batches are rebuilt — keeping a step's manual
+  workstation assignment, scheduled operations and documents when the step is still in
+  the process. Their BOM is rebuilt from the template too, as when an order is created
+  (BOM edits of the template now reach them as well): a material removed from the template
+  leaves the order, a new one is added, and a material consumed during a step follows that
+  step when steps are reordered — order BOM lines now record the step they belong to, and
+  the order screen shows the step's name next to the material. An order with any material
+  already allocated counts as started and is not touched. Deleting a step that materials
+  are consumed at asks what happens to them — remove them from the BOM, or move them to
+  another step of the template (web and API; without a choice the delete is refused with
+  the materials named). The refresh runs as a queued job after the
+  edit is saved (a rolled-back edit changes nothing). The template page says how many
+  orders keep the previous version, how many will take the change and how many use the
+  template only as an additional BOM (not updated). An operator acting on a step that was
+  rebuilt meanwhile is asked to reload. Media deleted from a template stays viewable only
+  to users who can open an order still released with it. Orders released before this
+  change keep reading the live template. Deleting a checklist item or output stays a soft
+  delete; permanently deleting a template row that has values recorded against it is
+  refused. Deleting a step no longer risks a unique-index clash while renumbering.
 - **Modules hear about a change only once it is committed.** `ResourceChanged` now waits for the
   database commit, as webhooks and live broadcasts already did. A write that is rolled back no
   longer reaches a module listener, for example a shift refused for overlapping another.
@@ -304,6 +388,81 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
   packing step opens on its EAN tab.
 
 ### Fixed
+
+- **A refused workstation quantity says why.** A quantity that would close an order with
+  unfinished process steps was refused without a word on the workstation screen; it now
+  shows the reason as an error toast.
+
+- **Step outputs follow the order's instructions.** A typed output value is checked against
+  the type and options the order was released with, not the template as edited since, so
+  an edited select no longer blocks orders already running.
+
+- **"Ship only goods released for sale" is checked at the scan.** An unreleased pallet or
+  carton is refused when it is scanned at the dock, not first when the load is confirmed,
+  and a carton loaded on its own is gated too.
+
+- **A supervisor with the Production tab can delete a template step**, like adding, editing
+  and reordering steps; deleting returned 403 to anyone but an Admin.
+
+- **A failed refresh of not-started orders no longer fails the template edit.** On the sync
+  queue it is logged instead of answering the saved edit with a 500.
+
+- **A sidebar group whose every link is hidden disappears** (`nav.hidden`), also when the
+  group carries a link of its own.
+
+- **Printing several labels without choosing a template.** *Print multiple* without a
+  template crashed (500); it now uses the type's default template.
+
+- **Default label template change is recorded.** Making a label template the default clears
+  the flag on the previous one per template, so audit and change history see it.
+
+- **A refused step output shows why.** When a typed output value is refused (a validation
+  rule or a module check, e.g. a scanned code that does not match), the operator screen now
+  shows the message under that field; before, the save failed silently and the old value
+  stayed without a word.
+
+- **Material lot page in the selected language.** The lot status badge, the sublot and
+  consumption table headers, sublot statuses and the inspection status were always shown
+  in English.
+
+- **Supervisor menu links to granted material pages.** A supervisor given the *Materials &
+  tracing* tab in Settings → Access now sees *Traceability*, *Material Lots* and *Materials*
+  in the sidebar; before, the pages worked only by URL. Supervisors also get an
+  *Operator panel* link (they may use the operator screens, but had to type the URL).
+
+- **Operator messages in the selected language.** Messages on the operator path that were
+  always shown in English are now translated: step start / complete / skip refusals (e.g.
+  "Work order is blocked by issues"), batch release refusals and the "Batch released (LOT …)"
+  confirmation, checklist, output, downtime and workstation-panel confirmations, quality
+  control and corrective-action status errors, and the **Cancel** buttons in the operator
+  work order dialogs.
+
+- **FEFO no longer proposes expired lots.** The automatic lot pick and the operator's pick list
+  skip lots past their expiry date — FEFO used to put them first, having the earliest date of
+  all. A lot is usable through its expiry day. A manual pick and the consume API refuse an
+  expired lot with its date, and the consume API refuses a lot of a material that is not on the
+  order's recipe.
+
+- **Permissions a module grants survive a restart.** The roles seeder runs on every
+  container start and reset each role to its canonical permission set, keeping only
+  `tab:*` and inspection grants - so a permission an installed module created and granted
+  to Supervisor or Operator in its migration was silently taken away on the next start.
+  The seeder now resets only the permissions core defines and leaves the rest alone.
+
+- **Option lists and field labels follow the interface language.** Pages are loaded before
+  the translations were, so anything a screen translated while loading - the trigger types on
+  *Quality Control Triggers*, the field labels of issue types, product types, tools, cost
+  sources, companies and a dozen more forms - stayed in English whatever language was set.
+  The active language is now loaded first.
+
+- **Quality tasks and quality control triggers are in the admin menu.** Both screens existed
+  but an admin could open them only by typing the address. They are now under *Production*,
+  next to *Issues*.
+
+- **Polish wording of step outputs.** The values an operator records on a process step were
+  called *wyjścia* ("outputs" in the electrical sense), which meant nothing to Polish users.
+  They are now *wyniki kroku* in the template editor, on the operator's order screen and in
+  the related messages.
 
 - **The planner no longer cuts off a line's name.** In a row with one lane of orders the
   name under the line code lost the bottom of its letters, or disappeared completely.
@@ -439,6 +598,32 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
   browser's local time. East of UTC a panel that had just reported in showed as
   *Inactive*, "1 hour ago", until its next heartbeat. Relative times now read these
   values as UTC and use each language's plural forms ("5 godzin temu", not "5 hours temu").
+- **The workstation quantity entry no longer closes an order past its process steps.**
+  In whole-batch flow, entering a produced quantity (or a shift entry) that reached the
+  plan, or moving the order to a done board column, set the order `DONE` even with a
+  batch still running or pending, unfinished steps and checklists, or an open blocking
+  issue. For an order routed through process steps this is now refused with a message
+  naming the unfinished batches (422 as JSON); a machine count reaching the plan is
+  recorded but leaves the order open. In cumulative tracking a routed order that never
+  got a batch still closes from the quantity;
+  quantities below the plan are still recorded, and orders without process steps close
+  from the quantity as before. The quantity validation moved to Form Requests.
+- **An order can no longer be completed by hand with batches still open.** The supervisor
+  and admin "Complete" actions, the status field of both edit forms,
+  `POST /api/v1/work-orders/{id}/complete` and a machine `set_work_order_status` message
+  set the order `DONE` while batches were still pending or running. They now refuse with
+  a message naming how many batches are not done (422 for the API); cancelled batches
+  don't count, and orders without batches close as before. Every one of these paths now
+  stamps `completed_at` and checks the order's status on the locked row. The
+  produced-quantity validation moved to a Form Request.
+- **A finished step's checklist and outputs can no longer be changed.** On the operator
+  page a checklist tick could still be removed or added, and a recorded output value
+  overwritten, after the step was done (or skipped) — the overwrite replaced the value the
+  completion had been checked against. Ticks and output values are now accepted only while
+  the step is in progress; otherwise the operator sees *Checklist and outputs can only be
+  recorded while the step is in progress.* (422 for JSON callers), and the checklist and
+  output fields are read-only outside a running step. A change after completion needs a
+  correction with a reason, which core does not offer yet.
 - **An order between two batches stays in progress.** In whole-batch flow, finishing a
   batch that left the order short of its plan put it back to `PENDING`. An order that had
   already made parts could then be deleted or rejected through the API, could not be

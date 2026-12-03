@@ -1,6 +1,6 @@
 import { useState, useRef, useEffect } from 'react';
 import { Head, Link, router, useForm, usePage } from '@inertiajs/react';
-import { Breadcrumbs, Button, Dropdown, Checkbox, Icon as UiIcon, Modal, TextField } from '@openmes/ui';
+import { Breadcrumbs, Button, Dropdown, Checkbox, Icon as UiIcon, InlineAlert, Modal, RadioGroup, TextField } from '@openmes/ui';
 import PageTitle from '../../../components/PageTitle';
 import { DragDropProvider } from '@dnd-kit/react';
 import { useSortable } from '@dnd-kit/react/sortable';
@@ -12,6 +12,7 @@ import RoutingGraph from '../../../components/flow/RoutingGraph';
 import { __ } from '../../../lib/i18n';
 import Tooltip from '../../../components/Tooltip';
 import useConfirm from '../../../components/useConfirm';
+import TemplateHistoryPanel from '../../../components/admin/TemplateHistoryPanel';
 
 /* ------------------------------------------------------------------ */
 /* Small SVG helper                                                      */
@@ -1145,11 +1146,50 @@ function RailStep({ id, index, disabled, children }) {
 }
 
 /* ------------------------------------------------------------------ */
+/* Deleting a step that BOM materials are consumed at: remove them from
+   the BOM, or move them to another step. The choice is written to
+   `choiceRef` and read when the delete is confirmed. */
+function StepBomChoice({ step, otherSteps, choiceRef }) {
+    const [mode, setMode] = useState(choiceRef.current.bom_items);
+    const [target, setTarget] = useState(choiceRef.current.move_to_step_id);
+    const update = (next) => { choiceRef.current = { ...choiceRef.current, ...next }; };
+
+    return (
+        <div className="space-y-2 text-sm">
+            <p>{__('Materials are consumed at this step: :materials', { materials: step.bom_material_names.join(', ') })}</p>
+            <RadioGroup
+                label={__('Materials of this step')}
+                options={[
+                    { value: 'delete', label: __('Remove them from the BOM (no longer used in this product)') },
+                    ...(otherSteps.length > 0 ? [{ value: 'move', label: __('Move them to another step') }] : []),
+                ]}
+                value={mode}
+                onChange={(v) => { setMode(v); update({ bom_items: v }); }}
+            />
+            {mode === 'move' && (
+                <Dropdown
+                    aria-label={__('Move them to another step')}
+                    value={target}
+                    onChange={(v) => { setTarget(v); update({ move_to_step_id: v }); }}
+                    options={otherSteps.map((s) => ({ value: String(s.id), label: `#${s.step_number} ${s.name}` }))}
+                    className="w-full"
+                />
+            )}
+        </div>
+    );
+}
+
+/* ------------------------------------------------------------------ */
 export default function ProcessTemplatesShow() {
-    const { productType, processTemplate, workstations = [], processSegments = [], workstationTypes = [] } = usePage().props;
+    const { productType, processTemplate, workstations = [], processSegments = [], workstationTypes = [], errors = {} } = usePage().props;
 
     const steps = processTemplate.steps ?? [];
-    const activeWoCount = processTemplate.active_work_order_count ?? 0;
+    // Who an edit reaches: orders in progress keep their snapshot, orders not
+    // started yet are moved onto the edited template (a new configuration version).
+    const inProgressWoCount = processTemplate.in_progress_work_order_count ?? 0;
+    const notStartedWoCount = processTemplate.not_started_work_order_count ?? 0;
+    const secondaryBomWoCount = processTemplate.secondary_bom_work_order_count ?? 0;
+    const activeWoCount = inProgressWoCount + notStartedWoCount + secondaryBomWoCount;
     const allPhotos = processTemplate.photos ?? [];
     const photoByStep = {};
     allPhotos.forEach((p) => {
@@ -1158,6 +1198,7 @@ export default function ProcessTemplatesShow() {
     const photosBaseUrl = `/admin/product-types/${productType.id}/process-templates/${processTemplate.id}/photos`;
     const [showAddForm, setShowAddForm] = useState(false);
     const [editingTemplate, setEditingTemplate] = useState(false);
+    const [showHistory, setShowHistory] = useState(false);
     // Bumped only after a *successful* save, to remount the form empty. Closing
     // the drawer — the ×, the scrim, Cancel — deliberately leaves it alone, so
     // what you typed is still there when you open it again.
@@ -1186,19 +1227,27 @@ export default function ProcessTemplatesShow() {
     const { confirm, dialog } = useConfirm();
 
     // When the template is in use, gate destructive step edits behind a confirm
-    // that spells out the consequence (running orders keep their frozen snapshot;
-    // this change isn't versioned but is recorded in the audit log).
-    const inUseBody = __(
-        'This template backs :count active work order(s). They keep their frozen snapshot and are unaffected, but this change is not versioned — only the audit log keeps the previous shape.',
-        { count: activeWoCount },
+    // that spells out who the change reaches.
+    const inUseSummary = __(
+        ':in_progress order(s) in progress keep the previous version; :not_started not-started order(s) will take this change.',
+        { in_progress: inProgressWoCount, not_started: notStartedWoCount },
     );
     const confirmIfInUse = (onConfirm) => {
         if (activeWoCount > 0) {
-            confirm({ title: __('Edit a template that is in use?'), body: inUseBody }, onConfirm);
+            confirm({ title: __('Edit a template that is in use?'), body: inUseSummary }, onConfirm);
         } else {
             onConfirm();
         }
     };
+
+    // The next version as a full, inactive copy of this one; the server lands
+    // the admin on it.
+    const handleNewVersion = () => confirm({
+        title: __('Create a new version as a copy of this one?'),
+        body: __('It copies the steps, checklists, outputs, media, photos and BOM, and starts inactive. Orders keep the version they were released with.'),
+        confirmLabel: __('New version'),
+        destructive: false,
+    }, () => router.post(`/admin/product-types/${productType.id}/process-templates/${processTemplate.id}/new-version`));
 
     const handleMoveUp = (step) => {
         confirmIfInUse(() => router.post(
@@ -1216,14 +1265,23 @@ export default function ProcessTemplatesShow() {
         ));
     };
 
+    const bomChoiceRef = useRef({ bom_items: 'delete', move_to_step_id: '' });
     const handleDelete = (step) => {
+        const hasMaterials = (step.bom_material_names ?? []).length > 0;
+        const otherSteps = steps.filter((st) => st.id !== step.id);
+        bomChoiceRef.current = { bom_items: 'delete', move_to_step_id: otherSteps[0] ? String(otherSteps[0].id) : '' };
         confirm({
             title: __('Delete this step?'),
-            body: activeWoCount > 0 ? inUseBody : undefined,
+            body: (
+                <>
+                    {activeWoCount > 0 && <p className="mb-3">{inUseSummary}</p>}
+                    {hasMaterials && <StepBomChoice step={step} otherSteps={otherSteps} choiceRef={bomChoiceRef} />}
+                </>
+            ),
         }, () => {
             router.delete(
                 `/admin/product-types/${productType.id}/process-templates/${processTemplate.id}/steps/${step.id}`,
-                { preserveScroll: true },
+                { data: hasMaterials ? bomChoiceRef.current : {}, preserveScroll: true },
             );
         });
     };
@@ -1286,6 +1344,12 @@ export default function ProcessTemplatesShow() {
                     />
                 </PageTitle>
 
+                {(errors.bom_items || errors.move_to_step_id) && (
+                    <div className="mb-4">
+                        <InlineAlert severity="error" title={errors.bom_items ?? errors.move_to_step_id} />
+                    </div>
+                )}
+
                 {/* In-use warning (template-edit-guard): editing steps here
                     mutates the template in place. */}
                 {activeWoCount > 0 && (
@@ -1295,11 +1359,16 @@ export default function ProcessTemplatesShow() {
                         </svg>
                         <div className="text-sm text-om-ink">
                             <p className="font-semibold">
-                                {__('This template backs :count active work order(s).', { count: activeWoCount })}
+                                {inUseSummary}
                             </p>
                             <p className="text-om-muted mt-0.5">
-                                {__('Editing steps here does not affect those running orders — they keep the frozen snapshot taken when they were created. Changes are not versioned; the previous shape is kept only in the audit log. For a controlled change to a specific order, use its change request instead.')}
+                                {__('Edits to steps, checklists, outputs, media and the BOM reach orders that have not started yet: each gets a new configuration version and its batch steps are rebuilt. Orders already in progress keep what they were released with. For a controlled change to a running order, use its change request.')}
                             </p>
+                            {secondaryBomWoCount > 0 && (
+                                <p className="text-om-muted mt-0.5">
+                                    {__(':count order(s) use this template only as an additional BOM and are not updated.', { count: secondaryBomWoCount })}
+                                </p>
+                            )}
                         </div>
                     </div>
                 )}
@@ -1338,6 +1407,20 @@ export default function ProcessTemplatesShow() {
                         >
                             {__("BOM")}
                         </a>
+                        <button
+                            type="button"
+                            onClick={handleNewVersion}
+                            className="text-[12.5px] font-medium text-om-ink border border-om-line2 rounded-om-sm px-3 py-2 hover:bg-om-chip"
+                        >
+                            {__("New version")}
+                        </button>
+                        <button
+                            type="button"
+                            onClick={() => setShowHistory(true)}
+                            className="text-[12.5px] font-medium text-om-ink border border-om-line2 rounded-om-sm px-3 py-2 hover:bg-om-chip"
+                        >
+                            {__("Change history")}
+                        </button>
                         <button
                             type="button"
                             onClick={() => setShowAddForm(true)}
@@ -1474,6 +1557,12 @@ export default function ProcessTemplatesShow() {
                 </div>
 
             </div>
+
+            <TemplateHistoryPanel
+                open={showHistory}
+                onClose={() => setShowHistory(false)}
+                url={`/admin/product-types/${productType.id}/process-templates/${processTemplate.id}/history`}
+            />
 
             {/* Both writes happen in a right-edge drawer, the same shape the
                 work-orders list uses for "New Work Order": the template stays on
