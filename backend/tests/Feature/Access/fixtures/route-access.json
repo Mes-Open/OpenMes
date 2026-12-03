@@ -6388,14 +6388,6 @@
             "Operator": "deny",
             "no-role": "deny"
         },
-        "POST admin/pallets/{pallet}/condition": {
-            "payload": true,
-            "guest": "login",
-            "Admin": "allow-422",
-            "Supervisor": "deny",
-            "Operator": "deny",
-            "no-role": "deny"
-        },
         "POST admin/priority-rules": {
             "payload": true,
             "guest": "login",
@@ -7160,10 +7152,10 @@
         "POST api/v1/batches/{batch}/quality-checks": {
             "payload": true,
             "guest": "deny",
-            "Admin": "allow-422",
-            "Supervisor": "allow-422",
-            "Operator": "deny",
-            "no-role": "deny"
+            "Admin": "allow",
+            "Supervisor": "allow",
+            "Operator": "allow",
+            "no-role": "allow"
         },
         "POST api/v1/batches/{batch}/release": {
             "payload": true,
@@ -7505,8 +7497,8 @@
             "guest": "deny",
             "Admin": "allow",
             "Supervisor": "allow",
-            "Operator": "deny",
-            "no-role": "deny"
+            "Operator": "allow",
+            "no-role": "allow"
         },
         "POST api/v1/issues/{issue}/rework-operations": {
             "payload": true,
@@ -8472,6 +8464,7 @@
             "no-role": "deny"
         },
         "POST operator/batch/{batch}/quality-check": {
+            "payload": true,
             "guest": "login",
             "Admin": "allow",
             "Supervisor": "allow",

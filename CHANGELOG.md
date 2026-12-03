@@ -130,17 +130,6 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
   Line 2, assembly"); the panel never overwrites that name. Panel rows not seen for
   30 days move to the trash daily (`workstation-devices:prune-panels`,
   `WORKSTATION_PANEL_PRUNE_DAYS`, 0 disables); Workstation client rows are never pruned.
-
-- **Physical condition of a pallet.** The warehouse can record a pallet as **damaged**
-  (torn wrap, crushed cartons) with a note, who and when — separately from its quality
-  status. The *Move Pallet* terminal has a **Damaged** switch with a required damage note,
-  saved with the move (the pallet's first move counts as the warehouse receipt); on
-  *Warehouses → Pallets* the row action **Mark as damaged** / **Restore to good** records it
-  by hand, always with a note. A new **Physical condition** column on the pallet lists and the
-  terminal shows it, and the traceability console lists the full history (append-only
-  `pallet_condition_events`). New setting **Settings → System → Damaged pallets cannot ship**
-  (on by default): a damaged pallet, or a carton on one, is refused at scan-to-load and at
-  confirm and cannot be set to shipped until it is restored to good.
 - **Modules can add a card to Settings.** Display hook `display.settings.index.cards`
   (title, description, link; asked with the signed-in user) puts a module's own settings
   page in the list on *Settings*, next to Profile and Password, so it can be found without
@@ -609,19 +598,6 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
   browser's local time. East of UTC a panel that had just reported in showed as
   *Inactive*, "1 hour ago", until its next heartbeat. Relative times now read these
   values as UTC and use each language's plural forms ("5 godzin temu", not "5 hours temu").
-
-- **Only a supervisor or admin can release a batch for sale.** An operator could release a
-  finished batch *For Sale* from the operator screen or through `POST /api/v1/batches/{batch}/release`.
-  Releasing for sale now needs the new `release batch for sale` permission, which the roles
-  seeder gives to Supervisor and Admin; anyone else gets 403 and the *For Sale* button is
-  hidden for them. Releasing *For Production* is unchanged.
-
-- **Only a supervisor or admin can resolve an issue through the API.**
-  `POST /api/v1/issues/{issue}/resolve` accepted any signed-in user, so an operator token
-  could resolve an issue (and unblock its work order), although on the web resolving only
-  exists on the supervisor and admin screens. It now needs the `resolve issues` permission,
-  which the roles seeder gives to Supervisor and Admin; anyone else gets 403.
-
 - **The workstation quantity entry no longer closes an order past its process steps.**
   In whole-batch flow, entering a produced quantity (or a shift entry) that reached the
   plan, or moving the order to a done board column, set the order `DONE` even with a
@@ -632,14 +608,7 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
   got a batch still closes from the quantity;
   quantities below the plan are still recorded, and orders without process steps close
   from the quantity as before. The quantity validation moved to Form Requests.
-
 - **An order can no longer be completed by hand with batches still open.** The supervisor
-  and admin "Complete" actions, `POST /api/v1/work-orders/{id}/complete` and a machine
-  `set_work_order_status` message set the order `DONE` while batches were still pending
-  or running. They now refuse with a message naming how many batches are not done (422
-  for the API); cancelled batches don't count, and orders without batches close as
-  before. The produced-quantity validation moved to a Form Request.
-
   and admin "Complete" actions, the status field of both edit forms,
   `POST /api/v1/work-orders/{id}/complete` and a machine `set_work_order_status` message
   set the order `DONE` while batches were still pending or running. They now refuse with
@@ -647,7 +616,6 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
   don't count, and orders without batches close as before. Every one of these paths now
   stamps `completed_at` and checks the order's status on the locked row. The
   produced-quantity validation moved to a Form Request.
-
 - **A finished step's checklist and outputs can no longer be changed.** On the operator
   page a checklist tick could still be removed or added, and a recorded output value
   overwritten, after the step was done (or skipped) — the overwrite replaced the value the
@@ -656,32 +624,6 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
   recorded while the step is in progress.* (422 for JSON callers), and the checklist and
   output fields are read-only outside a running step. A change after completion needs a
   correction with a reason, which core does not offer yet.
-
-- **The server decides whether a quality check passed.** The pass/fail of an in-process
-  check came from the client: the operator form always sent "passed" (even for a sample
-  answered *Fail*) under three hard-coded "Dimension" / "Fit check" samples, and the API
-  stored whatever `is_passed` it was sent — a missing one counted as passed — without
-  looking at the QC template's limits. Now every sample is judged against the QC template:
-  a measurement passes when it lies within the parameter's min/max (inclusive; a missing
-  limit is open), a pass/fail parameter by the recorded answer, and the check passes only
-  when every sample does. `is_passed` is no longer read from any request. A parameter that
-  is not in the template, a sample number above *samples per check*, a parameter recorded
-  twice for one sample or a missing value is refused (422); without a template only
-  pass/fail samples can be recorded. The operator form is built from the batch's QC template
-  (its parameters × samples per check, with the limits shown) and the *more needed* hint
-  follows the template's minimum; the *Quality Controls* perform form records one row per
-  parameter and sample and asks pass/fail only for pass/fail parameters. Recording over the
-  API (`POST /api/v1/batches/{batch}/quality-checks`) now needs the same right as on the
-  operator page — Operator on an assigned line, Supervisor or Admin — and a template chosen
-  there must belong to the batch's process (otherwise the batch's own template is used); the
-  operator page now also checks that the batch is on the selected line (off it, the operator
-  is sent back with an error). A measured value is judged as stored, rounded to 4 decimals,
-  and one beyond ±99,999,999.9999 is refused. A check can carry as many rows as its template's
-  grid (samples per check × parameters). A failing check is still recorded, and a failing
-  quality control still raises its non-conformance.
-  **Upgrade note:** a quality control trigger without a QC template records a single pass/fail
-  result, as its *Perform* form already did; an API client that sent measurements for such a
-  control now gets a 422. Give the trigger a QC template with limits to record measurements.
 - **An order between two batches stays in progress.** In whole-batch flow, finishing a
   batch that left the order short of its plan put it back to `PENDING`. An order that had
   already made parts could then be deleted or rejected through the API, could not be
@@ -3142,7 +3084,7 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
 - **Optional & variant steps in process templates**: a template step can be marked **Optional** (operators may skip it during a batch) or assigned to a **variant group** — steps sharing a group are mutually-exclusive alternatives (e.g. *Matte* vs *Gloss finish*). One step per group is the **default variant** for that product (the template is product-type specific); it is pre-selected when a batch is created and its siblings start skipped, but the operator can switch with **Choose**, or skip an optional step with an optional reason. A batch can't be completed while a variant group has nothing executed (exactly one variant must run). Authored from the process-template step editor; runtime actions on the operator work-order screen.
 - **Soft deletes with deletion audit (all domain entities)**: deleting anything (work orders, lots, workers, users, structure, connectivity configs, …) no longer removes the row — it is marked deleted together with **who** deleted it and when. Deletes cascade to dependent records exactly like the old DB cascades (e.g. work order → batches → steps), and the new **Admin → Trash** page lists everything deleted (item, type, user, time) with one-click restore that also brings back the records deleted along with it. Unique codes/numbers can be re-used after deletion (validation and DB unique indexes ignore trashed rows), and deleted rows never reach live-synced lists.
 - **Source container on material lots**: new `source_container_no` field (scanned identifier of the physical container/pallet/drum a delivery arrived in). Scan inputs on the admin material-lot registration form and on the inbound-inspection start screen — the value entered at receiving is carried onto the material lot the inspection creates. Shown in the traceability console (lot header, ingredient-lot table, backward-trace tree) and resolvable in the genealogy search alongside lot number / supplier LOT / serial number.
-- **Pallets**: new shippable-unit entity. Each pallet gets a unique `pallet_no` drawn from a dedicated Postgres sequence (format `PAL-000001`), and tracks `work_order_id`, `qty`, `status` (open / closed / shipped), `location` and `erp_reference`. Full admin CRUD under **Warehouses → Pallets** (`/admin/pallets`), live-synced list.
+- **Pallets**: new shippable-unit entity. Each pallet gets a unique `pallet_no` drawn from a dedicated Postgres sequence (format `PAL-000001`), and tracks `work_order_id`, `qty`, `status` (open / closed / shipped), `location` and `erp_reference`. Full admin CRUD under **Packaging → Pallets** (`/admin/pallets`), live-synced list.
 - **Pallet labels**: new `pallet` label-template type wired into the existing template/label system. Prints QR + 1D barcode (both encoding the pallet number) plus pallet no., product, quantity and location, as PDF or ZPL. A default *Standard Pallet* template (100×100 mm) is seeded.
 - **Packing-station create-pallet action**: operators can open a pallet for a work order at the scanning station; subsequent scans of that order's pieces are assigned to the open pallet (incrementing its `qty`), with a close action and one-click label print. A scan whose EAN belongs to a different work order than the open pallet is rejected.
 - **Resume open pallets across shifts**: open pallets persist with their running `qty`, so a pallet started on one shift can be continued on the next. The scanning station now shows a list of all open pallets grouped by production line (derived from each pallet's work order, filterable via `GET /packaging/pallets?line_id=`), each with a **Resume** action that makes it the active pallet so further scans keep filling it instead of opening a new one.

@@ -604,10 +604,6 @@ class ShipmentLoadingService
             if ($pallet->quality_status !== Pallet::QUALITY_PASS) {
                 return __('Pallet :code is not released by quality yet.', ['code' => $pallet->pallet_no]);
             }
-            // Physically damaged (wrap, crushed cartons): stays until restored.
-            if ($damaged = PalletConditionService::shipBlocker($pallet)) {
-                return $damaged;
-            }
             // "Ship only goods released for sale": refused at the scan, not first
             // at confirm.
             if ($unreleased = app(PalletReleaseGate::class)->shipBlocker($pallet)) {
@@ -640,9 +636,6 @@ class ShipmentLoadingService
             }
             if ($parent && $parent->quality_status !== Pallet::QUALITY_PASS) {
                 return __('Carton :code is on pallet :pallet, which is not released by quality yet.', ['code' => $carton->carton_no, 'pallet' => $parent->pallet_no]);
-            }
-            if ($parent && PalletConditionService::shipBlocker($parent) !== null) {
-                return __('Carton :code is on pallet :pallet, which is damaged. Restore the pallet to good condition before shipping.', ['code' => $carton->carton_no, 'pallet' => $parent->pallet_no]);
             }
             // A carton shipped on its own never saves its pallet, so the release
             // gate on Pallet saving would not see it.

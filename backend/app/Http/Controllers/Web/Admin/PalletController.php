@@ -5,14 +5,10 @@ namespace App\Http\Controllers\Web\Admin;
 use App\Enums\PalletStatus;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\PalletRequest;
-use App\Http\Requests\RecordPalletConditionRequest;
 use App\Models\LabelTemplate;
 use App\Models\Pallet;
-use App\Models\PalletConditionEvent;
 use App\Models\WorkOrder;
-use App\Services\Logistics\PalletConditionService;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\DB;
 use Inertia\Inertia;
 
 class PalletController extends Controller
@@ -64,12 +60,7 @@ class PalletController extends Controller
     public function update(PalletRequest $request, Pallet $pallet)
     {
         try {
-            // On the row as it is now, under a lock: the ship gates in Pallet::saving
-            // read the condition and quality status from this model, and a pallet
-            // marked damaged on the move terminal after the drawer opened must not
-            // ship on the stale copy. PalletConditionService::record takes the same lock.
-            DB::transaction(fn () => Pallet::whereKey($pallet->getKey())->lockForUpdate()->firstOrFail()
-                ->update($request->payload()));
+            $pallet->update($request->payload());
         } catch (\DomainException $e) {
             // Quality ship-gate (#106) rejected the closed → shipped transition.
             // Answer as a validation error on the field that caused it: a flash
@@ -81,16 +72,6 @@ class PalletController extends Controller
         }
 
         return $this->saved($request, redirect()->route('admin.pallets.index'), __('Pallet updated.'));
-    }
-
-    /** Mark the pallet physically damaged, or restore it to good (always with a note). */
-    public function recordCondition(RecordPalletConditionRequest $request, Pallet $pallet, PalletConditionService $service)
-    {
-        $service->record($pallet, $request->condition(), $request->validated('note'), $request->user(), PalletConditionEvent::SOURCE_MANUAL);
-
-        return redirect()->route('admin.pallets.index')->with('success', $pallet->isDamaged()
-            ? __('Pallet :no marked as damaged.', ['no' => $pallet->pallet_no])
-            : __('Pallet :no restored to good condition.', ['no' => $pallet->pallet_no]));
     }
 
     public function destroy(Pallet $pallet)

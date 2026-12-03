@@ -150,7 +150,7 @@ class SettingsConfigurationImportTest extends TestCase
     public function test_the_shipping_and_lot_switches_travel_with_the_file(): void
     {
         // A fresh install has no row for them yet: the import must still take them.
-        $keys = ['damaged_pallets_cannot_ship', 'ship_requires_release', 'batch_lot_manual_entry'];
+        $keys = ['ship_requires_release', 'batch_lot_manual_entry'];
         DB::table('system_settings')->whereIn('key', $keys)->delete();
 
         $this->actingAs($this->admin)->post(route('settings.import'), ['settings_file' => $this->file([
