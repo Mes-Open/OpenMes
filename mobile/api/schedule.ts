@@ -112,6 +112,8 @@ export interface PlannerLine {
   id: number;
   name: string;
   code: string | null;
+  /** Orders the line runs at once before the board marks an overlap. */
+  max_parallel_orders?: number;
 }
 
 export interface PlannerShift {

@@ -8066,5 +8066,10 @@
     "You cannot grant a permission you do not have.": "Nie możesz nadać uprawnienia, którego nie masz.",
     "This account has rights you do not have. Only an administrator can change it.": "To konto ma uprawnienia, których nie masz. Może je zmienić tylko administrator.",
     "You cannot change the type of your own account.": "Nie możesz zmienić typu własnego konta.",
-    "You cannot choose a workstation on a line you are not assigned to.": "Nie możesz wybrać stanowiska na linii, do której nie masz przypisania."
+    "You cannot choose a workstation on a line you are not assigned to.": "Nie możesz wybrać stanowiska na linii, do której nie masz przypisania.",
+    "Parallel work orders": "Zlecenia równolegle",
+    "How many work orders the line can run at the same time. The planner flags an overlap only when more orders than this share a moment. 1 = one order at a time.": "Ile zleceń linia może realizować jednocześnie. Planer zgłasza nakładanie dopiero, gdy w tym samym czasie jest ich więcej. 1 = jedno zlecenie naraz.",
+    "This line has :count workstations.": "Liczba stanowisk na tej linii: :count.",
+    "This time slot would put more than :count work orders on this line at the same time.": "W tym przedziale czasu na tej linii byłoby jednocześnie więcej niż :count zleceń.",
+    "Schedule it anyway, or pick a different slot.": "Zaplanuj mimo to lub wybierz inny slot."
 }

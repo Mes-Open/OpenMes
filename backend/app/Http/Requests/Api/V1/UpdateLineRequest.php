@@ -28,6 +28,8 @@ class UpdateLineRequest extends FormRequest
             'is_active' => ['sometimes', 'boolean'],
             // Share of calendar capacity planning may load (100 = all of it).
             'planning_efficiency_pct' => ['sometimes', 'required', 'numeric', 'min:1', 'max:100'],
+            // Orders the line can run at once before the planner calls an overlap a conflict.
+            'max_parallel_orders' => ['sometimes', 'required', 'integer', 'min:1', 'max:100'],
         ];
     }
 }

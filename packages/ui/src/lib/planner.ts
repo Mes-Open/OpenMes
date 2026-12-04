@@ -288,6 +288,8 @@ export function weeklyPlacements(
   shiftsPerDay: number,
   lineId: number | null = null,
   shifts: { start_time: string; end_time: string }[] = [],
+  /** Orders the line runs at once before an overlap counts as a conflict. */
+  capacity = 1,
 ): { items: WeeklyItem[]; lanes: number; N: number } {
   const dayIdx: Record<string, number> = {};
   days.forEach((d, i) => {
@@ -339,7 +341,7 @@ export function weeklyPlacements(
   const lineIds = lineId != null ? [lineId] : [...new Set(orders.flatMap(o => placementsOf(o).map(p => p.line_id)).filter((id): id is number => id != null))];
   for (const id of lineIds) {
     for (const day of days) {
-      for (const item of hourlyLanes(orders, id, day.date, shifts).items) {
+      for (const item of hourlyLanes(orders, id, day.date, shifts, capacity).items) {
         if (item.conflict) conflicts.add(`${item.wo.id}:${item.placementKey}`);
       }
     }
@@ -374,12 +376,17 @@ export function lineLoad(
   return Math.round((covered.size / total) * 100);
 }
 
-/** Greedy interval lane packing + conflict detection per line, for one day. */
+/**
+ * Greedy interval lane packing + conflict detection per line, for one day.
+ * An order is in conflict when, at some moment of its interval, more orders
+ * run on the line than its `capacity` (parallel orders; 1 = any overlap).
+ */
 export function hourlyLanes(
   orders: PlannerOrder[],
   lineId: number,
   dateStr: string,
   shifts: { start_time: string; end_time: string }[] = [],
+  capacity = 1,
 ): { items: HourlyItem[]; totalLanes: number } {
   const nextDay = parseDate(dateStr)!;
   nextDay.setDate(nextDay.getDate() + 1);
@@ -470,9 +477,14 @@ export function hourlyLanes(
     it.lane = placed;
   });
 
-  items.forEach((a) => {
-    // Placeholder width is only a drag handle, not a booked production interval.
-    a.conflict = !a.placeholder && items.some((b) => b !== a && !b.placeholder && a.start < b.end && b.start < a.end);
+  // Placeholder width is only a drag handle, not a booked production interval.
+  const booked = items.filter((it) => !it.placeholder);
+  const limit = Math.max(1, Math.floor(capacity) || 1);
+  // The running count only rises at a start, so checking each start inside
+  // an interval (its own included) finds that interval's peak. Ends are exclusive.
+  const runningAt = (t: number) => booked.filter((b) => b.start <= t && t < b.end).length;
+  booked.forEach((a) => {
+    a.conflict = booked.some((b) => b.start >= a.start && b.start < a.end && runningAt(b.start) > limit);
   });
 
   return { items, totalLanes: Math.max(1, laneEnds.length) };

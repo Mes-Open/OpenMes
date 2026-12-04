@@ -367,7 +367,7 @@ class SchedulePlannerService
             if ($conflict && ! $force) {
                 return [
                     'conflict' => true,
-                    'message' => __('This time slot overlaps another work order on the same line.'),
+                    'message' => $this->conflictMessage((int) $newPrimary),
                 ];
             }
         }
@@ -451,7 +451,7 @@ class SchedulePlannerService
                 if ($conflict && ! $force) {
                     return [
                         'conflict' => true,
-                        'message' => __('This time slot overlaps another work order on the same line.'),
+                        'message' => $this->conflictMessage((int) $workOrder->line_id),
                     ];
                 }
             }
@@ -596,13 +596,15 @@ class SchedulePlannerService
     }
 
     /**
-     * Does any other active, minute-planned order overlap the proposed window
-     * on one of the given lines? Minute windows always live on an order's
-     * primary line — extra segments are coarse and never conflict here.
+     * Would the proposed window put more orders on one of the given lines at
+     * the same moment than the line can run in parallel? A line's capacity is
+     * its `max_parallel_orders` (1 = any overlap is a conflict). Minute windows
+     * always live on an order's primary line — extra segments are coarse and
+     * never conflict here.
      */
     public function minuteConflictExists(WorkOrder $workOrder, array $lineIds, string $startAt, string $endAt): bool
     {
-        return WorkOrder::query()
+        $others = WorkOrder::query()
             ->whereIn('line_id', $lineIds)
             ->where('id', '!=', $workOrder->id)
             ->whereIn('status', WorkOrder::ACTIVE_STATUSES)
@@ -610,7 +612,67 @@ class SchedulePlannerService
             ->whereNotNull('planned_end_at')
             ->where('planned_start_at', '<', $endAt)
             ->where('planned_end_at', '>', $startAt)
-            ->exists();
+            ->get(['id', 'line_id', 'planned_start_at', 'planned_end_at'])
+            ->groupBy('line_id');
+
+        if ($others->isEmpty()) {
+            return false;
+        }
+
+        $capacities = Line::whereIn('id', $others->keys())->get(['id', 'max_parallel_orders'])->keyBy('id');
+
+        foreach ($others as $lineId => $orders) {
+            $capacity = $capacities->get($lineId)?->parallelOrderCapacity() ?? 1;
+            if ($this->peakConcurrency($orders, $startAt, $endAt) >= $capacity) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /** The conflict message for a line, naming its capacity when it runs more than one order. */
+    private function conflictMessage(int $lineId): string
+    {
+        $capacity = Line::find($lineId)?->parallelOrderCapacity() ?? 1;
+
+        return $capacity > 1
+            ? __('This time slot would put more than :count work orders on this line at the same time.', ['count' => $capacity])
+            : __('This time slot overlaps another work order on the same line.');
+    }
+
+    /**
+     * The most of the given orders running at any one moment inside the
+     * window. Ends are exclusive: an order finishing at 10:00 and another
+     * starting at 10:00 never run together.
+     *
+     * Compared as wall-clock strings, the way the query above and the stored
+     * columns treat them, so an offset on the input cannot shift the window.
+     *
+     * @param  \Illuminate\Support\Collection<int, WorkOrder>  $orders
+     */
+    private function peakConcurrency(\Illuminate\Support\Collection $orders, string $startAt, string $endAt): int
+    {
+        $wall = fn ($value) => Carbon::parse($value)->format('Y-m-d H:i:s');
+        $start = $wall($startAt);
+        $end = $wall($endAt);
+
+        $events = [];
+        foreach ($orders as $order) {
+            $events[] = [max($order->planned_start_at->format('Y-m-d H:i:s'), $start), 1];
+            $events[] = [min($order->planned_end_at->format('Y-m-d H:i:s'), $end), -1];
+        }
+        // At the same instant an end is processed before a start.
+        usort($events, fn ($a, $b) => strcmp($a[0], $b[0]) ?: $a[1] <=> $b[1]);
+
+        $running = 0;
+        $peak = 0;
+        foreach ($events as [, $delta]) {
+            $running += $delta;
+            $peak = max($peak, $running);
+        }
+
+        return $peak;
     }
 
     /**
@@ -801,7 +863,13 @@ class SchedulePlannerService
 
     private function flattenLines($lines): array
     {
-        return $lines->map(fn ($l) => ['id' => $l->id, 'name' => $l->name, 'code' => $l->code])->values()->all();
+        return $lines->map(fn ($l) => [
+            'id' => $l->id,
+            'name' => $l->name,
+            'code' => $l->code,
+            // Orders the line runs at once; the board's overlap marks honour it.
+            'max_parallel_orders' => $l->parallelOrderCapacity(),
+        ])->values()->all();
     }
 
     private function loadSettings(): array

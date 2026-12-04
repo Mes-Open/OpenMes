@@ -9,6 +9,15 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Added
 
+- **A line can run several work orders at once in the planner.** The line form has a new
+  *Parallel work orders* field (`lines.max_parallel_orders`, default 1); on edit it shows
+  how many workstations the line has. The planner marks an overlap, and asks before saving
+  one (HTTP 409), only when more orders than this share a moment on the line. Orders that
+  touch end to start never count as running together. The default of 1 keeps the old rule
+  on every existing line. The conflict dialog now shows the server's reason. The field is
+  also in the line API (`POST`/`PATCH /api/v1/lines`) and on the planner board's lines.
+  The line edit page now also loads the stored planning efficiency instead of showing 100.
+
 - **A module can set a shift for a group of lines (one plant's shifts).** A shift with a
   line still runs on that line, and one without still runs on every line. Through the
   new `shifts.coverage` filter, a module can narrow a shift with no line to a group of
