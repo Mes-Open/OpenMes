@@ -480,11 +480,24 @@ export function hourlyLanes(
   // Placeholder width is only a drag handle, not a booked production interval.
   const booked = items.filter((it) => !it.placeholder);
   const limit = Math.max(1, Math.floor(capacity) || 1);
-  // The running count only rises at a start, so checking each start inside
-  // an interval (its own included) finds that interval's peak. Ends are exclusive.
-  const runningAt = (t: number) => booked.filter((b) => b.start <= t && t < b.end).length;
+  // One sweep over starts and ends finds the stretches where more orders run
+  // than the line can take. Ends are exclusive: at the same minute an end is
+  // counted before a start, so back-to-back orders never run together.
+  const events = booked.flatMap((b) => [[b.start, 1], [b.end, -1]] as [number, number][])
+    .sort((x, y) => x[0] - y[0] || x[1] - y[1]);
+  const overloaded: [number, number][] = [];
+  let running = 0;
+  let from: number | null = null;
+  for (const [t, delta] of events) {
+    running += delta;
+    if (running > limit && from === null) from = t;
+    else if (running <= limit && from !== null) {
+      if (t > from) overloaded.push([from, t]);
+      from = null;
+    }
+  }
   booked.forEach((a) => {
-    a.conflict = booked.some((b) => b.start >= a.start && b.start < a.end && runningAt(b.start) > limit);
+    a.conflict = overloaded.some(([s, e]) => s < a.end && a.start < e);
   });
 
   return { items, totalLanes: Math.max(1, laneEnds.length) };

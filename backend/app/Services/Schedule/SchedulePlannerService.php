@@ -357,8 +357,8 @@ class SchedulePlannerService
         }
 
         // Conflict detection: if the resulting interval has both endpoints and a line is
-        // assigned, refuse the update when another active WO on the same line
-        // overlaps the proposed window — unless the caller explicitly forces.
+        // assigned, refuse the update when it would run more active WOs on the line
+        // at once than its max_parallel_orders — unless the caller explicitly forces.
         // The minute plan lives on the primary placement only; extra segments
         // are coarse (day + shift) and never carry a minute window.
         if ($start && $end && $newPrimary !== null) {
@@ -619,7 +619,9 @@ class SchedulePlannerService
             return false;
         }
 
-        $capacities = Line::whereIn('id', $others->keys())->get(['id', 'max_parallel_orders'])->keyBy('id');
+        // Lock the lines being counted: two planners dropping orders into the
+        // same window would otherwise both see room and both save.
+        $capacities = Line::whereIn('id', $others->keys())->lockForUpdate()->get(['id', 'max_parallel_orders'])->keyBy('id');
 
         foreach ($others as $lineId => $orders) {
             $capacity = $capacities->get($lineId)?->parallelOrderCapacity() ?? 1;
