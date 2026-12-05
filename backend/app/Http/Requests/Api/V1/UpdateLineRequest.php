@@ -12,6 +12,15 @@ class UpdateLineRequest extends FormRequest
         return true;
     }
 
+    protected function prepareForValidation(): void
+    {
+        // A cleared parallel-orders field means one order at a time, as on create
+        // and in the web form. An omitted field leaves the line unchanged.
+        if ($this->exists('max_parallel_orders') && blank($this->input('max_parallel_orders'))) {
+            $this->merge(['max_parallel_orders' => 1]);
+        }
+    }
+
     public function rules(): array
     {
         $lineId = $this->route('line')?->id;

@@ -40,6 +40,16 @@ describe('hourly overlap marks honour the line limit', () => {
         expect(flagged(hourlyLanes(orders, 1, day, [], undefined).items)).toEqual([1, 2]);
     });
 
+    it('counts an order with two pieces on the line once', () => {
+        // Order 1 has its minute plan 08–12 and an extra shift piece 06–14 on
+        // the same line; with order 2 that is two orders, not three pieces.
+        const shifts = [{ start_time: '06:00:00', end_time: '14:00:00' }];
+        const piece = { id: 9, line_id: 1, due_date: day, shift_number: 1, end_date: day, end_shift_number: 1 };
+        const orders = [at(1, '08:00', '12:00', { placements: [piece] }), at(2, '09:00', '11:00')];
+        expect(flagged(hourlyLanes(orders, 1, day, shifts, 2).items)).toEqual([]);
+        expect(flagged(hourlyLanes(orders, 1, day, shifts, 1).items)).toEqual([1, 1, 2]);
+    });
+
     it('still ignores start-only placeholders', () => {
         const stub = at(3, '09:00', '10:00', { planned_end_at: null });
         expect(flagged(hourlyLanes([at(1, '08:00', '10:00'), at(2, '09:00', '11:00'), stub], 1, day, [], 2).items)).toEqual([]);

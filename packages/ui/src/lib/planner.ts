@@ -482,14 +482,22 @@ export function hourlyLanes(
   const limit = Math.max(1, Math.floor(capacity) || 1);
   // One sweep over starts and ends finds the stretches where more orders run
   // than the line can take. Ends are exclusive: at the same minute an end is
-  // counted before a start, so back-to-back orders never run together.
-  const events = booked.flatMap((b) => [[b.start, 1], [b.end, -1]] as [number, number][])
-    .sort((x, y) => x[0] - y[0] || x[1] - y[1]);
+  // counted before a start, so back-to-back orders never run together. An
+  // order with several pieces on this line counts once while any of them runs,
+  // as the server counts distinct orders.
+  const events = booked.flatMap((b) => {
+    const id = b.wo?.id ?? b.placementKey;
+    return [[b.start, 1, id], [b.end, -1, id]] as [number, number, unknown][];
+  }).sort((x, y) => x[0] - y[0] || x[1] - y[1]);
   const overloaded: [number, number][] = [];
+  const pieces = new Map<unknown, number>();
   let running = 0;
   let from: number | null = null;
-  for (const [t, delta] of events) {
-    running += delta;
+  for (const [t, delta, id] of events) {
+    const before = pieces.get(id) ?? 0;
+    pieces.set(id, before + delta);
+    if (before === 0 && delta > 0) running += 1;
+    else if (before === 1 && delta < 0) running -= 1;
     if (running > limit && from === null) from = t;
     else if (running <= limit && from !== null) {
       if (t > from) overloaded.push([from, t]);

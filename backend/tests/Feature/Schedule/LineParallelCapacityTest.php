@@ -278,4 +278,33 @@ class LineParallelCapacityTest extends TestCase
             ->assertJsonValidationErrors('max_parallel_orders');
         $this->assertSame(6, $line->fresh()->max_parallel_orders);
     }
+
+    public function test_api_clearing_the_limit_means_one_order_at_a_time(): void
+    {
+        $line = Line::factory()->create(['max_parallel_orders' => 5]);
+        $token = $this->admin->createToken('test')->plainTextToken;
+
+        foreach ([null, ''] as $blank) {
+            Line::whereKey($line->id)->update(['max_parallel_orders' => 5]);
+            $this->withHeader('Authorization', "Bearer {$token}")
+                ->patchJson("/api/v1/lines/{$line->id}", ['max_parallel_orders' => $blank])
+                ->assertOk();
+            $this->assertSame(1, $line->fresh()->max_parallel_orders);
+        }
+
+        // Leaving the field out of the request keeps the line's limit.
+        Line::whereKey($line->id)->update(['max_parallel_orders' => 5]);
+        $this->withHeader('Authorization', "Bearer {$token}")
+            ->patchJson("/api/v1/lines/{$line->id}", ['name' => 'Renamed'])
+            ->assertOk();
+        $this->assertSame(5, $line->fresh()->max_parallel_orders);
+    }
+
+    public function test_the_first_order_on_an_empty_line_never_conflicts(): void
+    {
+        // The target line is locked even when nothing else runs on it.
+        $line = Line::factory()->create(['is_active' => true]);
+
+        $this->place($this->order($line), $line, '09:00', '11:00')->assertOk();
+    }
 }

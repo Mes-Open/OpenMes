@@ -360,11 +360,12 @@ class SchedulePlannerService
         // assigned, refuse the update when it would run more active WOs on the line
         // at once than its max_parallel_orders — unless the caller explicitly forces.
         // The minute plan lives on the primary placement only; extra segments
-        // are coarse (day + shift) and never carry a minute window.
-        if ($start && $end && $newPrimary !== null) {
-            $conflict = $this->minuteConflictExists($workOrder, [(int) $newPrimary], $start, $end);
-
-            if ($conflict && ! $force) {
+        // are coarse (day + shift) and never carry a minute window. A forced
+        // save skips the check, and with it the line lock: applying a whole
+        // simulation forces every order in one transaction, and holding each
+        // line there would deadlock against a planner dragging on the board.
+        if (! $force && $start && $end && $newPrimary !== null) {
+            if ($this->minuteConflictExists($workOrder, [(int) $newPrimary], $start, $end)) {
                 return [
                     'conflict' => true,
                     'message' => $this->conflictMessage((int) $newPrimary),
@@ -440,15 +441,14 @@ class SchedulePlannerService
 
         if (! empty($input['planned_start_at']) && ! empty($input['planned_end_at'])) {
             // Minute windows live on the primary placement only.
-            if ($workOrder->line_id) {
-                $conflict = $this->minuteConflictExists(
+            // A forced resize skips the check and its line lock, as in updateOrderLocked().
+            if ($workOrder->line_id && ! $force) {
+                if ($this->minuteConflictExists(
                     $workOrder,
                     [$workOrder->line_id],
                     $input['planned_start_at'],
                     $input['planned_end_at'],
-                );
-
-                if ($conflict && ! $force) {
+                )) {
                     return [
                         'conflict' => true,
                         'message' => $this->conflictMessage((int) $workOrder->line_id),
@@ -604,6 +604,17 @@ class SchedulePlannerService
      */
     public function minuteConflictExists(WorkOrder $workOrder, array $lineIds, string $startAt, string $endAt): bool
     {
+        // Lock the target lines before reading what runs on them: two planners
+        // dropping orders into the same window would otherwise both read the
+        // same orders, both see room and both save. The second one now waits
+        // here and then reads the first one's order.
+        // NO KEY UPDATE on Postgres: it serialises these checks just the same but
+        // does not block foreign-key checks (a placement or order row pointing at
+        // the line), which a plain FOR UPDATE would, inviting deadlocks.
+        $lines = Line::whereIn('id', $lineIds);
+        $lines = DB::connection()->getDriverName() === 'pgsql' ? $lines->lock('for no key update') : $lines->lockForUpdate();
+        $capacities = $lines->get(['id', 'max_parallel_orders'])->keyBy('id');
+
         $others = WorkOrder::query()
             ->whereIn('line_id', $lineIds)
             ->where('id', '!=', $workOrder->id)
@@ -618,10 +629,6 @@ class SchedulePlannerService
         if ($others->isEmpty()) {
             return false;
         }
-
-        // Lock the lines being counted: two planners dropping orders into the
-        // same window would otherwise both see room and both save.
-        $capacities = Line::whereIn('id', $others->keys())->lockForUpdate()->get(['id', 'max_parallel_orders'])->keyBy('id');
 
         foreach ($others as $lineId => $orders) {
             $capacity = $capacities->get($lineId)?->parallelOrderCapacity() ?? 1;
