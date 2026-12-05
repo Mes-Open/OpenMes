@@ -18,7 +18,8 @@ use Illuminate\Http\Request;
  * stay undoable) exactly like browser edits.
  *
  * Conflict semantics match the web planner: 409 with {conflict: true} when
- * another active WO on the same line overlaps, unless `force_conflict=1`.
+ * the window would run more active WOs on the line at once than its
+ * `max_parallel_orders` (1 = any overlap), unless `force_conflict=1`.
  */
 class ScheduleController extends Controller
 {

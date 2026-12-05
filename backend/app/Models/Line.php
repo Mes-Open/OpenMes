@@ -31,6 +31,7 @@ class Line extends Model
         'view_template_id',
         'default_operator_view',
         'planning_efficiency_pct',
+        'max_parallel_orders',
     ];
 
     protected function casts(): array
@@ -38,6 +39,7 @@ class Line extends Model
         return [
             'is_active' => 'boolean',
             'planning_efficiency_pct' => 'float',
+            'max_parallel_orders' => 'integer',
         ];
     }
 
@@ -52,6 +54,15 @@ class Line extends Model
         $pct = (float) ($this->planning_efficiency_pct ?? 100);
 
         return $pct > 0 && $pct <= 100 ? $pct / 100 : 1.0;
+    }
+
+    /**
+     * How many work orders the planner lets this line run at the same time
+     * before it calls an overlap a conflict. Never less than one.
+     */
+    public function parallelOrderCapacity(): int
+    {
+        return max(1, (int) ($this->max_parallel_orders ?? 1));
     }
 
     /** The stock location this line's consumption comes off. */

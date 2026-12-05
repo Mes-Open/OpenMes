@@ -34,6 +34,11 @@ class UpdateLineRequest extends FormRequest
         if ($this->exists('planning_efficiency_pct') && blank($this->input('planning_efficiency_pct'))) {
             $this->merge(['planning_efficiency_pct' => 100]);
         }
+
+        // A cleared parallel-orders field means one order at a time.
+        if ($this->exists('max_parallel_orders') && blank($this->input('max_parallel_orders'))) {
+            $this->merge(['max_parallel_orders' => 1]);
+        }
     }
 
     public function rules(): array
@@ -50,6 +55,8 @@ class UpdateLineRequest extends FormRequest
             'is_active' => ['boolean'],
             // Share of calendar capacity planning may load (100 = all of it).
             'planning_efficiency_pct' => ['nullable', 'numeric', 'min:1', 'max:100'],
+            // Orders the line can run at once before the planner calls an overlap a conflict.
+            'max_parallel_orders' => ['nullable', 'integer', 'min:1', 'max:100'],
         ], $this->customFieldRules()));
     }
 

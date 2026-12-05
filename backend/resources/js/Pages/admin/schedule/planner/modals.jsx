@@ -351,14 +351,16 @@ export function NewOrderModal({ ctx, onClose }) {
     );
 }
 
-export function ConflictDialog({ onCancel, onConfirm }) {
+// `message` is the server's reason (it names the line's parallel-order limit);
+// the generic sentence stands in when the response carried none.
+export function ConflictDialog({ message, onCancel, onConfirm }) {
     return (
         <Backdrop onClose={onCancel}>
             <div style={{ width: 400, maxWidth: '92vw', background: 'var(--om-card)', border: '1px solid var(--om-line)', borderRadius: 14, boxShadow: '0 34px 80px -22px rgba(0,0,0,.5)', overflow: 'hidden' }}>
                 <div style={{ height: 3, background: 'var(--om-blocked)' }} />
                 <div style={{ padding: '20px 22px' }}>
                     <div style={{ fontSize: 15, fontWeight: 600, color: 'var(--om-ink)', marginBottom: 6 }}>{__('Scheduling conflict')}</div>
-                    <div style={{ fontSize: 13, color: 'var(--om-muted)', lineHeight: 1.5 }}>{__('This slot overlaps another active order on the same line. Schedule it anyway, or pick a different slot.')}</div>
+                    <div style={{ fontSize: 13, color: 'var(--om-muted)', lineHeight: 1.5 }}>{message ? `${message} ${__('Schedule it anyway, or pick a different slot.')}` : __('This slot overlaps another active order on the same line. Schedule it anyway, or pick a different slot.')}</div>
                     <div className="flex gap-2.5 mt-4">
                         <button onClick={onCancel} className="flex-1" style={{ fontSize: 13, fontWeight: 600, color: 'var(--om-muted)', background: 'var(--om-chip)', borderRadius: 9, padding: 11 }}>{__('Cancel')}</button>
                         <button onClick={onConfirm} className="flex-1" style={{ fontSize: 13, fontWeight: 600, color: '#fff', background: 'var(--om-blocked)', borderRadius: 9, padding: 11 }}>{__('Schedule anyway')}</button>

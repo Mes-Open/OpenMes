@@ -8066,5 +8066,10 @@
     "You cannot grant a permission you do not have.": "You cannot grant a permission you do not have.",
     "This account has rights you do not have. Only an administrator can change it.": "This account has rights you do not have. Only an administrator can change it.",
     "You cannot change the type of your own account.": "You cannot change the type of your own account.",
-    "You cannot choose a workstation on a line you are not assigned to.": "You cannot choose a workstation on a line you are not assigned to."
+    "You cannot choose a workstation on a line you are not assigned to.": "You cannot choose a workstation on a line you are not assigned to.",
+    "Parallel work orders": "Parallel work orders",
+    "How many work orders the line can run at the same time. The planner flags an overlap only when more orders than this share a moment. 1 = one order at a time.": "How many work orders the line can run at the same time. The planner flags an overlap only when more orders than this share a moment. 1 = one order at a time.",
+    "This line has :count workstations.": "This line has :count workstations.",
+    "This time slot would put more than :count work orders on this line at the same time.": "This time slot would put more than :count work orders on this line at the same time.",
+    "Schedule it anyway, or pick a different slot.": "Schedule it anyway, or pick a different slot."
 }
