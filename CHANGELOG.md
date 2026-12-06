@@ -598,24 +598,6 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
   browser's local time. East of UTC a panel that had just reported in showed as
   *Inactive*, "1 hour ago", until its next heartbeat. Relative times now read these
   values as UTC and use each language's plural forms ("5 godzin temu", not "5 hours temu").
-- **The workstation quantity entry no longer closes an order past its process steps.**
-  In whole-batch flow, entering a produced quantity (or a shift entry) that reached the
-  plan, or moving the order to a done board column, set the order `DONE` even with a
-  batch still running or pending, unfinished steps and checklists, or an open blocking
-  issue. For an order routed through process steps this is now refused with a message
-  naming the unfinished batches (422 as JSON); a machine count reaching the plan is
-  recorded but leaves the order open. In cumulative tracking a routed order that never
-  got a batch still closes from the quantity;
-  quantities below the plan are still recorded, and orders without process steps close
-  from the quantity as before. The quantity validation moved to Form Requests.
-- **An order can no longer be completed by hand with batches still open.** The supervisor
-  and admin "Complete" actions, the status field of both edit forms,
-  `POST /api/v1/work-orders/{id}/complete` and a machine `set_work_order_status` message
-  set the order `DONE` while batches were still pending or running. They now refuse with
-  a message naming how many batches are not done (422 for the API); cancelled batches
-  don't count, and orders without batches close as before. Every one of these paths now
-  stamps `completed_at` and checks the order's status on the locked row. The
-  produced-quantity validation moved to a Form Request.
 - **A finished step's checklist and outputs can no longer be changed.** On the operator
   page a checklist tick could still be removed or added, and a recorded output value
   overwritten, after the step was done (or skipped) — the overwrite replaced the value the

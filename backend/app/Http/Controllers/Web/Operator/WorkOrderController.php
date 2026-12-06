@@ -3,7 +3,6 @@
 namespace App\Http\Controllers\Web\Operator;
 
 use App\Http\Controllers\Controller;
-use App\Http\Requests\Operator\UpdateLineStatusRequest;
 use App\Models\Batch;
 use App\Models\BatchStep;
 use App\Models\IssueType;
@@ -169,7 +168,7 @@ class WorkOrderController extends Controller
     /**
      * Update the line status (kanban status) of a work order.
      */
-    public function updateLineStatus(UpdateLineStatusRequest $request, WorkOrder $workOrder)
+    public function updateLineStatus(Request $request, WorkOrder $workOrder)
     {
         return \Illuminate\Support\Facades\DB::transaction(function () use ($request, $workOrder) {
             $current = WorkOrder::whereKey($workOrder->id)->lockForUpdate()->firstOrFail();
@@ -178,7 +177,7 @@ class WorkOrderController extends Controller
         });
     }
 
-    private function updateLineStatusLocked(UpdateLineStatusRequest $request, WorkOrder $workOrder)
+    private function updateLineStatusLocked(Request $request, WorkOrder $workOrder)
     {
         $workOrder->assertProductionAvailable();
         $lineId = $request->session()->get('selected_line_id');
@@ -187,7 +186,10 @@ class WorkOrderController extends Controller
             return back()->with('error', __('This work order does not belong to the selected line.'));
         }
 
-        $validated = $request->validated();
+        $validated = $request->validate([
+            'line_status_id' => 'nullable|exists:line_statuses,id',
+            'produced_qty' => 'nullable|numeric|min:0',
+        ]);
 
         $updates = ['line_status_id' => $validated['line_status_id']];
 
@@ -201,11 +203,6 @@ class WorkOrderController extends Controller
                 if ($newStatus && $newStatus->is_done_status) {
                     if ($workOrder->usesStepLedger()) {
                         return back()->with('error', __('Record production on the work order steps.'));
-                    }
-                    // Whole-batch flow: a done column must not skip unfinished
-                    // process steps, checklists or an open block either.
-                    if ($blocker = $workOrder->processCompletionBlocker()) {
-                        return back()->with('error', $blocker);
                     }
                     $updates['status'] = WorkOrder::STATUS_DONE;
                     $updates['completed_at'] = now();

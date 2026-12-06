@@ -3,7 +3,6 @@
 namespace App\Http\Controllers\Web\Operator;
 
 use App\Http\Controllers\Controller;
-use App\Http\Requests\Operator\RecordWorkOrderQuantityRequest;
 use App\Http\Requests\SetWorkstationStateRequest;
 use App\Models\Batch;
 use App\Models\IssueType;
@@ -346,7 +345,7 @@ class WorkstationController extends Controller
      * Add produced quantity to a work order.
      * Auto-starts if PENDING/ACCEPTED, auto-completes if produced >= planned.
      */
-    public function complete(RecordWorkOrderQuantityRequest $request, WorkOrder $workOrder)
+    public function complete(Request $request, WorkOrder $workOrder)
     {
         return \Illuminate\Support\Facades\DB::transaction(function () use ($request, $workOrder) {
             $current = WorkOrder::whereKey($workOrder->id)->lockForUpdate()->firstOrFail();
@@ -355,7 +354,7 @@ class WorkstationController extends Controller
         });
     }
 
-    private function completeLocked(RecordWorkOrderQuantityRequest $request, WorkOrder $workOrder)
+    private function completeLocked(Request $request, WorkOrder $workOrder)
     {
         $workOrder->assertProductionAvailable();
 
@@ -381,7 +380,9 @@ class WorkstationController extends Controller
             return back()->with('error', __('This work order is machine-counted; quantities are recorded automatically from the machine.'));
         }
 
-        $validated = $request->validated();
+        $validated = $request->validate([
+            'produced_qty' => 'required|numeric|min:1',
+        ]);
 
         $addedQty = (float) $validated['produced_qty'];
         $newProduced = (float) $workOrder->produced_qty + $addedQty;
@@ -398,12 +399,8 @@ class WorkstationController extends Controller
             $updates['status'] = WorkOrder::STATUS_IN_PROGRESS;
         }
 
-        // Auto-complete if produced >= planned — unless the order is routed
-        // through process steps that are not finished yet.
+        // Auto-complete if produced >= planned
         if ($newProduced >= $planned) {
-            if ($refused = $this->refuseIncompleteCompletion($workOrder, 'produced_qty')) {
-                return $refused;
-            }
             $updates['status'] = WorkOrder::STATUS_DONE;
             $updates['completed_at'] = now();
         }
@@ -483,14 +480,6 @@ class WorkstationController extends Controller
             return back()->with('error', \App\Support\ProductionRules::exceedsPlanMessage((float) $workOrder->planned_qty - $produced));
         }
 
-        // Checked before the shift row is written, so a refused entry leaves
-        // nothing behind.
-        if ($produced + $qty >= (float) $workOrder->planned_qty) {
-            if ($refused = $this->refuseIncompleteCompletion($workOrder, 'quantity')) {
-                return $refused;
-            }
-        }
-
         // Find or create shift entry for today, then add quantity
         $entry = WorkOrderShiftEntry::firstOrCreate(
             [
@@ -531,24 +520,5 @@ class WorkstationController extends Controller
         $remaining = max(0, $planned - $totalProduced);
 
         return back()->with('success', __(':order [:shift]: +:qty (remaining: :remaining)', ['order' => $workOrder->order_no, 'shift' => $shift->code, 'qty' => $qty, 'remaining' => $remaining]));
-    }
-
-    /**
-     * Whole-batch flow: a quantity that reaches the plan closes the order, which
-     * must not skip unfinished process steps, checklists or an open block.
-     * As JSON a 422; on the web back with the field error and an error flash,
-     * so the workstation (whose quantity modal is already closed) shows a toast.
-     */
-    private function refuseIncompleteCompletion(WorkOrder $workOrder, string $field): ?\Illuminate\Http\RedirectResponse
-    {
-        $message = $workOrder->processCompletionBlocker();
-        if (! $message) {
-            return null;
-        }
-        if (request()->expectsJson()) {
-            throw \Illuminate\Validation\ValidationException::withMessages([$field => $message]);
-        }
-
-        return back()->withErrors([$field => $message])->with('error', $message);
     }
 }

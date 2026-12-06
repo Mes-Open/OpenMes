@@ -6904,7 +6904,6 @@
             "no-role": "deny"
         },
         "POST admin/work-orders/{workOrder}/complete": {
-            "payload": true,
             "guest": "login",
             "Admin": "allow",
             "Supervisor": "allow",
@@ -8666,7 +8665,6 @@
             "no-role": "deny"
         },
         "POST operator/workstation/{workOrder}/complete": {
-            "payload": true,
             "guest": "login",
             "Admin": "allow",
             "Supervisor": "allow",
@@ -9228,7 +9226,6 @@
             "no-role": "deny"
         },
         "POST supervisor/work-orders/{workOrder}/complete": {
-            "payload": true,
             "guest": "login",
             "Admin": "allow",
             "Supervisor": "allow",

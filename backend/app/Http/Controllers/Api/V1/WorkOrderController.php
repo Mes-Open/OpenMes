@@ -202,15 +202,10 @@ class WorkOrderController extends Controller
     public function complete(WorkOrder $workOrder): JsonResponse
     {
         return $this->transition($workOrder, WorkOrder::STATUS_DONE, [WorkOrder::STATUS_IN_PROGRESS],
-            'Only IN_PROGRESS work orders can be completed.',
-            fn (WorkOrder $current) => $current->openBatchesCompletionBlocker());
+            'Only IN_PROGRESS work orders can be completed.');
     }
 
-    /**
-     * @param  (callable(WorkOrder): ?string)|null  $guard  a domain refusal checked
-     *                                                      on the locked row (422)
-     */
-    private function transition(WorkOrder $workOrder, string $target, array $allowedFrom, string $errorMessage, ?callable $guard = null): JsonResponse
+    private function transition(WorkOrder $workOrder, string $target, array $allowedFrom, string $errorMessage): JsonResponse
     {
         $this->authorize('update', $workOrder);
 
@@ -218,26 +213,9 @@ class WorkOrderController extends Controller
             return response()->json(['message' => $errorMessage], 422);
         }
 
-        $refusal = \Illuminate\Support\Facades\DB::transaction(function () use ($workOrder, $target, $allowedFrom, $errorMessage, $guard) {
-            $current = WorkOrder::whereKey($workOrder->id)->lockForUpdate()->firstOrFail();
-
-            // Again on the locked row: the route model may be stale by now.
-            if (! in_array($current->status, $allowedFrom, true)) {
-                return $errorMessage;
-            }
-
-            if ($guard && ($message = $guard($current))) {
-                return $message;
-            }
-
-            $current->update(['status' => $target]);
-
-            return null;
+        \Illuminate\Support\Facades\DB::transaction(function () use ($workOrder, $target) {
+            WorkOrder::whereKey($workOrder->id)->lockForUpdate()->firstOrFail()->update(['status' => $target]);
         });
-
-        if ($refusal !== null) {
-            return response()->json(['message' => $refusal], 422);
-        }
 
         return response()->json([
             'message' => "Work order status set to {$target}",
