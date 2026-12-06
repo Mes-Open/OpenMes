@@ -389,10 +389,6 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Fixed
 
-- **A refused workstation quantity says why.** A quantity that would close an order with
-  unfinished process steps was refused without a word on the workstation screen; it now
-  shows the reason as an error toast.
-
 - **Step outputs follow the order's instructions.** A typed output value is checked against
   the type and options the order was released with, not the template as edited since, so
   an edited select no longer blocks orders already running.
