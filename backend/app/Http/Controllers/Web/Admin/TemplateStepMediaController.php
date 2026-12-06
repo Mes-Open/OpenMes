@@ -77,7 +77,7 @@ class TemplateStepMediaController extends Controller
             'uploaded_by_id' => $request->user()->id,
         ]);
 
-        return back()->with('success', 'Media uploaded.');
+        return back()->with('success', __('Media uploaded.'));
     }
 
     public function destroy(
@@ -89,7 +89,7 @@ class TemplateStepMediaController extends Controller
 
         $media->delete(); // model event removes the file from disk
 
-        return back()->with('success', 'Media deleted.');
+        return back()->with('success', __('Media deleted.'));
     }
 
     /**

@@ -7827,7 +7827,6 @@
     "PIN confirmation does not match.": "PIN confirmation does not match.",
     "PIN must be exactly 6 digits.": "PIN must be exactly 6 digits.",
     "Checklist and outputs can only be recorded while the step is in progress.": "Checklist and outputs can only be recorded while the step is in progress.",
-    ":in_progress order(s) in progress keep the previous version; :not_started not-started order(s) will take this change.": ":in_progress order(s) in progress keep the previous version; :not_started not-started order(s) will take this change.",
     "Edits to steps, checklists, outputs, media and the BOM reach orders that have not started yet: each gets a new configuration version and its batch steps are rebuilt. Orders already in progress keep what they were released with. For a controlled change to a running order, use its change request.": "Edits to steps, checklists, outputs, media and the BOM reach orders that have not started yet: each gets a new configuration version and its batch steps are rebuilt. Orders already in progress keep what they were released with. For a controlled change to a running order, use its change request.",
     "The process of this order was updated. Reload the page.": "The process of this order was updated. Reload the page.",
     ":count order(s) use this template only as an additional BOM and are not updated.": ":count order(s) use this template only as an additional BOM and are not updated.",
@@ -8208,5 +8207,12 @@
     "You cannot grant a permission you do not have.": "You cannot grant a permission you do not have.",
     "This account has rights you do not have. Only an administrator can change it.": "This account has rights you do not have. Only an administrator can change it.",
     "You cannot change the type of your own account.": "You cannot change the type of your own account.",
-    "You cannot choose a workstation on a line you are not assigned to.": "You cannot choose a workstation on a line you are not assigned to."
+    "You cannot choose a workstation on a line you are not assigned to.": "You cannot choose a workstation on a line you are not assigned to.",
+    "Checklist item added.": "Checklist item added.",
+    "Checklist item removed.": "Checklist item removed.",
+    "Media uploaded.": "Media uploaded.",
+    "Media deleted.": "Media deleted.",
+    ":count step|:count steps": ":count step|:count steps",
+    ":count order in progress keeps the previous version|:count orders in progress keep the previous version": ":count order in progress keeps the previous version|:count orders in progress keep the previous version",
+    ":count not-started order will take this change.|:count not-started orders will take this change.": ":count not-started order will take this change.|:count not-started orders will take this change."
 }

@@ -598,6 +598,13 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
   browser's local time. East of UTC a panel that had just reported in showed as
   *Inactive*, "1 hour ago", until its next heartbeat. Relative times now read these
   values as UTC and use each language's plural forms ("5 godzin temu", not "5 hours temu").
+- **The process template page speaks Polish throughout.** Adding or removing a checklist
+  item and uploading or deleting step media confirmed in English, and the step buttons
+  (edit, move, delete) and segment/workstation pickers were announced in English to
+  screen readers. The delete-step dialog now lists its two material choices one under the
+  other, so a long option no longer wraps out of line with its radio button. Counts use
+  the language's plural forms: "2 zlecenia w toku zachowują…", "4 kroki", not "2 zleceń…"
+  and "4 kroków".
 - **A finished step's checklist and outputs can no longer be changed.** On the operator
   page a checklist tick could still be removed or added, and a recorded output value
   overwritten, after the step was done (or skipped) — the overwrite replaced the value the

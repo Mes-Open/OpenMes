@@ -4,7 +4,7 @@ import { Button, ConfirmDialog, IconButton, StatusPill } from '@openmes/ui';
 import AppLayout from '../../../layouts/AppLayout';
 import CreateTemplateDrawer from './CreateDrawer';
 import Tooltip from '../../../components/Tooltip';
-import { __ } from '../../../lib/i18n';
+import { __, transChoice } from '../../../lib/i18n';
 
 export default function ProcessTemplatesIndex({ initiallyCreating = false }) {
     const { productType, templates = [], nextVersion } = usePage().props;
@@ -98,7 +98,7 @@ export default function ProcessTemplatesIndex({ initiallyCreating = false }) {
                                                 <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                                                     <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2" />
                                                 </svg>
-                                                {__(':count steps', { count: template.steps_count })}
+                                                {transChoice(':count step|:count steps', template.steps_count)}
                                             </span>
                                             <span>{__('Created:')} {template.created_at}</span>
                                         </div>

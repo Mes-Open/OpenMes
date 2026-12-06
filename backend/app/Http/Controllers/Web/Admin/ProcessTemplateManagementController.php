@@ -331,13 +331,13 @@ class ProcessTemplateManagementController extends Controller
         // Check if template has steps
         if ($processTemplate->steps()->count() > 0) {
             return redirect()->route('admin.product-types.process-templates.index', $productType)
-                ->with('error', 'Cannot delete process template with existing steps. Deactivate it instead.');
+                ->with('error', __('Cannot delete process template with existing steps. Deactivate it instead.'));
         }
 
         $processTemplate->delete();
 
         return redirect()->route('admin.product-types.process-templates.index', $productType)
-            ->with('success', 'Process template deleted successfully.');
+            ->with('success', __('Process template deleted successfully.'));
     }
 
     /**
@@ -352,10 +352,10 @@ class ProcessTemplateManagementController extends Controller
 
         $processTemplate->update(['is_active' => ! $processTemplate->is_active]);
 
-        $status = $processTemplate->is_active ? 'activated' : 'deactivated';
-
         return redirect()->route('admin.product-types.process-templates.index', $productType)
-            ->with('success', "Process template {$status} successfully.");
+            ->with('success', $processTemplate->is_active
+                ? __('Process template activated successfully.')
+                : __('Process template deactivated successfully.'));
     }
 
     /**
@@ -378,7 +378,7 @@ class ProcessTemplateManagementController extends Controller
         $step = TemplateStep::create($validated);
 
         return redirect()->route('admin.product-types.process-templates.show', [$productType, $processTemplate])
-            ->with('success', 'Step added successfully.');
+            ->with('success', __('Step added successfully.'));
     }
 
     /**
@@ -395,7 +395,7 @@ class ProcessTemplateManagementController extends Controller
         $step->update($this->stepPayload($request));
 
         return redirect()->route('admin.product-types.process-templates.show', [$productType, $processTemplate])
-            ->with('success', 'Step updated successfully.');
+            ->with('success', __('Step updated successfully.'));
     }
 
     /**
@@ -456,7 +456,7 @@ class ProcessTemplateManagementController extends Controller
         });
 
         return redirect()->route('admin.product-types.process-templates.show', [$productType, $processTemplate])
-            ->with('success', 'Step deleted successfully.');
+            ->with('success', __('Step deleted successfully.'));
     }
 
     /**
@@ -517,7 +517,7 @@ class ProcessTemplateManagementController extends Controller
 
         if ($step->step_number <= 1) {
             return redirect()->route('admin.product-types.process-templates.show', [$productType, $processTemplate])
-                ->with('error', 'Step is already first.');
+                ->with('error', __('Step is already first.'));
         }
 
         // Swap with previous step
@@ -538,7 +538,7 @@ class ProcessTemplateManagementController extends Controller
         }
 
         return redirect()->route('admin.product-types.process-templates.show', [$productType, $processTemplate])
-            ->with('success', 'Step moved up successfully.');
+            ->with('success', __('Step moved up successfully.'));
     }
 
     /**
@@ -554,7 +554,7 @@ class ProcessTemplateManagementController extends Controller
         $maxStepNumber = $processTemplate->steps()->max('step_number');
         if ($step->step_number >= $maxStepNumber) {
             return redirect()->route('admin.product-types.process-templates.show', [$productType, $processTemplate])
-                ->with('error', 'Step is already last.');
+                ->with('error', __('Step is already last.'));
         }
 
         // Swap with next step
@@ -575,6 +575,6 @@ class ProcessTemplateManagementController extends Controller
         }
 
         return redirect()->route('admin.product-types.process-templates.show', [$productType, $processTemplate])
-            ->with('success', 'Step moved down successfully.');
+            ->with('success', __('Step moved down successfully.'));
     }
 }
