@@ -1,5 +1,6 @@
 import { router, usePage } from '@inertiajs/react';
 import { __ } from '../lib/i18n';
+import { useViewAsSync } from '../lib/viewAsSync';
 
 /**
  * The administrator's view switcher: a slim strip on top of every screen that
@@ -13,6 +14,11 @@ import { __ } from '../lib/i18n';
  * While another role's view is on, the strip changes colour and says so plainly
  * — that sentence is the point: nobody should mistake the preview for having
  * fewer rights, or a missing button for a missing permission.
+ *
+ * A page restored by Back / Forward, or left open in another tab, can carry a
+ * view the session no longer has; useViewAsSync reloads the view props then.
+ * A click always asks the server, even on the highlighted view, so a stale bar
+ * can never leave the administrator stuck in a view.
  */
 const VIEWS = [
     { key: 'admin', label: 'Administrator' },
@@ -22,13 +28,12 @@ const VIEWS = [
 
 export default function ViewAsBar() {
     const { viewAs } = usePage().props;
+    useViewAsSync(viewAs);
     if (!viewAs) return null;
 
     const previewing = viewAs !== 'admin';
     const current = VIEWS.find((v) => v.key === viewAs) ?? VIEWS[0];
-    const switchTo = (view) => {
-        if (view !== viewAs) router.post('/view-as', { view });
-    };
+    const switchTo = (view) => router.post('/view-as', { view });
 
     return (
         <div
