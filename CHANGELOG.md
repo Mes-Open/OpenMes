@@ -323,6 +323,20 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
 
   The form lists only the roles and permissions that can be given, and shows why an
   account type or permission was refused. Administrators see no difference.
+- **A product for sale that makes a material goes to the finished-goods warehouse.** A
+  product can have such a material to trace its lots. Its finished orders created a
+  material receipt into the raw-material warehouse, and now create a product receipt.
+  Only semi-finished parts are received as a material. A part's material is of the
+  *Semi-Finished Product* type, or it is used: in a BOM or an open order (as itself or as
+  its product), or as a sub-assembly registered for the order or scanned into a unit.
+  With lot tracking on, a product for sale still gets its lots. They are for tracing only
+  and stay empty. Receipts that already exist don't change: cancel a wrong one and create a
+  product receipt by hand. Receipts booked by pallet were not affected.
+- **A material receipt of something else no longer stops a part's own receipt.** When
+  material was returned from the floor for an order making a semi-finished part, the
+  finished order got no receipt of the part.
+- ***Add Step* in the header of a process template can be read in dark mode.** The text
+  was white on a light button.
 - **Workstation routing works across lines on the operator screens.** With routing on,
   the queue of a workstation listed orders of another line whose steps run there, but
   the execution panel ("Could not load this work order"), the order page, creating a

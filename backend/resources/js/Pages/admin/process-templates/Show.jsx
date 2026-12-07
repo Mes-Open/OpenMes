@@ -1341,7 +1341,7 @@ export default function ProcessTemplatesShow() {
                         <button
                             type="button"
                             onClick={() => setShowAddForm(true)}
-                            className="text-[12.5px] font-semibold text-white bg-om-ink rounded-om-sm px-3.5 py-2 hover:opacity-90"
+                            className="text-[12.5px] font-semibold text-om-on-ink bg-om-ink rounded-om-sm px-3.5 py-2 hover:bg-om-ink-hover"
                         >
                             + {__("Add Step")}
                         </button>
