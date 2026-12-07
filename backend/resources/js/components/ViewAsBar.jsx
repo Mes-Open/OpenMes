@@ -1,6 +1,6 @@
-import { router, usePage } from '@inertiajs/react';
+import { usePage } from '@inertiajs/react';
 import { __ } from '../lib/i18n';
-import { useViewAsSync } from '../lib/viewAsSync';
+import { switchView, useViewAsSync } from '../lib/viewAsSync';
 
 /**
  * The administrator's view switcher: a slim strip on top of every screen that
@@ -33,7 +33,6 @@ export default function ViewAsBar() {
 
     const previewing = viewAs !== 'admin';
     const current = VIEWS.find((v) => v.key === viewAs) ?? VIEWS[0];
-    const switchTo = (view) => router.post('/view-as', { view });
 
     return (
         <div
@@ -53,7 +52,7 @@ export default function ViewAsBar() {
                             key={v.key}
                             type="button"
                             aria-pressed={v.key === viewAs}
-                            onClick={() => switchTo(v.key)}
+                            onClick={() => switchView(v.key)}
                             className={`px-2.5 py-1 rounded-om-sm font-medium transition-colors ${
                                 v.key === viewAs
                                     ? 'bg-om-ink text-om-on-ink'
@@ -73,7 +72,7 @@ export default function ViewAsBar() {
                     {__('your permissions have not changed.')}{' '}
                     <button
                         type="button"
-                        onClick={() => switchTo('admin')}
+                        onClick={() => switchView('admin')}
                         className="font-semibold underline underline-offset-2 hover:text-om-accent"
                     >
                         {__('Back to the administrator view')}
