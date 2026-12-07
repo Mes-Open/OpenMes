@@ -9,6 +9,7 @@ import AppLayout from '../../../layouts/AppLayout';
 // case and would resolve wrong on case-insensitive filesystems.
 import EngineeringDocuments from '../../../components/EngineeringDocuments.jsx';
 import RoutingGraph from '../../../components/flow/RoutingGraph';
+import { Replaceable } from '../../../lib/hooks';
 import { __ } from '../../../lib/i18n';
 import Tooltip from '../../../components/Tooltip';
 import useConfirm from '../../../components/useConfirm';
@@ -1146,7 +1147,7 @@ function RailStep({ id, index, disabled, children }) {
 
 /* ------------------------------------------------------------------ */
 export default function ProcessTemplatesShow() {
-    const { productType, processTemplate, workstations = [], processSegments = [], workstationTypes = [] } = usePage().props;
+    const { productType, processTemplate, workstations = [], processSegments = [], workstationTypes = [], hooks = {} } = usePage().props;
 
     const steps = processTemplate.steps ?? [];
     const activeWoCount = processTemplate.active_work_order_count ?? 0;
@@ -1260,7 +1261,7 @@ export default function ProcessTemplatesShow() {
             .then((res) => {
                 if (!res.ok) throw new Error('Server error');
                 setSaveStatus('saved');
-                router.reload({ only: ['processTemplate'], preserveScroll: true });
+                router.reload({ only: ['processTemplate', 'hooks'], preserveScroll: true });
             })
             .catch(() => setSaveStatus('error'))
             .finally(() => setTimeout(() => setSaveStatus(null), 2000));
@@ -1417,7 +1418,10 @@ export default function ProcessTemplatesShow() {
                         {/* Right: graph strip + selected-step detail */}
                         <div className="flex-1 min-w-0 flex flex-col">
                             <div className="border-b border-om-line2">
-                                <RoutingGraph
+                                <Replaceable
+                                    name="display.admin.process_templates.graph"
+                                    hooks={hooks}
+                                    as={RoutingGraph}
                                     compact
                                     height={280}
                                     steps={steps}
