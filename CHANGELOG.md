@@ -319,6 +319,22 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Fixed
 
+- **The administrator's view switcher stays in step with the session.**
+  - **Back / Forward.** After switching to the supervisor view, *Back* showed the
+    previous page as *Administrator*, while the session was still in the supervisor
+    view. Clicking *Administrator* then did nothing, and the next link opened in the
+    supervisor view. A page restored from history now reloads the active view.
+  - **Other tabs.** A switch made in one tab now updates the others.
+  - **The highlighted view.** Clicking it now always works.
+- **The operator view works for an administrator without lines.** An administrator
+  assigned to no line got *No lines assigned… contact your administrator* in the
+  operator view and on the operator screens. The line picker now lists every active
+  line for an administrator. Operators still see only their assigned lines.
+- **The supervisor and operator views show that role's menu.** Menus in the preview
+  followed the administrator's own access, so the supervisor view listed *Machine
+  counters*, which a supervisor without that tab does not see. Both views now use the
+  tabs the role grants. Only the display changes; the administrator's permissions stay
+  the same.
 - **The planner no longer cuts off a line's name.** In a row with one lane of orders the
   name under the line code lost the bottom of its letters, or disappeared completely.
 - **User administration no longer gives more rights than the editor has.** Someone who is
