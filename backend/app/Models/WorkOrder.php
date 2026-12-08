@@ -316,12 +316,14 @@ class WorkOrder extends Model
         }
 
         // 2. Process-snapshot step estimates captured from the product template.
-        $sum = 0;
+        // Steps may carry fractions of a minute; sum them first, then round the
+        // total up to whole minutes.
+        $sum = 0.0;
         foreach ($this->process_snapshot['steps'] ?? [] as $step) {
-            $sum += (int) ($step['estimated_duration_minutes'] ?? 0);
+            $sum += (float) ($step['estimated_duration_minutes'] ?? 0);
         }
 
-        return $sum > 0 ? $sum : null;
+        return $sum > 0 ? (int) ceil($sum) : null;
     }
 
     /**
@@ -443,7 +445,7 @@ class WorkOrder extends Model
 
         foreach ($this->process_snapshot['steps'] ?? [] as $step) {
             $operators = max(1, (int) ($step['required_operators'] ?? 1));
-            $minutes = (int) ($step['estimated_duration_minutes'] ?? 0);
+            $minutes = (float) ($step['estimated_duration_minutes'] ?? 0);
             $maxOperators = max($maxOperators, $operators);
             if ($minutes > 0) {
                 $totalMinutes += $minutes;

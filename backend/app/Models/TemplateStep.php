@@ -99,9 +99,9 @@ class TemplateStep extends Model
     {
         return [
             'step_number' => 'integer',
-            'estimated_duration_minutes' => 'integer',
-            'setup_time_minutes' => 'integer',
-            'run_time_per_unit_minutes' => 'decimal:2',
+            'estimated_duration_minutes' => 'float',
+            'setup_time_minutes' => 'float',
+            'run_time_per_unit_minutes' => 'float',
             'parameters' => 'array',
             'config' => 'array',
             'required_operators' => 'integer',
@@ -194,7 +194,7 @@ class TemplateStep extends Model
      * Resolve the effective estimated duration — step value wins; otherwise
      * fall back to the linked Process Segment's default.
      */
-    public function effectiveDuration(): ?int
+    public function effectiveDuration(): ?float
     {
         return $this->estimated_duration_minutes ?? $this->processSegment?->estimated_duration_minutes;
     }

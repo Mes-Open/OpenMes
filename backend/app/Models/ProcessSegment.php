@@ -69,7 +69,7 @@ class ProcessSegment extends Model
             'is_active' => 'boolean',
             'required_skill_ids' => 'array',
             'parameters' => 'array',
-            'estimated_duration_minutes' => 'integer',
+            'estimated_duration_minutes' => 'float',
             'required_operators' => 'integer',
         ];
     }
