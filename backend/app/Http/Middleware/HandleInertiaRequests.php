@@ -27,7 +27,9 @@ class HandleInertiaRequests extends Middleware
                     'initial' => mb_strtoupper(mb_substr($user->name, 0, 1)),
                     // Admin-panel tabs this user may access — drives nav filtering.
                     // Backend enforcement is in TabAccessMiddleware; this is UX only.
-                    'accessibleTabs' => $this->accessibleTabs($user),
+                    // In the admin's supervisor or operator view: the tabs that
+                    // role grants, so the preview's menus match what it sees.
+                    'accessibleTabs' => $this->shownTabs($user, $request),
                     // Operators get the line-selection workflow; the admin sidebar
                     // lists "Lines" first for them.
                     'isOperator' => $user->hasRole('Operator') || $user->account_type === 'workstation',
@@ -114,7 +116,7 @@ class HandleInertiaRequests extends Middleware
             // With a single line, select-line opens it directly, so a "switch
             // line" button would only land back where the operator already is.
             'operatorCanSwitchLine' => fn () => $user !== null
-                && $user->lines()->where('is_active', true)->count() > 1,
+                && \App\Models\Line::selectableBy($user)->count() > 1,
             // Which part of the installation the user is looking at, when a
             // module divides it into scopes (plants, …) — the header switcher.
             // Null without such a module, and then the header shows nothing.
@@ -152,6 +154,25 @@ class HandleInertiaRequests extends Middleware
         return $this->accessibleTabs ??= \App\Support\TabRegistry::accessibleFor($user);
     }
 
+    /**
+     * The tabs the interface is drawn with. An administrator previewing the
+     * supervisor or operator view sees the tabs that role grants, not their own:
+     * otherwise the preview would list every admin tab (the supervisor menu
+     * showed Machine counters, the operator screen every admin page), which no
+     * member of that role sees. Presentation only; access checks use the user's
+     * own permissions.
+     *
+     * @return array<int, string>
+     */
+    private function shownTabs($user, Request $request): array
+    {
+        return match (\App\Support\ViewAs::current($request)) {
+            \App\Support\ViewAs::SUPERVISOR => \App\Support\TabRegistry::accessibleForRole('Supervisor'),
+            \App\Support\ViewAs::OPERATOR => \App\Support\TabRegistry::accessibleForRole('Operator'),
+            default => $this->accessibleTabs($user),
+        };
+    }
+
     /** Memoised per request; this middleware instance does not outlive one. */
     private ?array $accessibleTabs = null;
 
@@ -165,12 +186,7 @@ class HandleInertiaRequests extends Middleware
     {
         $labels = \App\Support\TabRegistry::labels();
 
-        // An administrator previewing the operator view sees the tabs the
-        // Operator role grants, not their own — otherwise the operator screen
-        // would list every admin tab, which no operator ever sees.
-        $keys = \App\Support\ViewAs::current($request) === \App\Support\ViewAs::OPERATOR
-            ? \App\Support\TabRegistry::accessibleForRole('Operator')
-            : $this->accessibleTabs($user);
+        $keys = $this->shownTabs($user, $request);
 
         return array_map(
             fn (string $key) => [

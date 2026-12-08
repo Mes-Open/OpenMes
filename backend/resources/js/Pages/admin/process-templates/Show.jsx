@@ -9,6 +9,7 @@ import AppLayout from '../../../layouts/AppLayout';
 // case and would resolve wrong on case-insensitive filesystems.
 import EngineeringDocuments from '../../../components/EngineeringDocuments.jsx';
 import RoutingGraph from '../../../components/flow/RoutingGraph';
+import { Replaceable } from '../../../lib/hooks';
 import { __, transChoice } from '../../../lib/i18n';
 import Tooltip from '../../../components/Tooltip';
 import useConfirm from '../../../components/useConfirm';
@@ -1182,7 +1183,7 @@ function StepBomChoice({ step, otherSteps, choiceRef }) {
 
 /* ------------------------------------------------------------------ */
 export default function ProcessTemplatesShow() {
-    const { productType, processTemplate, workstations = [], processSegments = [], workstationTypes = [], errors = {} } = usePage().props;
+    const { productType, processTemplate, workstations = [], processSegments = [], workstationTypes = [], errors = {}, hooks = {} } = usePage().props;
 
     const steps = processTemplate.steps ?? [];
     // Who an edit reaches: orders in progress keep their snapshot, orders not
@@ -1316,7 +1317,7 @@ export default function ProcessTemplatesShow() {
             .then((res) => {
                 if (!res.ok) throw new Error('Server error');
                 setSaveStatus('saved');
-                router.reload({ only: ['processTemplate'], preserveScroll: true });
+                router.reload({ only: ['processTemplate', 'hooks'], preserveScroll: true });
             })
             .catch(() => setSaveStatus('error'))
             .finally(() => setTimeout(() => setSaveStatus(null), 2000));
@@ -1422,7 +1423,7 @@ export default function ProcessTemplatesShow() {
                         <button
                             type="button"
                             onClick={() => setShowAddForm(true)}
-                            className="text-[12.5px] font-semibold text-white bg-om-ink rounded-om-sm px-3.5 py-2 hover:opacity-90"
+                            className="text-[12.5px] font-semibold text-om-on-ink bg-om-ink rounded-om-sm px-3.5 py-2 hover:bg-om-ink-hover"
                         >
                             + {__("Add Step")}
                         </button>
@@ -1498,7 +1499,10 @@ export default function ProcessTemplatesShow() {
                         {/* Right: graph strip + selected-step detail */}
                         <div className="flex-1 min-w-0 flex flex-col">
                             <div className="border-b border-om-line2">
-                                <RoutingGraph
+                                <Replaceable
+                                    name="display.admin.process_templates.graph"
+                                    hooks={hooks}
+                                    as={RoutingGraph}
                                     compact
                                     height={280}
                                     steps={steps}

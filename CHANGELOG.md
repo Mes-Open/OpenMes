@@ -38,6 +38,20 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
   Without such a module nothing changes. Labels load with the page, so an issue filed
   since shows its label after a reload.
 
+- **A module can extend the routing graph of a process template.** The new
+  `display.admin.process_templates.graph` hook replaces it with a module's component.
+  That component can reuse core's graph and add its own nodes and lines around the steps,
+  while editing stays core's. If it fails to render, core's graph is shown. At any other
+  display hook, a component that fails to render is now left out instead of taking the
+  page with it, and the operator's number input and shift cells go back to core's own.
+  The number input now takes the first component that is installed, not only the first
+  one contributed. Modules
+  installed from a ZIP can now contribute components to any display hook. They have to be
+  built with the `@openmes/module` from this version. For them, the module contract now
+  includes `@xyflow/react` and `RoutingGraph`. Modules that are already installed keep
+  working. Building a module now includes every `.jsx` file under its
+  `resources/js/Components`, so from core these can only import what the contract lists.
+  See `HOOKS.md`.
 - **A module can set a shift for a group of lines (one plant's shifts).** A shift with a
   line still runs on that line, and one without still runs on every line. Through the
   new `shifts.coverage` filter, a module can narrow a shift with no line to a group of
@@ -460,6 +474,22 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
   They are now *wyniki kroku* in the template editor, on the operator's order screen and in
   the related messages.
 
+- **The administrator's view switcher stays in step with the session.**
+  - **Back / Forward.** After switching to the supervisor view, *Back* showed the
+    previous page as *Administrator*, while the session was still in the supervisor
+    view. Clicking *Administrator* then did nothing, and the next link opened in the
+    supervisor view. A page restored from history now reloads the active view.
+  - **Other tabs.** A switch made in one tab now updates the others.
+  - **The highlighted view.** Clicking it now always works.
+- **The operator view works for an administrator without lines.** An administrator
+  assigned to no line got *No lines assigned… contact your administrator* in the
+  operator view and on the operator screens. The line picker now lists every active
+  line for an administrator. Operators still see only their assigned lines.
+- **The supervisor and operator views show that role's menu.** Menus in the preview
+  followed the administrator's own access, so the supervisor view listed *Machine
+  counters*, which a supervisor without that tab does not see. Both views now use the
+  tabs the role grants. Only the display changes; the administrator's permissions stay
+  the same.
 - **The planner no longer cuts off a line's name.** In a row with one lane of orders the
   name under the line code lost the bottom of its letters, or disappeared completely.
 - **User administration no longer gives more rights than the editor has.** Someone who is
@@ -478,6 +508,20 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
 
   The form lists only the roles and permissions that can be given, and shows why an
   account type or permission was refused. Administrators see no difference.
+- **A product for sale that makes a material goes to the finished-goods warehouse.** A
+  product can have such a material to trace its lots. Its finished orders created a
+  material receipt into the raw-material warehouse, and now create a product receipt.
+  Only semi-finished parts are received as a material. A part's material is of the
+  *Semi-Finished Product* type, or it is used: in a BOM or an open order (as itself or as
+  its product), or as a sub-assembly registered for the order or scanned into a unit.
+  With lot tracking on, a product for sale still gets its lots. They are for tracing only
+  and stay empty. Receipts that already exist don't change: cancel a wrong one and create a
+  product receipt by hand. Receipts booked by pallet were not affected.
+- **A material receipt of something else no longer stops a part's own receipt.** When
+  material was returned from the floor for an order making a semi-finished part, the
+  finished order got no receipt of the part.
+- ***Add Step* in the header of a process template can be read in dark mode.** The text
+  was white on a light button.
 - **Workstation routing works across lines on the operator screens.** With routing on,
   the queue of a workstation listed orders of another line whose steps run there, but
   the execution panel ("Could not load this work order"), the order page, creating a

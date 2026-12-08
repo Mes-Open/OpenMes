@@ -4609,11 +4609,11 @@
             "unresolved": [
                 "locale"
             ],
-            "guest": "redirect:/install/environment",
-            "Admin": "redirect:/locale/{id}",
-            "Supervisor": "redirect:/locale/{id}",
-            "Operator": "redirect:/locale/{id}",
-            "no-role": "redirect:/locale/{id}"
+            "guest": "redirect:/",
+            "Admin": "redirect:/",
+            "Supervisor": "redirect:/",
+            "Operator": "redirect:/",
+            "no-role": "redirect:/"
         },
         "GET login": {
             "guest": "allow",

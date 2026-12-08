@@ -1037,13 +1037,16 @@ class RouteAccessSnapshotTest extends TestCase
     private function request(?User $user, string $method, string $uri, bool $json, array $data = []): TestResponse
     {
         // Every request starts from the same state: signed in afresh, nothing
-        // cached (rate limiters included), and its writes rolled back after.
+        // cached (rate limiters included), an empty session (a line or bench an
+        // earlier probe selected must not open gates for the next actor), and
+        // its writes rolled back after.
         // `auth:sanctum` switches the default guard for the rest of the
         // process (shouldUse), which a real request never inherits.
         config(['auth.defaults.guard' => 'web']);
         app('auth')->forgetGuards();
         Cache::flush();
         app(PermissionRegistrar::class)->forgetCachedPermissions();
+        $this->flushSession();
         if ($user !== null) {
             $this->actingAs($user);
         }
