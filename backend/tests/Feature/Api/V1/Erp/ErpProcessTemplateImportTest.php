@@ -141,6 +141,19 @@ class ErpProcessTemplateImportTest extends TestCase
         $this->assertCount(2, $snapshot['steps']);
     }
 
+    public function test_an_imported_routing_is_in_the_template_change_history(): void
+    {
+        $product = ProductType::factory()->create(['code' => 'CHAIR', 'name' => 'Chair']);
+
+        $this->import(['templates' => [$this->routing()]])->assertOk();
+
+        $template = ProcessTemplate::where('product_type_id', $product->id)->sole();
+        $actions = \App\Models\AuditLog::where('entity_type', ProcessTemplate::class)
+            ->where('entity_id', $template->id)->pluck('action')->all();
+        $this->assertContains('process_template.created', $actions);
+        $this->assertSame(2, count(array_keys($actions, 'template_step.created', true)));
+    }
+
     public function test_template_name_can_be_given(): void
     {
         ProductType::factory()->create(['code' => 'CHAIR']);
