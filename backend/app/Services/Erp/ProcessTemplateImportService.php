@@ -169,8 +169,8 @@ class ProcessTemplateImportService
                 'name' => trim((string) $step['name']),
                 'kind' => TemplateStep::KIND_PRODUCTION,
                 'workstation_id' => $workstationId,
-                'setup_time_minutes' => isset($step['setup_time_minutes']) ? (int) $step['setup_time_minutes'] : null,
-                'run_time_per_unit_minutes' => isset($step['run_time_per_unit_minutes']) ? round((float) $step['run_time_per_unit_minutes'], 2) : null,
+                'setup_time_minutes' => isset($step['setup_time_minutes']) ? round((float) $step['setup_time_minutes'], 3) : null,
+                'run_time_per_unit_minutes' => isset($step['run_time_per_unit_minutes']) ? round((float) $step['run_time_per_unit_minutes'], 3) : null,
                 'instruction' => isset($step['instruction']) && trim((string) $step['instruction']) !== '' ? (string) $step['instruction'] : null,
                 'requires_confirmation' => (bool) ($step['requires_confirmation'] ?? false),
             ];
@@ -328,8 +328,8 @@ class ProcessTemplateImportService
         return [
             'name' => (string) $step['name'],
             'workstation_id' => $step['workstation_id'] !== null ? (int) $step['workstation_id'] : null,
-            'setup_time_minutes' => $step['setup_time_minutes'] !== null ? (int) $step['setup_time_minutes'] : null,
-            'run_time_per_unit_minutes' => $step['run_time_per_unit_minutes'] !== null ? round((float) $step['run_time_per_unit_minutes'], 2) : null,
+            'setup_time_minutes' => $step['setup_time_minutes'] !== null ? round((float) $step['setup_time_minutes'], 3) : null,
+            'run_time_per_unit_minutes' => $step['run_time_per_unit_minutes'] !== null ? round((float) $step['run_time_per_unit_minutes'], 3) : null,
             'instruction' => $step['instruction'] ?: null,
             'requires_confirmation' => (bool) $step['requires_confirmation'],
         ];

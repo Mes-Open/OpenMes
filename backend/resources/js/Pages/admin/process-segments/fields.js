@@ -24,7 +24,7 @@ export function processSegmentFields({ workstationTypes = [], skills = [], segme
             type: 'select',
             options: [{ value: '', label: __('— None —') }, ...workstationTypes.map((w) => ({ value: w.id, label: w.name }))],
         },
-        { name: 'estimated_duration_minutes', label: __('Estimated Duration (minutes)'), type: 'number', min: 0 },
+        { name: 'estimated_duration_minutes', label: __('Estimated Duration (minutes)'), type: 'number', min: 0, step: 0.001 },
         { name: 'required_operators', label: __('Required Operators'), type: 'number', required: true, min: 1, max: 50 },
         { name: 'standard_instruction', label: __('Standard instruction'), type: 'textarea' },
         {

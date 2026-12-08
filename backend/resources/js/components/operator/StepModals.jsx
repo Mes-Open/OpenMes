@@ -124,7 +124,8 @@ export function SkipStepModal({ step, onClose }) {
 export function ConfirmTimesModal({ step, onClose }) {
     const startedAt = step.started_at ? new Date(step.started_at).getTime() : null;
     const initialElapsed = startedAt ? Math.max(0, Math.round((Date.now() - startedAt) / 60000)) : 0;
-    const initialSetup = step.setup_time_minutes != null ? Number(step.setup_time_minutes) : 0;
+    // Planned setup may carry fractions of a minute; the actual times stay whole minutes.
+    const initialSetup = step.setup_time_minutes != null ? Math.round(Number(step.setup_time_minutes)) : 0;
 
     const [elapsed, setElapsed] = useState(String(initialElapsed));
     const [setup, setSetup] = useState(step.setup_time_minutes != null ? String(initialSetup) : '');

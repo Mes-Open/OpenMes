@@ -2440,8 +2440,8 @@ Each row becomes an OpenMES process template with its steps.
 | `steps.*.name` | string, max 255 | yes | Step name shown to operators. |
 | `steps.*.workstation_code` | string, max 50 | no | Workstation `code`. Unknown → row error. |
 | `steps.*.line_code` | string, max 50 | no | Narrows the workstation lookup to this line; needs `workstation_code`. Unknown line, or a workstation not on it → row error. |
-| `steps.*.setup_time_minutes` | integer ≥ 0 | no | Setup (changeover) time per batch, in minutes. |
-| `steps.*.run_time_per_unit_minutes` | number ≥ 0 | no | Run time per piece, in minutes (stored to 2 decimals). |
+| `steps.*.setup_time_minutes` | number ≥ 0, up to 3 decimals | no | Setup (changeover) time per batch, in minutes (for example `1.5`). |
+| `steps.*.run_time_per_unit_minutes` | number ≥ 0, up to 3 decimals | no | Run time per piece, in minutes (for example `0.125`). |
 | `steps.*.instruction` | string, max 10000 | no | Work instruction text. |
 | `steps.*.requires_confirmation` | boolean | no (`false`) | Operator must confirm the step. |
 
@@ -2491,7 +2491,7 @@ have the same concepts under other names (Comarch "technologia", Business Centra
 | Operation short text `LTXA1` | `steps.*.name` | |
 | Work center `ARBPL` | `steps.*.workstation_code` | create workstations with the same codes |
 | Plant / production line of the work center | `steps.*.line_code` | optional |
-| Setup time (`VGW01`, *Rüstzeit*) | `steps.*.setup_time_minutes` | convert to whole minutes |
+| Setup time (`VGW01`, *Rüstzeit*) | `steps.*.setup_time_minutes` | convert to minutes (up to 3 decimals) |
 | Machine/labour time per base quantity (`VGW02` / `BMSCH`) | `steps.*.run_time_per_unit_minutes` | convert to minutes **per one piece** |
 | Long text of the operation | `steps.*.instruction` | |
 

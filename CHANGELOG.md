@@ -7,6 +7,21 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+### Changed
+
+- **Step times take fractions of a minute.** A process step's estimated duration, setup
+  time and run time per unit now accept up to three decimal places (for example 2.75 or
+  0.125 minutes) instead of whole minutes only. This applies to the routing editor, the
+  process segments a step is pre-filled from, the REST API
+  (`/api/v1/process-templates/{id}/steps`, `/api/v1/template-steps/{id}`,
+  `/api/v1/process-segments`) and the ERP routing import
+  (`/api/v1/erp/process-templates/import`). A fourth decimal place is rejected with a
+  validation error.
+  - The scheduler still plans in whole minutes: the step times of an order are added up
+    first and the total is rounded up, so a short step never drops to zero.
+  - Times the operator reports when finishing a step stay whole minutes.
+  - The API now returns these three fields as numbers (`2.5`), not strings (`"2.50"`).
+
 ## [0.30.1] - 2026-12-01
 
 ### Security

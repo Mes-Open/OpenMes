@@ -123,8 +123,8 @@ class ErpProcessTemplateImportTest extends TestCase
         $this->assertSame([1, 2], $steps->pluck('step_number')->all());
         $this->assertSame(['Cutting', 'Assembly'], $steps->pluck('name')->all());
         $this->assertSame([$this->cut->id, $this->assembly->id], $steps->pluck('workstation_id')->all());
-        $this->assertSame([15, 5], $steps->pluck('setup_time_minutes')->all());
-        $this->assertSame(['2.50', '4.00'], $steps->pluck('run_time_per_unit_minutes')->all());
+        $this->assertSame([15.0, 5.0], $steps->pluck('setup_time_minutes')->all());
+        $this->assertSame([2.5, 4.0], $steps->pluck('run_time_per_unit_minutes')->all());
         $this->assertSame([TemplateStep::KIND_PRODUCTION, TemplateStep::KIND_PRODUCTION], $steps->pluck('kind')->all());
         $this->assertSame('Glue and screw the legs', $steps[1]->instruction);
 
@@ -443,7 +443,7 @@ class ErpProcessTemplateImportTest extends TestCase
             'step number duplicated' => [$row([$step, [...$step, 'name' => 'Again']]), 'templates.0.steps.1.step_number'],
             'step name missing' => [$row([['step_number' => 10]]), 'templates.0.steps.0.name'],
             'negative setup time' => [$row([[...$step, 'setup_time_minutes' => -1]]), 'templates.0.steps.0.setup_time_minutes'],
-            'fractional setup time' => [$row([[...$step, 'setup_time_minutes' => 1.5]]), 'templates.0.steps.0.setup_time_minutes'],
+            'setup time with four decimals' => [$row([[...$step, 'setup_time_minutes' => 1.2345]]), 'templates.0.steps.0.setup_time_minutes'],
             'run time not a number' => [$row([[...$step, 'run_time_per_unit_minutes' => 'fast']]), 'templates.0.steps.0.run_time_per_unit_minutes'],
             'requires_confirmation not a boolean' => [$row([[...$step, 'requires_confirmation' => 'maybe']]), 'templates.0.steps.0.requires_confirmation'],
             'unknown mode' => [['mode' => 'overwrite', ...$row([$step])], 'mode'],
