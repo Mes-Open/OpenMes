@@ -1,4 +1,4 @@
-import { __ } from '../../../lib/i18n';
+import { __, transChoice } from '../../../lib/i18n';
 import { moduleFormFields, moduleFormInitial } from '../../../lib/moduleFields';
 
 /** Where an installed module hangs its own fields on this form (HookRegistry). */
@@ -28,7 +28,7 @@ export function lineFields(warehouses = [], hooks = {}, stationCount = null) {
             name: 'max_parallel_orders', label: __('Parallel work orders'), type: 'number', min: 1, max: 100, step: 1,
             help: [
                 __('How many work orders the line can run at the same time. The planner flags an overlap only when more orders than this share a moment. 1 = one order at a time.'),
-                stationCount != null ? __('This line has :count workstations.', { count: stationCount }) : null,
+                stationCount != null ? transChoice('This line has :count workstation.|This line has :count workstations.', stationCount) : null,
             ].filter(Boolean).join(' '),
         },
         ...moduleFormFields(hooks, LINE_FIELDS_HOOK),

@@ -8217,7 +8217,7 @@
     ":count not-started order will take this change.|:count not-started orders will take this change.": ":count nierozpoczęte zlecenie przejmie tę zmianę.|:count nierozpoczęte zlecenia przejmą tę zmianę.|:count nierozpoczętych zleceń przejmie tę zmianę.",
     "Parallel work orders": "Zlecenia równolegle",
     "How many work orders the line can run at the same time. The planner flags an overlap only when more orders than this share a moment. 1 = one order at a time.": "Ile zleceń linia może realizować jednocześnie. Planer zgłasza nakładanie dopiero, gdy w tym samym czasie jest ich więcej. 1 = jedno zlecenie naraz.",
-    "This line has :count workstations.": "Liczba stanowisk na tej linii: :count.",
+    "This line has :count workstation.|This line has :count workstations.": "Liczba stanowisk na tej linii: :count.|Liczba stanowisk na tej linii: :count.|Liczba stanowisk na tej linii: :count.",
     "This time slot would put more than :count work orders on this line at the same time.": "W tym przedziale czasu na tej linii byłoby za dużo zleceń naraz (limit: :count).",
     "Schedule it anyway, or pick a different slot.": "Zaplanuj mimo to lub wybierz inny slot."
 }
