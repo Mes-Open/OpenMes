@@ -158,6 +158,8 @@ class TraceabilityController extends Controller
                 'status' => $b->status,
                 // Deleted from the operator screen (#478): cancelled, shown as deleted.
                 'removed' => $b->removed_at !== null,
+                'removed_at' => $b->removed_at?->toISOString(),
+                'removed_by' => $b->removed_at ? $b->removedBy?->name : null,
                 'work_order' => $b->workOrder ? [
                     'order_no' => $b->workOrder->order_no,
                     'product' => $b->workOrder->productType?->name,

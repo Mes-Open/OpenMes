@@ -106,7 +106,7 @@ class WorkOrderManagementController extends Controller
 
     public function show(WorkOrder $workOrder, CustomFieldService $customFields)
     {
-        $workOrder->load(['customer', 'line', 'productType', 'batches.steps.completedBy', 'issues.issueType', 'issues.reportedBy']);
+        $workOrder->load(['customer', 'line', 'productType', 'batches.steps.completedBy', 'batches.removedBy:id,name', 'issues.issueType', 'issues.reportedBy']);
 
         $batches = $workOrder->batches->map(function ($batch) {
             return [
@@ -115,6 +115,7 @@ class WorkOrderManagementController extends Controller
                 'status' => $batch->status,
                 // Deleted from the operator screen (#478): shown as deleted.
                 'removed_at' => $batch->removed_at?->toISOString(),
+                'removed_by' => $batch->removedBy?->name,
                 'produced_qty' => $batch->produced_qty,
                 'target_qty' => $batch->target_qty,
                 'started_at' => $batch->started_at?->toISOString(),

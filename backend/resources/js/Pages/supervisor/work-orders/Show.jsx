@@ -7,6 +7,7 @@ import useConfirm from '../../../components/useConfirm';
 import DueCountdown from '../../../components/DueCountdown';
 import { apiCall } from '../../../lib/http';
 import { __, formatDate, formatNumber, timeAgo } from '../../../lib/i18n';
+import { removedNote } from '../../../lib/batchRemoval';
 import PageTrail from '../../../components/PageTrail';
 
 const TERMINAL = ['DONE', 'REJECTED', 'CANCELLED'];
@@ -103,6 +104,7 @@ function BatchRow({ batch, processSnapshot, workstationTypeNames = {}, onAssign 
                         status={batch.removed_at ? 'blocked' : (BATCH_PILL_STATUS[batch.status] ?? 'pending')}
                         label={batch.removed_at ? __('Deleted batch') : batch.status.replace('_', ' ')}
                     />
+                    {batch.removed_at && <span className="font-mono text-[11px] text-om-muted">{removedNote(batch)}</span>}
                     <span className="font-mono text-[12px] text-om-muted">
                         {fmtQty(batch.produced_qty)} / {fmtQty(batch.target_qty)}
                     </span>

@@ -11,6 +11,7 @@ import Tooltip from '../../components/Tooltip';
 import RoutingGraph from '../../components/flow/RoutingGraph';
 import QuantityField from '../../components/QuantityField';
 import useConfirm from '../../components/useConfirm';
+import { removedNote } from '../../lib/batchRemoval';
 import { Hook } from '../../lib/hooks';
 import EngineeringViewerModal from '../../components/EngineeringViewerModal';
 import { packageMeta, isInteractive, formatBytes } from '../../components/engineeringDocuments';
@@ -703,10 +704,7 @@ function BatchCard({ batch, defaultOpen, labelTemplates = [], stepPhotos = {}, s
     const facts = [
         batch.workstation && `${__('Workstation')}: ${batch.workstation.name}`,
         batch.expiry_date && `${__('Expiry date')}: ${formatDate(batch.expiry_date)}`,
-        batch.removed_at && __('Deleted :when by :name', {
-            when: formatDateTime(new Date(batch.removed_at), { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }),
-            name: batch.removed_by?.name ?? '—',
-        }),
+        removedNote(batch),
     ].filter(Boolean);
 
     return (

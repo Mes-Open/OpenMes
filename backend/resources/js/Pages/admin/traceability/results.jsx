@@ -3,6 +3,7 @@ import { Link } from '@inertiajs/react';
 import { Badge, Button, Icon, StatusBadge, Stepper } from '@openmes/ui';
 import { DataTable } from '@openmes/ui/table';
 import { __, formatNumber } from '../../../lib/i18n';
+import { removedNote } from '../../../lib/batchRemoval';
 import { woStatusBadge, woStatusLabel } from '../work-orders/fields';
 import { materialLotStatusBadge } from '../material-lots/fields';
 import { serialStatusBadge, serialStatusLabel } from '../../../lib/serialStatus';
@@ -313,7 +314,7 @@ export function BatchResult({ data }) {
                 kind={__('Finished LOT')}
                 id={b.lot_number}
                 status={<BatchChip status={b.removed ? 'REMOVED' : b.status} size="md" />}
-                facts={[b.work_order?.product, b.work_order?.order_no, __('Batch #:number', { number: b.batch_number })]}
+                facts={[b.work_order?.product, b.work_order?.order_no, __('Batch #:number', { number: b.batch_number }), removedNote(b)].filter(Boolean)}
             />
             <div className="flex flex-col gap-4">
                 <Card title={`${__('Ingredient lots')} (${lots.length})`} bodyClassName={lots.length ? '' : 'px-[22px] pb-5'}>
@@ -560,6 +561,7 @@ export function OrderResult({ data }) {
                                                     <Ref id={b.lot_number} />
                                                     <BatchChip status={b.removed ? 'REMOVED' : b.status} />
                                                 </div>
+                                                {b.removed && <div className="font-mono text-[11px] text-om-muted">{removedNote(b)}</div>}
                                                 {b.output_lots?.length > 0 && <div className="flex items-center gap-2"><span className="font-mono text-[9px] tracking-[0.1em] text-om-faint uppercase">{__('Output lots')}</span><RefChips items={b.output_lots.map((o) => o.lot_number)} /></div>}
                                                 {b.components?.length > 0 && <div className="flex items-center gap-2"><span className="font-mono text-[9px] tracking-[0.1em] text-om-faint uppercase">{__('Components used')}</span><RefChips items={b.components.map((c) => ({ id: c.lot_number, title: c.material }))} /></div>}
                                             </li>

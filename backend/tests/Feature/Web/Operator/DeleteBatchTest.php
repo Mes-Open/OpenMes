@@ -126,7 +126,8 @@ class DeleteBatchTest extends TestCase
                 ->assertOk()
                 ->assertInertia(fn ($page) => $page
                     ->where('workOrder.batches.0.status', Batch::STATUS_CANCELLED)
-                    ->whereNot('workOrder.batches.0.removed_at', null));
+                    ->whereNot('workOrder.batches.0.removed_at', null)
+                    ->where('workOrder.batches.0.removed_by', $this->operator->name));
         }
     }
 
@@ -140,6 +141,8 @@ class DeleteBatchTest extends TestCase
 
         $this->assertNotNull($row, 'the deleted batch is still listed');
         $this->assertTrue($row['removed']);
+        $this->assertNotNull($row['removed_at']);
+        $this->assertSame($this->operator->name, $row['removed_by']);
     }
 
     public function test_no_step_of_a_deleted_batch_can_be_started(): void
