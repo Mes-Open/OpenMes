@@ -598,6 +598,19 @@ GET /api/v1/batches/{id}
 Authorization: Bearer <token>
 ```
 
+#### Cancel Batch
+
+```http
+POST /api/v1/batches/{id}/cancel
+Authorization: Bearer <token>
+```
+
+Requires the right to change the order. The batch keeps what it has used, and the rest
+goes back to stock, by the same rules as for a whole order (see
+[Cancelling and reopening](admin-guide.md#cancelling-and-reopening)). A cancelled batch
+cannot be reopened. Returns `422` when the batch is already finished or cancelled, or
+when its location does not hold what the batch used and negative stock is blocked.
+
 ---
 
 ### Batch Steps
@@ -2157,6 +2170,13 @@ Content-Type: application/json
 `reason` is optional (max 1000 characters); for a pending order it is kept on the
 order, for a running one it is the change request's reason.
 
+When a running order is cancelled, OpenMES keeps what its unfinished batches have used
+and returns the rest to stock (see [Cancelling and reopening](admin-guide.md#cancelling-and-reopening)).
+What it used is in the order's `consumption` section (`?include=consumption`). No release
+document is created for a cancelled order, so book that usage in the ERP before its next
+stock sync: OpenMES takes the ERP's figure as it is, and would otherwise bring the used
+material back.
+
 ```json
 // 200 — not started, cancelled at once
 { "data": { "result": "cancelled", "work_order": { "id": 812, "order_no": "WO/2026/001", "status": "CANCELLED" } } }
@@ -2566,8 +2586,11 @@ POST /api/v1/erp/material-lots/import
 ```
 
 The ERP is authoritative about what physically exists, so `quantity_available`
-**replaces** the lot's remaining quantity — re-running the sync converges instead of
-inflating stock. Lots are matched by (`material_code`, `lot_number`). A lot's
+**replaces** the lot's remaining quantity, less what
+[open orders have taken](#stock-figures-and-open-orders) — re-running the sync converges
+instead of inflating stock. A lot that had run out can be picked again when the
+quantity is more than was ever received. Otherwise send its `status`: the ERP may only not
+know yet that it is gone. Lots are matched by (`material_code`, `lot_number`). A lot's
 `unit_of_measure`, when given, must be the material's unit after
 [unit aliases](#units-of-measure) — otherwise the row fails.
 
@@ -2687,9 +2710,27 @@ POST /api/v1/erp/stock/import            # scope: erp:stock:write
 Each row names **exactly one** item — `material_code` or `product_type_code`. A row's
 `unit_of_measure`, when given, must be the item's unit after
 [unit aliases](#units-of-measure) — otherwise the row fails. The
-quantity is a snapshot that replaces the OpenMES balance, and the resulting change to
+quantity is a snapshot that replaces the OpenMES balance, less what
+[open orders have taken](#stock-figures-and-open-orders), and the resulting change to
 the global per-material quantity is booked as an audited `adjustment`, so allocation,
 MRP and the shortage reports never see an unexplained jump.
+
+##### Stock figures and open orders
+
+Send the ERP's own figures, also while orders are open. The ERP learns what an order used
+only once the order is finished, so until then OpenMES leaves out what that order has
+taken:
+
+- **warehouse balances** (here and for lots): the consumption booked there;
+- **a lot's `quantity_available`:** what was picked from it;
+- **`stock_quantity` in material imports:** both.
+
+`GET /erp/stock` can therefore return less than you sent. That is not a failed sync, so
+don't correct the ERP to match. For a finished order that was reopened, only batches that
+end after that are left out. Lots consumed directly (`POST /material-lots/{id}/consume`)
+are not left out. If you send a physical count, or your ERP hears of consumption earlier, add back
+what open orders have used. See the
+[warehouse and ERP rollout guide](warehouse-erp-rollout.md).
 
 #### Read Balances
 

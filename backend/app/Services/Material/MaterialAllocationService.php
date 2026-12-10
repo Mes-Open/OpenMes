@@ -11,6 +11,7 @@ use App\Models\MaterialAllocation;
 use App\Models\StockMovement;
 use App\Models\User;
 use App\Models\WorkOrder;
+use App\Support\ProductionFlow;
 use App\Support\StockMovementReason;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
@@ -373,108 +374,152 @@ class MaterialAllocationService
     public function consumeForBatch(Batch $batch): void
     {
         DB::transaction(function () use ($batch) {
-            $allocations = MaterialAllocation::where('batch_id', $batch->id)
+            $allocations = $this->lockedByMaterial()
+                ->where('batch_id', $batch->id)
                 ->where('status', MaterialAllocation::STATUS_ALLOCATED)
-                ->lockForUpdate()
-                ->with(['material', 'lotPicks'])
                 ->get();
 
+            // Use the operator-declared quantity when consumption was recorded —
+            // including an explicit zero (nothing used, return everything). Only
+            // fall back to the planned quantity when nothing was ever declared.
+            $consumed = $allocations->mapWithKeys(fn (MaterialAllocation $allocation) => [$allocation->id => $allocation->consumption_recorded
+                ? (float) $allocation->consumed_qty
+                : (float) $allocation->allocated_qty]);
+            $this->bookLocations($allocations, $consumed->all());
+
             foreach ($allocations as $allocation) {
-                // Bridge the picked lots into the ISA-95 genealogy table so
-                // forward/backward traceability reflects what was actually
-                // consumed. consumeForBatch runs once per batch (allocations
-                // flip to CONSUMED), so this never double-writes.
-                $this->writeGenealogy($allocation);
+                $actualConsumed = $consumed[$allocation->id];
 
-                // Use the operator-declared quantity when consumption was recorded —
-                // including an explicit zero (nothing used, return everything). Only
-                // fall back to the planned quantity when nothing was ever declared.
-                $actualConsumed = $allocation->consumption_recorded
-                    ? (float) $allocation->consumed_qty
-                    : (float) $allocation->allocated_qty;
-
-                $leftoverToReturn = max(0, (float) $allocation->allocated_qty - $actualConsumed - (float) $allocation->scrap_qty);
-
-                $this->releaseReservation($allocation->material, (float) $allocation->allocated_qty);
-
-                if ($leftoverToReturn > 0 && $allocation->material) {
-                    $this->stockMovements->record(
-                        $allocation->material,
-                        StockMovement::TYPE_RETURN,
-                        $leftoverToReturn,
-                        sourceType: StockMovement::SOURCE_BATCH,
-                        sourceId: $batch->id,
-                        reason: StockMovementReason::make('Batch #:batch completed — leftover returned to stock', ['batch' => $batch->id]),
-                    );
-                }
-
-                if ((float) $allocation->scrap_qty > 0 && $allocation->material) {
-                    $this->stockMovements->record(
-                        $allocation->material,
-                        StockMovement::TYPE_SCRAP,
-                        0, // scrap is a status change, not a stock delta — already left stock at allocation time
-                        sourceType: StockMovement::SOURCE_BATCH,
-                        sourceId: $batch->id,
-                        reason: StockMovementReason::make('Batch #:batch scrap qty recorded', ['batch' => $batch->id]),
-                    );
-                }
-
-                // Finalise the location balance against the quantity that actually
-                // stands. Deducts only the part not already booked by the operator's
-                // own entries, so a batch whose consumption was recorded step by step
-                // is not deducted twice. Scrap counts: it physically left the store
-                // too — only the leftover being returned above stayed behind.
-                $this->consumptionLocation->deduct(
-                    $allocation,
-                    $actualConsumed + (float) $allocation->scrap_qty,
-                );
+                $this->settle($allocation, $actualConsumed, 'Batch #:batch completed — leftover returned to stock');
 
                 $allocation->update([
                     'status' => MaterialAllocation::STATUS_CONSUMED,
                     'consumed_qty' => $actualConsumed,
                     'consumed_at' => now(),
-                    // Snapshot the price so historical cost reports stay stable.
-                    'unit_price_snapshot' => $actualConsumed > 0 ? $allocation->material?->unit_price : null,
-                    'price_currency_snapshot' => $actualConsumed > 0 ? $allocation->material?->price_currency : null,
+                    ...$this->priceSnapshot($allocation, $actualConsumed),
+                ]);
+
+                // Bridge the picked lots into the ISA-95 genealogy table so
+                // forward/backward traceability reflects what was actually
+                // consumed. consumeForBatch runs once per batch (allocations
+                // flip to CONSUMED), so this never double-writes.
+                $this->writeGenealogy($allocation->load('lotPicks'));
+            }
+        });
+    }
+
+    /**
+     * The order was called off: its unfinished batches keep what they have used
+     * and the rest goes back to stock and to its lots.
+     *
+     * The batches stay as they are, because the order can be reopened. What each
+     * allocation gave up is kept on it for {@see takeAgainForOrder()}. Batches
+     * that had finished or were cancelled were settled then.
+     *
+     * Call it in the transaction that changes the order's status, with the order
+     * locked: starting and finishing steps lock it as well.
+     */
+    public function releaseForOrder(WorkOrder $workOrder): void
+    {
+        DB::transaction(function () use ($workOrder) {
+            $allocations = $this->inUnfinishedBatches($workOrder)
+                ->where('status', MaterialAllocation::STATUS_ALLOCATED)
+                ->get();
+            $consumed = $allocations->mapWithKeys(fn (MaterialAllocation $allocation) => [$allocation->id => $this->consumedSoFar($allocation)])->all();
+            $this->bookLocations($allocations, $consumed);
+
+            foreach ($allocations as $allocation) {
+                $released = $this->returnUnused($allocation, 'Batch #:batch — order called off, unused material returned to stock', $consumed[$allocation->id]);
+
+                $allocation->update(['released_qty' => $released['qty'], 'released_lots' => $released['lots'] ?: null]);
+            }
+        });
+    }
+
+    /**
+     * The order was reopened: its unfinished batches take back what calling it
+     * off returned, and hold it again as if nothing had happened.
+     *
+     * @throws InsufficientStockException when that material has gone elsewhere and
+     *                                    the plant blocks negative stock, or no lots are left to cover it.
+     */
+    public function takeAgainForOrder(WorkOrder $workOrder): void
+    {
+        $blockNegative = $this->blockNegativeStockEnabled();
+
+        DB::transaction(function () use ($workOrder, $blockNegative) {
+            $allocations = $this->inUnfinishedBatches($workOrder)->whereNotNull('released_qty')->get();
+
+            foreach ($allocations as $allocation) {
+                $released = (float) $allocation->released_qty;
+                $this->removeGenealogy($allocation);
+
+                // Locked before it is checked, so two orders cannot both take the last of it.
+                $material = Material::whereKey($allocation->material_id)->lockForUpdate()->first();
+
+                if ($material === null && $released > 0) {
+                    throw new \DomainException(__('Material :material has been deleted. Restore it before reopening this order.', [
+                        'material' => Material::withTrashed()->whereKey($allocation->material_id)->value('name') ?? '#'.$allocation->material_id,
+                    ]));
+                }
+
+                if ($material) {
+                    // To three decimals, as stock is stored. Nothing to take is never too much.
+                    if ($blockNegative && $released > 0 && round($material->available_quantity - $released, 3) < 0) {
+                        throw new InsufficientStockException($material, $released, $material->available_quantity);
+                    }
+
+                    if ($released > 0) {
+                        $this->stockMovements->record(
+                            $material,
+                            StockMovement::TYPE_ALLOCATION,
+                            -$released,
+                            sourceType: StockMovement::SOURCE_BATCH,
+                            sourceId: $allocation->batch_id,
+                            reason: StockMovementReason::make('Batch #:batch — order reopened, material taken again', ['batch' => $allocation->batch_id]),
+                        );
+                    }
+
+                    $material->increment('reserved_quantity', (float) $allocation->allocated_qty);
+                    \App\Sync\CollectionBroadcaster::flush($material); // increment bypasses model events
+
+                    $this->lotPicking->pickAgainForAllocation($allocation, $material, $allocation->released_lots ?? []);
+                }
+
+                $allocation->update([
+                    'status' => MaterialAllocation::STATUS_ALLOCATED,
+                    'returned_qty' => (float) $allocation->returned_qty - $released,
+                    'released_qty' => null,
+                    'released_lots' => null,
+                    'consumed_at' => null,
+                    // Nobody recorded it: it was worked out when the order was called
+                    // off, and is worked out again when the batch ends.
+                    ...($allocation->consumption_recorded ? [] : ['consumed_qty' => 0, ...$this->priceSnapshot($allocation, 0)]),
                 ]);
             }
         });
     }
 
+    /**
+     * The batch was cancelled: it keeps what it has used, and the rest goes back
+     * to stock and to its lots, as when its order is called off. For good, as a
+     * cancelled batch does not start again.
+     *
+     * Call it in the transaction that cancels the batch, with its order locked:
+     * starting and finishing steps lock it as well.
+     */
     public function returnForBatch(Batch $batch): void
     {
         DB::transaction(function () use ($batch) {
-            $allocations = MaterialAllocation::where('batch_id', $batch->id)
+            $allocations = $this->lockedByMaterial()
+                ->where('batch_id', $batch->id)
                 ->where('status', MaterialAllocation::STATUS_ALLOCATED)
-                ->lockForUpdate()
-                ->with('material')
                 ->get();
+            $consumed = $allocations->mapWithKeys(fn (MaterialAllocation $allocation) => [$allocation->id => $this->consumedSoFar($allocation)])->all();
+            $this->bookLocations($allocations, $consumed);
 
             foreach ($allocations as $allocation) {
-                if ($allocation->material) {
-                    $this->stockMovements->record(
-                        $allocation->material,
-                        StockMovement::TYPE_RETURN,
-                        (float) $allocation->allocated_qty,
-                        sourceType: StockMovement::SOURCE_BATCH,
-                        sourceId: $allocation->batch_id,
-                        reason: StockMovementReason::make('Batch #:batch cancelled — return to stock', ['batch' => $allocation->batch_id]),
-                    );
-                    $this->releaseReservation($allocation->material, (float) $allocation->allocated_qty);
-                }
-
-                // Give back anything already taken off the location: a cancelled batch
-                // consumed nothing, so a location that was debited by an operator's
-                // entry must be made whole again.
-                $this->consumptionLocation->reverse($allocation);
-
-                // Lot tracking: return picked qty back to each lot.
-                $this->lotPicking->returnPicksForAllocation($allocation);
-
-                $allocation->update([
-                    'status' => MaterialAllocation::STATUS_RETURNED,
-                    'returned_qty' => $allocation->allocated_qty,
-                ]);
+                $this->returnUnused($allocation, 'Batch #:batch cancelled — return to stock', $consumed[$allocation->id]);
             }
         });
     }
@@ -489,21 +534,24 @@ class MaterialAllocationService
         float $scrap = 0,
         ?string $notes = null,
     ): MaterialAllocation {
-        if ($allocation->status !== MaterialAllocation::STATUS_ALLOCATED) {
-            throw new \DomainException('Allocation must be in `allocated` status to record consumption.');
-        }
         if ($actualConsumed < 0 || $scrap < 0) {
             throw new \InvalidArgumentException('Consumed and scrap quantities must be non-negative.');
         }
 
         return DB::transaction(function () use ($allocation, $actualConsumed, $scrap) {
+            // Its batch may be finishing, or its order being called off, right now:
+            // once that has settled the allocation, nothing more can be recorded.
+            $allocation = MaterialAllocation::query()->lockForUpdate()->findOrFail($allocation->getKey());
+
+            if ($allocation->status !== MaterialAllocation::STATUS_ALLOCATED) {
+                throw new \DomainException('Allocation must be in `allocated` status to record consumption.');
+            }
+
             $allocation->update([
                 'consumed_qty' => $actualConsumed,
                 'consumption_recorded' => true,
                 'scrap_qty' => $scrap,
-                // Snapshot the price so historical cost reports stay stable.
-                'unit_price_snapshot' => $actualConsumed > 0 ? $allocation->material?->unit_price : null,
-                'price_currency_snapshot' => $actualConsumed > 0 ? $allocation->material?->price_currency : null,
+                ...$this->priceSnapshot($allocation, $actualConsumed),
             ]);
 
             // Take it off the location it came from — consumed plus scrap, since both
@@ -665,14 +713,15 @@ class MaterialAllocationService
         $blockNegative = $this->blockNegativeStockEnabled();
         $genealogyStepId = $stepId ?? $attributeStepId;
 
-        return DB::transaction(function () use ($batch, $user, $bom, $filter, $stepId, $genealogyStepId, $picksByMaterial, $blockNegative) {
+        // By material, as settling and reopening lock them, so that batches
+        // starting and ending at the same time cannot deadlock.
+        $items = collect($bom)->filter($filter)
+            ->sortBy(fn (array $item) => $item['material_id'] ?? $this->resolveMaterialReadonly($item)?->id);
+
+        return DB::transaction(function () use ($batch, $user, $items, $stepId, $genealogyStepId, $picksByMaterial, $blockNegative) {
             $allocations = collect();
 
-            foreach ($bom as $bomItem) {
-                if (! $filter($bomItem)) {
-                    continue;
-                }
-
+            foreach ($items as $bomItem) {
                 $existing = MaterialAllocation::where('batch_id', $batch->id)
                     ->where('material_id', $bomItem['material_id'] ?? null)
                     ->first();
@@ -755,16 +804,306 @@ class MaterialAllocationService
             return;
         }
 
-        foreach ($allocation->lotPicks as $pick) {
+        // Charges have one decimal less than picks. They are out of date when
+        // they add up to more than was used: a correction could not be booked,
+        // for example with the Warehouses module off.
+        $rounding = 0.0005 * $allocation->lotPicks->count();
+        $upToDate = (float) $allocation->lotPicks->sum('location_deducted_qty')
+            <= (float) $allocation->consumed_qty + (float) $allocation->scrap_qty + $rounding;
+
+        // A lot that moved between warehouses can have a pick in each.
+        foreach ($allocation->lotPicks->groupBy('material_lot_id') as $lotId => $picks) {
+            // What was charged to it, when that is more than was picked: used
+            // beyond the pick, or after the pick was returned.
+            $charged = (float) $picks->sum('location_deducted_qty');
+            $picked = (float) $picks->sum('picked_qty');
+            $used = $upToDate && $charged - $picked > 0.0005 * $picks->count() ? $charged : $picked;
+            if ($used <= 0) {
+                continue;
+            }
+
             BatchStepLotConsumption::create([
                 'batch_step_id' => $allocation->batch_step_id,
-                'material_lot_id' => $pick->material_lot_id,
+                'material_lot_id' => $lotId,
                 'sublot_id' => null, // sublots are phase 2
-                'quantity_consumed' => $pick->picked_qty,
-                'consumed_at' => now(),
+                'quantity_consumed' => $used,
+                // The allocation's own time once it is settled, so these rows can be told apart.
+                'consumed_at' => $allocation->consumed_at ?? now(),
                 'recorded_by_id' => null, // system-recorded at batch completion
             ]);
         }
+    }
+
+    /**
+     * Take back the genealogy written when the order was called off: the batch
+     * carries on, and writes it once it ends. Rows people recorded stay.
+     */
+    private function removeGenealogy(MaterialAllocation $allocation): void
+    {
+        if (! $allocation->batch_step_id || ! $allocation->consumed_at) {
+            return;
+        }
+
+        BatchStepLotConsumption::where('batch_step_id', $allocation->batch_step_id)
+            ->whereIn('material_lot_id', $allocation->lotPicks()->pluck('material_lot_id'))
+            ->whereNull('recorded_by_id')
+            ->where('consumed_at', $allocation->consumed_at)
+            ->delete();
+    }
+
+    /**
+     * Allocations to settle, locked. By material, so two batches or orders
+     * called off at the same time lock their materials in the same order.
+     *
+     * @return \Illuminate\Database\Eloquent\Builder<MaterialAllocation>
+     */
+    private function lockedByMaterial(): \Illuminate\Database\Eloquent\Builder
+    {
+        return MaterialAllocation::query()
+            ->orderBy('material_id')->orderBy('id')
+            ->lockForUpdate()
+            ->with(['material', 'lotPicks', 'batch', 'batchStep']);
+    }
+
+    /** @return \Illuminate\Database\Eloquent\Builder<MaterialAllocation> */
+    private function inUnfinishedBatches(WorkOrder $workOrder): \Illuminate\Database\Eloquent\Builder
+    {
+        return $this->lockedByMaterial()
+            ->whereIn('batch_id', Batch::query()
+                ->where('work_order_id', $workOrder->id)
+                ->whereNotIn('status', [Batch::STATUS_DONE, Batch::STATUS_CANCELLED])
+                ->select('id'));
+    }
+
+    /**
+     * Settle an allocation whose batch stops before it is finished: what it has
+     * used stays used and traceable, and the rest goes back to stock and its lots.
+     *
+     * @return array{qty: float, lots: list<array{material_lot_id: int, qty: float, strategy: string}>} what went back
+     */
+    private function returnUnused(MaterialAllocation $allocation, string $reason, float $consumed): array
+    {
+        $used = $consumed + (float) $allocation->scrap_qty;
+        $returned = $this->settle($allocation, $consumed, $reason);
+        $lots = $this->lotPicking->returnUnusedForAllocation($allocation, $used);
+
+        $allocation->update([
+            'status' => $used > 0 ? MaterialAllocation::STATUS_CONSUMED : MaterialAllocation::STATUS_RETURNED,
+            'consumed_qty' => $consumed,
+            'consumed_at' => $used > 0 ? now() : null,
+            'returned_qty' => (float) $allocation->returned_qty + $returned,
+            ...$this->priceSnapshot($allocation, $consumed),
+        ]);
+
+        $this->writeGenealogy($allocation->load('lotPicks'));
+
+        return ['qty' => $returned, 'lots' => $lots];
+    }
+
+    /**
+     * What an unfinished batch has consumed of an allocation: what was recorded.
+     * If nothing was, the pieces its step has dealt with have used their share:
+     * passed on, scrapped or held for rework (the pieces the batch made, when it
+     * has no step). So have pieces reported on the order itself.
+     *
+     * Material taken at the start is for the whole batch, though it is linked to
+     * the step started first. If that one was skipped after all, or another
+     * variant was chosen, the first step that has been worked on counts instead.
+     */
+    private function consumedSoFar(MaterialAllocation $allocation): float
+    {
+        if ($allocation->consumption_recorded) {
+            return (float) $allocation->consumed_qty;
+        }
+
+        $allocated = (float) $allocation->allocated_qty;
+        $target = (float) $allocation->batch->target_qty;
+        $pieces = $this->piecesOnSteps($allocation)['all'] + $this->piecesReportedOnOrder($allocation);
+
+        // Material handed back meanwhile was not used, so the share is of what
+        // the whole batch needed, up to what is still here.
+        return $target > 0
+            ? round(min($allocated, max($allocated, (float) $allocation->expected_qty) * $pieces / $target), 4)
+            : 0.0;
+    }
+
+    /**
+     * Pieces its step has dealt with: the good ones it passed on, and all of
+     * them with those scrapped or held for rework.
+     *
+     * @return array{good: float, all: float}
+     */
+    private function piecesOnSteps(MaterialAllocation $allocation): array
+    {
+        $batch = $allocation->batch;
+        $step = $allocation->batchStep;
+        if ($step?->status === BatchStep::STATUS_SKIPPED && $this->takenAtStart($allocation)) {
+            $step = $batch->steps()
+                ->where(fn ($query) => $query->whereIn('status', [BatchStep::STATUS_IN_PROGRESS, BatchStep::STATUS_DONE])
+                    ->orWhere(fn ($left) => $left->where('status', '!=', BatchStep::STATUS_SKIPPED)
+                        ->where(fn ($pieces) => $pieces->where('passed_qty', '>', 0)->orWhere('scrap_qty', '>', 0))))
+                ->reorder('step_number')->first();
+        }
+        if ($step === null) {
+            return ['good' => (float) $batch->produced_qty, 'all' => (float) $batch->produced_qty];
+        }
+
+        $good = (float) $step->passed_qty;
+        $all = $good + (float) $step->scrap_qty + (float) $step->rework_held_qty;
+
+        // A machine used to finish a step without recording its pieces, so none
+        // reached the steps after it either. Otherwise a finished step without
+        // any had none to work on.
+        if ($all <= 0 && $step->status === BatchStep::STATUS_DONE && ! ProductionFlow::isTransfer()
+            && $batch->steps()->where('step_number', '<=', $step->step_number)
+                ->where('status', BatchStep::STATUS_DONE)->whereNull('completed_by_id')
+                ->where('passed_qty', '<=', 0)->where('scrap_qty', '<=', 0)->exists()) {
+            $good = $all = (float) $batch->target_qty;
+        }
+
+        return ['good' => $good, 'all' => $all];
+    }
+
+    /**
+     * This batch's share of the pieces reported on its order itself. In transfer
+     * flow all of them are on the steps.
+     *
+     * Which batch made them is not known, so those that took this material share
+     * them by what each has left to make. First comes off what is accounted for:
+     * finished batches' pieces, good ones on the steps of the others (the order
+     * counts no scrap), and good ones that cancelled batches were charged for. So
+     * no piece is charged twice, in whichever order batches are cancelled.
+     */
+    private function piecesReportedOnOrder(MaterialAllocation $allocation): float
+    {
+        $order = $allocation->batch->workOrder;
+        if ($order === null || ProductionFlow::isTransfer()) {
+            return 0.0;
+        }
+
+        $reported = (float) $order->produced_qty - (float) $order->batches()->where('status', Batch::STATUS_DONE)->sum('produced_qty');
+        if ($reported <= 0) {
+            return 0.0;
+        }
+
+        $taken = MaterialAllocation::query()
+            ->where('material_id', $allocation->material_id)
+            ->whereIn('batch_id', $order->batches()->where('status', '!=', Batch::STATUS_DONE)->select('id'))
+            ->with(['batch', 'batchStep'])->get();
+        $room = [];
+
+        foreach ($taken as $one) {
+            $target = (float) $one->batch->target_qty;
+
+            $pieces = $this->piecesOnSteps($one);
+
+            if ($one->batch->status === Batch::STATUS_CANCELLED) {
+                // Never more than it was to make: the rest was waste. Pieces that
+                // were not good used material too, unless that is recorded as
+                // scrap, which is not part of what was consumed.
+                $needed = max((float) $one->allocated_qty, (float) $one->expected_qty);
+                $made = fn (float $quantity) => $needed > 0 ? min($target, $target * $quantity / $needed) : 0.0;
+                $notGood = max(0.0, $pieces['all'] - $pieces['good'] - $made((float) $one->scrap_qty));
+                $reported -= max($pieces['good'], $made((float) $one->consumed_qty) - $notGood);
+
+                continue;
+            }
+
+            $reported -= $pieces['good'];
+            $room[$one->id] = max(0.0, $target - $pieces['all']);
+        }
+
+        $total = array_sum($room);
+
+        return $reported > 0 && $total > 0 ? ($room[$allocation->id] ?? 0.0) * min(1, $reported / $total) : 0.0;
+    }
+
+    private function takenAtStart(MaterialAllocation $allocation): bool
+    {
+        return collect($allocation->batch->workOrder?->process_snapshot['bom'] ?? [])->contains(
+            fn (array $item) => $this->isStartItem($item) && (! empty($item['material_id'])
+                ? (int) $item['material_id'] === (int) $allocation->material_id
+                : ($item['material_code'] ?? null) === $allocation->material?->code)
+        );
+    }
+
+    /**
+     * Bring the location balances of all these allocations in line before any
+     * of their materials is touched. Recording consumption and posting documents
+     * lock a balance before its material. Settling one allocation after another
+     * would hold the material of the first while it waits for the balance of the
+     * next one, which such a booking may hold while it waits for that material.
+     *
+     * @param  Collection<int, MaterialAllocation>  $allocations
+     * @param  array<int, float>  $consumed  by allocation id
+     */
+    private function bookLocations(Collection $allocations, array $consumed): void
+    {
+        foreach ($allocations as $allocation) {
+            $this->consumptionLocation->deduct($allocation, $consumed[$allocation->id] + (float) $allocation->scrap_qty);
+        }
+    }
+
+    /**
+     * Close an allocation's books: end its reservation, put back what was not
+     * used and bring its location's balance in line. The caller saves the
+     * outcome on the allocation.
+     *
+     * @return float what went back to stock (nothing, if the material was deleted)
+     */
+    private function settle(MaterialAllocation $allocation, float $consumed, string $leftoverReason): float
+    {
+        $scrap = (float) $allocation->scrap_qty;
+        $leftover = max(0, (float) $allocation->allocated_qty - $consumed - $scrap);
+
+        // Finalise the location balance against the quantity that actually
+        // stands. Deducts only the part not already booked by the operator's
+        // own entries, so a batch whose consumption was recorded step by step
+        // is not deducted twice. Scrap counts: it physically left the store
+        // too — only the leftover returned below stayed behind.
+        //
+        // Before the material is touched: recording consumption and posting
+        // documents lock the balance first too.
+        $this->consumptionLocation->deduct($allocation, $consumed + $scrap);
+
+        $this->releaseReservation($allocation->material, (float) $allocation->allocated_qty);
+
+        if ($leftover > 0 && $allocation->material) {
+            $this->stockMovements->record(
+                $allocation->material,
+                StockMovement::TYPE_RETURN,
+                $leftover,
+                sourceType: StockMovement::SOURCE_BATCH,
+                sourceId: $allocation->batch_id,
+                reason: StockMovementReason::make($leftoverReason, ['batch' => $allocation->batch_id]),
+            );
+        }
+
+        if ($scrap > 0 && $allocation->material) {
+            $this->stockMovements->record(
+                $allocation->material,
+                StockMovement::TYPE_SCRAP,
+                0, // scrap is a status change, not a stock delta — already left stock at allocation time
+                sourceType: StockMovement::SOURCE_BATCH,
+                sourceId: $allocation->batch_id,
+                reason: StockMovementReason::make('Batch #:batch scrap qty recorded', ['batch' => $allocation->batch_id]),
+            );
+        }
+
+        return $allocation->material ? $leftover : 0.0;
+    }
+
+    /**
+     * The price at the time, so historical cost reports stay stable.
+     *
+     * @return array{unit_price_snapshot: mixed, price_currency_snapshot: mixed}
+     */
+    private function priceSnapshot(MaterialAllocation $allocation, float $consumed): array
+    {
+        return [
+            'unit_price_snapshot' => $consumed > 0 ? $allocation->material?->unit_price : null,
+            'price_currency_snapshot' => $consumed > 0 ? $allocation->material?->price_currency : null,
+        ];
     }
 
     private function releaseReservation(?Material $material, float $qty): void

@@ -2,6 +2,7 @@
 
 namespace App\Services\Material;
 
+use App\Models\AllocationLotPick;
 use App\Models\MaterialAllocation;
 use App\Models\MaterialLot;
 use App\Models\StockMovement;
@@ -9,6 +10,8 @@ use App\Models\User;
 use App\Models\Warehouse;
 use App\Services\Warehouse\WarehouseStockService;
 use App\Support\ModuleRegistry;
+use App\Support\Proportion;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -187,17 +190,6 @@ class ConsumptionLocationService
     }
 
     /**
-     * Give back everything this allocation took off its location(s) — used when a
-     * batch is cancelled after consumption had already been booked.
-     *
-     * @return array<int, StockMovement>
-     */
-    public function reverse(MaterialAllocation $allocation, ?User $user = null): array
-    {
-        return $this->deduct($allocation, 0, $user);
-    }
-
-    /**
      * Which location this allocation's material comes off.
      *
      * Once something has been deducted the answer is frozen on the allocation: a
@@ -237,36 +229,60 @@ class ConsumptionLocationService
      * Lot picks are not guaranteed to sit in one store — lot selection is FEFO across
      * the material's lots, so a single allocation can legitimately draw from two.
      * Each pick's share therefore goes to its own lot's warehouse (falling back to the
-     * allocation's location for a lot that names none), proportionally to what was
-     * picked from it, so no store is ever charged for material another one gave up.
-     * With nothing picked by lot, the whole delta goes to the allocation's location.
+     * allocation's location for a lot that names none), so no store is ever charged
+     * for material another one gave up. With nothing picked by lot, the whole delta
+     * goes to the allocation's location.
      *
-     * The shares are proportional to `picked_qty`, which does not change after the
-     * fact — so a later correction splits exactly the way the deduction did and every
-     * store is credited back precisely what it gave.
+     * What each pick has been charged so far is kept on it, because the picked
+     * quantities can change: part of them is returned, or the order is reopened and
+     * takes other lots. More is shared out by what each pick still has to be charged,
+     * and only what exceeds all of it by what was picked. A correction down gives
+     * back first what each pick was charged beyond what was picked, and then by
+     * what is left of its charge.
      *
      * @return array<int, array{total: float, lots: array<int, float>}>
      */
     private function splitByLocation(MaterialAllocation $allocation, float $delta, Warehouse $fallback): array
     {
-        $picks = $allocation->lotPicks->filter(fn ($pick) => (float) $pick->picked_qty > 0);
-        $total = (float) $picks->sum('picked_qty');
+        $picks = $allocation->lotPicks()->with('lot')
+            ->where(fn ($query) => $query->where('picked_qty', '>', 0)->orWhere('location_deducted_qty', '>', 0))
+            ->orderBy('id')->get()->keyBy('id');
 
-        if ($total <= 0) {
+        if ($picks->isEmpty()) {
             return [$fallback->id => ['total' => $delta, 'lots' => []]];
         }
 
+        $charged = $picks->map(fn ($pick) => (float) $pick->location_deducted_qty)->all();
+        // All of them returned: what was charged is all there is to go by.
+        $picked = $picks->map(fn ($pick) => (float) $pick->picked_qty)->all();
+        $picked = array_sum($picked) > 0 ? $picked : $charged;
+
+        $created = [];
+        if ($delta > 0) {
+            $room = $picks->map(fn ($pick) => max(0.0, round((float) $pick->picked_qty - (float) $pick->location_deducted_qty, 3)))->all();
+            $shares = Proportion::split($delta, $room, $room, 3);
+            $beyond = round($delta - array_sum($shares), 3);
+            if ($beyond > 0) {
+                $created = $this->picksWhereLotsAreNow($allocation, $picks);
+                foreach ($created as $id => $pick) {
+                    $picks[$id] = $pick;
+                    $charged[$id] = $picked[$id] = $shares[$id] = 0.0;
+                }
+            }
+            $over = Proportion::split($beyond, $this->whereLotsAreNow($picks, $picked), decimals: 3);
+        } else {
+            $beyond = $picks->map(fn ($pick) => max(0.0, round((float) $pick->location_deducted_qty - (float) $pick->picked_qty, 3)))->all();
+            $first = Proportion::split(-$delta, $beyond, $beyond, 3);
+            $still = $picks->map(fn ($pick, $id) => round($charged[$id] - $first[$id], 3))->all();
+            $then = Proportion::split(round(-$delta - array_sum($first), 3), $still, $still, 3);
+            $shares = $picks->map(fn ($pick, $id) => round($first[$id] + $then[$id], 3))->all();
+            $over = Proportion::split(round(-$delta - array_sum($shares), 3), $picked, decimals: 3);
+        }
+
         $split = [];
-        $assigned = 0.0;
 
-        foreach ($picks->values() as $index => $pick) {
-            // The last share takes the remainder, so rounding can never leave the
-            // per-location rows summing to something other than the delta.
-            $share = $index === $picks->count() - 1
-                ? round($delta - $assigned, 3)
-                : round($delta * ((float) $pick->picked_qty / $total), 3);
-
-            $assigned = round($assigned + $share, 3);
+        foreach ($picks as $id => $pick) {
+            $share = round(($shares[$id] + $over[$id]) * ($delta > 0 ? 1 : -1), 3);
 
             if (abs($share) < 0.0005) {
                 continue;
@@ -277,17 +293,77 @@ class ConsumptionLocationService
             $warehouseId = (int) ($pick->consumption_warehouse_id ?: $pick->lot?->warehouse_id ?: $fallback->id);
             $lotId = (int) $pick->material_lot_id;
 
-            if ($pick->consumption_warehouse_id === null) {
-                // Freeze it on first use, inside the caller's transaction — a deduction
-                // refused further down rolls this back with it.
-                $pick->update(['consumption_warehouse_id' => $warehouseId]);
-            }
+            // Inside the caller's transaction — a deduction refused further down
+            // rolls this back with it.
+            $pick->update([
+                'consumption_warehouse_id' => $warehouseId,
+                'location_deducted_qty' => round($charged[$id] + $share, 3),
+            ]);
 
             $split[$warehouseId]['total'] = round(($split[$warehouseId]['total'] ?? 0) + $share, 3);
             $split[$warehouseId]['lots'][$lotId] = round(($split[$warehouseId]['lots'][$lotId] ?? 0) + $share, 3);
         }
 
+        // One made for usage beyond the picks that got none of it.
+        if ($created !== []) {
+            AllocationLotPick::query()->whereKey(array_keys($created))
+                ->where('picked_qty', '<=', 0)->where('location_deducted_qty', '<=', 0)->delete();
+        }
+
+        ksort($split); // Deterministic lock order, as for the lots.
+
         return $split;
+    }
+
+    /**
+     * A pick charged to nothing yet for each lot whose picks are all charged to
+     * warehouses it has left, so what is used beyond them is booked where the lot
+     * is now. Those picks keep their charges, for a correction to give back.
+     *
+     * @param  Collection<int, AllocationLotPick>  $picks
+     * @return array<int, AllocationLotPick> by id
+     */
+    private function picksWhereLotsAreNow(MaterialAllocation $allocation, Collection $picks): array
+    {
+        $created = [];
+
+        foreach ($picks->groupBy('material_lot_id') as $ofLot) {
+            $lot = $ofLot->first()->lot;
+            if (! $lot?->warehouse_id || $ofLot->contains(fn ($pick) => $pick->consumption_warehouse_id === null
+                || $pick->consumption_warehouse_id == $lot->warehouse_id)) {
+                continue;
+            }
+
+            $pick = $allocation->lotPicks()->create([
+                'material_lot_id' => $lot->id,
+                'picked_qty' => 0,
+                'picking_strategy' => $ofLot->first()->picking_strategy,
+            ])->setRelation('lot', $lot);
+            $created[$pick->id] = $pick;
+        }
+
+        return $created;
+    }
+
+    /**
+     * A lot that moved can have a pick in each warehouse. What is used beyond
+     * all of them comes from where it is now.
+     *
+     * @param  Collection<int, AllocationLotPick>  $picks
+     * @param  array<int, float>  $picked  by pick
+     * @return array<int, float> the same total for each lot, all of it on one of its picks
+     */
+    private function whereLotsAreNow(Collection $picks, array $picked): array
+    {
+        $weights = array_fill_keys(array_keys($picked), 0.0);
+
+        foreach ($picks->groupBy('material_lot_id') as $ofLot) {
+            $now = $ofLot->first(fn ($pick) => $pick->consumption_warehouse_id === null
+                || $pick->consumption_warehouse_id == $pick->lot?->warehouse_id) ?? $ofLot->last();
+            $weights[$now->id] = $ofLot->sum(fn ($pick) => $picked[$pick->id]);
+        }
+
+        return $weights;
     }
 
     /**
