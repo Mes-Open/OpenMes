@@ -310,10 +310,12 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
   week, as the year is then the month's. The planner, the material check and line load all
   use the saved year. The planner board used to show an order in that week of every year,
   and the month view left out its last week when that was only partly in view. A migration
-  corrects the years of existing orders that don't fit when the order was created. Others
-  stay as they were: if an older order was moved to a week across New Year, its year can
-  still be the old one. Import it again with its week to fix it. An order in a week that doesn't exist is now in the backlog: it used
-  to be on no board.
+  fills in a missing year, and moves a week 53 saved with a year that has none to the year
+  next to it that has one (an import on 1 January 2027 saved week 53 of 2027). A saved week
+  and year that exist are never changed, as a year that was typed in can't be told from one
+  the import filled in: an order imported around New Year can still have the calendar year.
+  Import it again with its week, or move it on the planner, to fix it. An order in a week
+  that doesn't exist is now in the backlog: it used to be on no board.
 
 - **Process template edits reach orders that have not started, and only those.** An
   order now freezes each step's checklist items, typed outputs and work-instruction media
