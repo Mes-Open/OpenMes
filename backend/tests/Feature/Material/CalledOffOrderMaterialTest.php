@@ -582,6 +582,36 @@ class CalledOffOrderMaterialTest extends TestCase
         $this->assertSame([2.0, 2.0], WarehouseStock::whereNotNull('material_lot_id')->orderBy('warehouse_id')->pluck('quantity')->map(fn ($q) => (float) $q)->all());
     }
 
+    public function test_no_empty_pick_is_left_for_a_lot_that_gets_none_of_the_usage_beyond_the_picks(): void
+    {
+        $this->setting('lot_tracking_enabled', true);
+        $first = $this->lot('A', 2, '2027-01-01');
+        $second = $this->lot('B', 2, '2027-06-01');
+        $this->storeWithLot('WH1', $first);
+        $this->storeWithLot('WH2', $second);
+        $this->allocations->recordConsumption($this->allocate(), 4); // 2 at each
+        // A was handed back after it was charged, and has moved on since.
+        AllocationLotPick::where('material_lot_id', $first->id)->update(['picked_qty' => 0]);
+        WarehouseStock::where('warehouse_id', $this->storeWithLot('WH3', $first->fresh())->id)->update(['quantity' => 5]);
+        WarehouseStock::where('warehouse_id', $second->warehouse_id)->update(['quantity' => 1]);
+
+        $this->allocations->recordConsumption($this->allocation(), 5);
+
+        // B, still picked, takes it all, and A gets no pick of its own for nothing.
+        $this->assertSame(2, AllocationLotPick::count());
+        $this->assertEqualsWithDelta(3, (float) AllocationLotPick::where('material_lot_id', $second->id)->sole()->location_deducted_qty, 0.0001);
+    }
+
+    public function test_a_step_finished_before_the_credit_was_kept_counts_none_beyond_what_reached_it(): void
+    {
+        $this->order->update(['line_id' => Line::factory()->create()->id]);
+        $this->step->update(['status' => BatchStep::STATUS_DONE, 'passed_qty' => 4, 'finish_credit_qty' => null]);
+
+        app(LegacyMachineCounting::class)->countStep(new TopicMapping, ['line_id' => $this->order->line_id, 'step_number' => 1], [], null);
+
+        $this->assertEquals(4, (float) $this->step->fresh()->passed_qty);
+    }
+
     public function test_what_an_order_has_taken_from_each_lot_follows_what_each_was_charged(): void
     {
         $this->setting('lot_tracking_enabled', true);
