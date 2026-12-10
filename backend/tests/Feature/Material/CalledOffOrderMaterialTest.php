@@ -899,6 +899,32 @@ class CalledOffOrderMaterialTest extends TestCase
         app(LegacyMachineCounting::class)->countStep(new TopicMapping, ['line_id' => $this->order->line_id, 'step_number' => 2], [], null);
 
         $this->assertEquals(4, (float) $second->fresh()->passed_qty);
+
+        // Also once the step before has caught up: finishing passed nothing on.
+        $this->step->update(['passed_qty' => 4]);
+        app(LegacyMachineCounting::class)->countStep(new TopicMapping, ['line_id' => $this->order->line_id, 'step_number' => 2], [], null);
+
+        $this->assertEquals(5, (float) $second->fresh()->passed_qty);
+    }
+
+    public function test_pulses_after_a_step_was_finished_count_once_those_it_passed_on_are_in(): void
+    {
+        $this->step->update(['passed_qty' => 4]);
+        $second = BatchStep::factory()->create(['batch_id' => $this->batch->id, 'step_number' => 2, 'status' => BatchStep::STATUS_IN_PROGRESS, 'workstation_id' => null, 'passed_qty' => 1, 'scrap_qty' => 0]);
+        $this->order->update(['line_id' => Line::factory()->create()->id]);
+        $this->machineFinishes($second); // passes on the other 3
+        $this->assertEquals(4, (float) $second->fresh()->passed_qty);
+        $pulse = fn () => app(LegacyMachineCounting::class)->countStep(new TopicMapping, ['line_id' => $this->order->line_id, 'step_number' => 2], [], null);
+
+        // One more piece reaches it after that.
+        $this->step->update(['passed_qty' => 5]);
+        foreach ([1, 2, 3] as $piece) {
+            $pulse();
+        }
+        $this->assertEquals(4, (float) $second->fresh()->passed_qty);
+
+        $pulse();
+        $this->assertEquals(5, (float) $second->fresh()->passed_qty);
     }
 
     public function test_pieces_reported_on_the_order_have_used_their_material(): void

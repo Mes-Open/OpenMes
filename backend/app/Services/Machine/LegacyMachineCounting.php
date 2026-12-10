@@ -155,15 +155,16 @@ class LegacyMachineCounting
             }
             $step = $query->latest('id')->first();
             if ($step) {
-                // Finishing a step passes on all the pieces that reached it, so
-                // one counted after that is already in. Not when none did, or
-                // when more was counted here than on the step before: finishing
-                // then passed on nothing.
-                $reached = $step->incomingQty();
-                $dealtWith = round((float) $step->passed_qty + (float) $step->scrap_qty + (float) $step->rework_held_qty, 2);
-                $counted = $step->status === BatchStep::STATUS_DONE && $reached > 0 && $dealtWith <= $reached
-                    ? min($increment, $step->availableQty())
-                    : $increment;
+                // Finishing a step passes on the pieces that reached it and were
+                // not counted yet, so a pulse for one of those is already in.
+                // Only as many as finishing passed on: when it passed on none,
+                // or once those are counted, a pulse is a piece of its own. A
+                // pulse is a whole piece, so part of one left over takes it.
+                $credit = $step->status === BatchStep::STATUS_DONE ? (float) $step->finish_credit_qty : 0.0;
+                $counted = max(0, $increment - (int) ceil($credit));
+                if ($credit > 0) {
+                    $step->update(['finish_credit_qty' => max(0, round($credit - $increment, 2))]);
+                }
                 if ($counted > 0) {
                     $step->increment('passed_qty', $counted);
                 }
