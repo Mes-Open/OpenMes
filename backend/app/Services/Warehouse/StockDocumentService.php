@@ -259,6 +259,13 @@ class StockDocumentService
             $this->linkLotByNumber($document, $line, $material, $user);
         }
 
+        // The lot row before any balance or the material: the order a lot named by its
+        // number is locked in, so a posting that names the lot by id, or a cancellation,
+        // cannot deadlock with it. adjustLot() re-reads the row under this same lock.
+        if ($material && $line->material_lot_id !== null) {
+            MaterialLot::whereKey($line->material_lot_id)->lockForUpdate()->first();
+        }
+
         // Before anything moves: an issue the stock cannot cover is refused here, not
         // rolled back after the balances have already been written.
         if ($material) {
@@ -481,12 +488,20 @@ class StockDocumentService
 
         // What the lot holds here, plus whatever of it no warehouse balance accounts
         // for. A lot from before per-warehouse lot stock has no balance row, or only
-        // the negative one its first issue left, and that remainder can only be where
-        // the lot itself says it is (or anywhere, when it says nowhere).
-        $located = (float) WarehouseStock::where('material_lot_id', $lot->id)->sum('quantity');
-        $unlocated = max(0.0, (float) $lot->quantity_available - $located);
+        // the negative ones its issues left, and that remainder can only be where the
+        // lot itself says it is (or anywhere, when it says nowhere). Only positive rows
+        // place stock: a negative row is unplaced stock already issued, which
+        // quantity_available has already dropped by.
+        //
+        // The other warehouses' rows are read without a lock: document postings of this
+        // lot are serialised by its row lock, and only a concurrent shop-floor
+        // consumption elsewhere can move them, which at worst makes this figure stale.
+        $placed = (float) WarehouseStock::where('material_lot_id', $lot->id)
+            ->where('quantity', '>', 0)
+            ->sum('quantity');
+        $unplaced = max(0.0, (float) $lot->quantity_available - $placed);
         $belongsHere = $lot->warehouse_id === null || (int) $lot->warehouse_id === (int) $document->warehouse_id;
-        $heldHere = (float) ($here?->quantity ?? 0) + ($belongsHere ? $unlocated : 0.0);
+        $heldHere = max(0.0, (float) ($here?->quantity ?? 0)) + ($belongsHere ? $unplaced : 0.0);
 
         if ($heldHere <= 0.00005) {
             throw ValidationException::withMessages([

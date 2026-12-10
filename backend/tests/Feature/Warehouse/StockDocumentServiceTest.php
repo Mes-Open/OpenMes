@@ -891,4 +891,31 @@ class StockDocumentServiceTest extends TestCase
         $this->assertArrayHasKey('lines.2.material_id', $errors);
         $this->assertArrayHasKey('lines.2.material_lot_id', $errors);
     }
+
+    public function test_unplaced_lot_stock_once_issued_cannot_be_issued_again_elsewhere(): void
+    {
+        // A lot from before per-warehouse lot stock (3, placed nowhere) that later got
+        // a receipt of 5 at the first warehouse.
+        $first = $this->rawWarehouse();
+        $second = Warehouse::factory()->rawMaterial()->create(['code' => 'RAW-2']);
+        $third = Warehouse::factory()->rawMaterial()->create(['code' => 'RAW-3']);
+        $material = $this->lotTrackedMaterial();
+        $material->update(['stock_quantity' => 8]);
+        $lot = MaterialLot::factory()->create([
+            'material_id' => $material->id, 'lot_number' => 'OLD-2', 'warehouse_id' => null,
+            'quantity_received' => 3, 'quantity_available' => 3, 'status' => MaterialLot::STATUS_RELEASED,
+        ]);
+        foreach ([$second, $third] as $warehouse) {
+            WarehouseStock::factory()->create(['warehouse_id' => $warehouse->id, 'material_id' => $material->id, 'quantity' => 3]);
+        }
+        $this->service->post($this->receiptOf($material, 'OLD-2', 5, $first));
+
+        // The 3 placed nowhere may come out of the second warehouse …
+        $this->service->post($this->issueOf($material, 'OLD-2', 3, $second));
+        $this->assertEquals(5, (float) $lot->fresh()->quantity_available);
+
+        // … but what is left sits in the first one, not in the third.
+        $this->assertIssueRefused($material, $lot, 3, $third, 'another warehouse');
+        $this->assertIssueRefused($material, $lot, 1, $second, 'another warehouse');
+    }
 }
