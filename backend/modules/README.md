@@ -74,7 +74,7 @@ Field by field:
 
 | Field | Meaning |
 |---|---|
-| `name` | Unique id. Alphanumeric/underscore/hyphen only. Must match the folder name. |
+| `name` | Unique id. Alphanumeric/underscore/hyphen only. Must match the folder name exactly (case included): a folder named otherwise, such as a backup copy `Foo.backup-123`, is not a module — Admin → Modules skips it and the log names it. |
 | `display_name` | Shown in Admin → Modules. |
 | `version` | Semantic version. |
 | `provider` | **Single** service-provider class. Must start with `Modules\`. This is the only entry point OpenMES loads. |
