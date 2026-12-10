@@ -187,9 +187,23 @@ if [ "$REUSE_ENV" = "1" ]; then
     NAME_PREFIX="$(env_get OPENMES_NAME_PREFIX)"
     APP_KEY="$(env_get APP_KEY)"
     PROJECT_NAME="$(env_get COMPOSE_PROJECT_NAME)"
+    REVERB_APP_KEY="$(env_get REVERB_APP_KEY)"
+    REVERB_APP_SECRET="$(env_get REVERB_APP_SECRET)"
+    REVERB_APP_ID="$(env_get REVERB_APP_ID)"
 fi
 DB_PASSWORD="${DB_PASSWORD:-$(gen_pass)}"
 ADMIN_PASSWORD="${ADMIN_PASSWORD:-$(gen_pass)}"
+
+# Reverb (live-sync WebSocket) credentials. The SECRET signs private-channel
+# subscriptions: a client that knows it can subscribe to any tenant's channel
+# without an account, so it must be unique per installation and never a shipped
+# default. Generated here like APP_KEY, written to this .env and shared by every
+# service through compose. Reused on re-run so existing browser sessions keep
+# connecting. The key and app id are public identifiers (the key travels in the
+# WebSocket URL), but there is no reason to leave them guessable either.
+REVERB_APP_KEY="${REVERB_APP_KEY:-$(gen_pass)}"
+REVERB_APP_SECRET="${REVERB_APP_SECRET:-$(gen_pass)}"
+REVERB_APP_ID="${REVERB_APP_ID:-$(gen_pass)}"
 # Keep any existing key, prefixed or not (Laravel accepts both): rotating it
 # logs everyone out and makes anything already encrypted with it unreadable.
 # An install older than this script writing APP_KEY has no key here, but its
@@ -279,6 +293,14 @@ APP_KEY=${APP_KEY}
 # SPA stateful hosts (must cover the host:port the app is served on, or the
 # live-sync /api requests 401 and lists render empty).
 SANCTUM_STATEFUL_DOMAINS=${SANCTUM_STATEFUL_DOMAINS}
+
+# ── Live-sync WebSocket (Reverb) ──────────────────────────────────────────────
+# Generated per installation and shared by every service. The SECRET signs
+# private-channel subscriptions; keep it private. Never reuse these values
+# across installations.
+REVERB_APP_ID=${REVERB_APP_ID}
+REVERB_APP_KEY=${REVERB_APP_KEY}
+REVERB_APP_SECRET=${REVERB_APP_SECRET}
 
 # ── Database ──────────────────────────────────────────────────────────────────
 POSTGRES_DB=openmmes
