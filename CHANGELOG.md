@@ -403,6 +403,13 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Fixed
 
+- **A module's routing graph keeps its nodes together.** When a module extending the
+  process template graph laid out its own nodes somewhere new, a step the user had dragged
+  stayed where it was and the module's nodes drifted away from it. The graph now re-flows
+  (dragged steps return to the layout) whenever any node lands somewhere new, and keeps
+  the drag when a refresh lays everything out the same. A module that adds or drops its
+  `frame` callback also re-frames the view.
+
 - **A connectivity container could switch the web app into debug mode.** The backend and
   the optional `mqtt-listener`, `modbus-poller` and `queue-worker` containers share
   `bootstrap/cache`, and every one of them compiled its own configuration into it on start.
