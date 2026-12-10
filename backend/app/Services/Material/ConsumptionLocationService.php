@@ -257,12 +257,14 @@ class ConsumptionLocationService
         $picked = $picks->map(fn ($pick) => (float) $pick->picked_qty)->all();
         $picked = array_sum($picked) > 0 ? $picked : $charged;
 
+        $created = [];
         if ($delta > 0) {
             $room = $picks->map(fn ($pick) => max(0.0, round((float) $pick->picked_qty - (float) $pick->location_deducted_qty, 3)))->all();
             $shares = Proportion::split($delta, $room, $room, 3);
             $beyond = round($delta - array_sum($shares), 3);
             if ($beyond > 0) {
-                foreach ($this->picksWhereLotsAreNow($allocation, $picks) as $id => $pick) {
+                $created = $this->picksWhereLotsAreNow($allocation, $picks);
+                foreach ($created as $id => $pick) {
                     $picks[$id] = $pick;
                     $charged[$id] = $picked[$id] = $shares[$id] = 0.0;
                 }
@@ -300,6 +302,12 @@ class ConsumptionLocationService
 
             $split[$warehouseId]['total'] = round(($split[$warehouseId]['total'] ?? 0) + $share, 3);
             $split[$warehouseId]['lots'][$lotId] = round(($split[$warehouseId]['lots'][$lotId] ?? 0) + $share, 3);
+        }
+
+        // One made for usage beyond the picks that got none of it.
+        if ($created !== []) {
+            AllocationLotPick::query()->whereKey(array_keys($created))
+                ->where('picked_qty', '<=', 0)->where('location_deducted_qty', '<=', 0)->delete();
         }
 
         ksort($split); // Deterministic lock order, as for the lots.
