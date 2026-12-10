@@ -32,8 +32,11 @@ class StockMovementService
     ): StockMovement {
         return DB::transaction(function () use ($material, $movementType, $signedQuantity, $user, $sourceType, $sourceId, $reason, $warehouseId, $adjustGlobal) {
             // Lock + re-read so the balance_after we record is the real
-            // post-mutation value, even under concurrency.
-            $locked = Material::where('id', $material->id)->lockForUpdate()->first();
+            // post-mutation value, even under concurrency. A location-only
+            // movement does not change it, so it takes no lock: a booking holds
+            // its location's balance, and must not wait there for the material
+            // that a call-off holds while it waits for that balance.
+            $locked = Material::where('id', $material->id)->when($adjustGlobal, fn ($query) => $query->lockForUpdate())->first();
 
             // Location-only movements pass adjustGlobal: false. Shop-floor consumption
             // is the case: the plant-wide quantity already went down when the material

@@ -21,7 +21,9 @@ class StoreReworkOperationRequest extends FormRequest
             return false;
         }
 
-        return $issue->workOrder ? $this->user()->can('update', $issue->workOrder) : true;
+        // An order that is there but not found is one this person may not see.
+        return $issue->work_order_id === null
+            || ($issue->workOrder !== null && $this->user()->can('update', $issue->workOrder));
     }
 
     public function rules(): array

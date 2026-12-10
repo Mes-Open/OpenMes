@@ -221,6 +221,26 @@ html.dark {
 }
 
 /* Custom styles for touch-optimized UI */
+@layer base {
+    /* <main> in AppLayout runs edge to edge, for the lists. A page that is one
+       centred column keeps its margins on screens no wider than the column.
+       They come on top of its max-width, so the content stays as wide as it
+       was where there is room. In the base layer, so a page's own padding
+       utility still wins; such a page adds box-border. */
+    .om-main > .mx-auto[class*='max-w-'] {
+        box-sizing: content-box;
+        padding: 1rem;
+
+        @media (width >= 48rem) {
+            padding: 1.5rem;
+        }
+
+        @media (width >= 64rem) {
+            padding: 2rem;
+        }
+    }
+}
+
 @layer components {
     /* Navigation */
     .nav-link {

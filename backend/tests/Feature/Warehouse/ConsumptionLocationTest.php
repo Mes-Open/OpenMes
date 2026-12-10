@@ -422,7 +422,7 @@ class ConsumptionLocationTest extends TestCase
         $this->assertEquals(435.0, $this->balance($warehouse, $material));
     }
 
-    public function test_cancelling_a_batch_gives_back_the_scrap_it_took_too(): void
+    public function test_cancelling_a_batch_keeps_what_it_used_and_scrapped_off_the_location(): void
     {
         $warehouse = $this->warehouse('WS-1');
         $material = Material::factory()->create();
@@ -434,8 +434,8 @@ class ConsumptionLocationTest extends TestCase
         $allocations->recordConsumption($allocation, 60, scrap: 5);
         $allocations->returnForBatch($allocation->batch);
 
-        $this->assertEquals(500.0, $this->balance($warehouse, $material));
-        $this->assertEquals(0.0, (float) $allocation->fresh()->location_deducted_qty);
+        $this->assertEquals(435.0, $this->balance($warehouse, $material));
+        $this->assertEquals(65.0, (float) $allocation->fresh()->location_deducted_qty);
     }
 
     /**
@@ -569,7 +569,7 @@ class ConsumptionLocationTest extends TestCase
         $this->assertEquals(495.0, $this->balance($second, $material));
     }
 
-    public function test_cancelling_a_batch_gives_the_location_its_material_back(): void
+    public function test_cancelling_a_batch_corrected_to_unused_leaves_the_location_whole(): void
     {
         $warehouse = $this->warehouse('WS-1');
         $material = Material::factory()->create();
@@ -580,6 +580,7 @@ class ConsumptionLocationTest extends TestCase
 
         $allocations->recordConsumption($allocation, 60);
         $this->assertEquals(440.0, $this->balance($warehouse, $material));
+        $allocations->recordConsumption($allocation, 0);
 
         $allocations->returnForBatch($allocation->batch);
 
