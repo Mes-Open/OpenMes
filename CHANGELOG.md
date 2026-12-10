@@ -850,6 +850,52 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
   as the work order page does. A required custom field used to refuse the report with
   nothing on screen to fill in.
 
+- **A step left running on a finished order no longer stops machine time.** It counted as a
+  second running step at its workstation, so a machine signal could not tell which step it
+  was for and recorded nothing. A signal now goes to the one step of an open order. A
+  finished order's step gets machine time only when no open order has a step running there,
+  as a batch can still be running after its order reached the plan. In the transfer flow it
+  never does. A paused, blocked or held order doesn't take the machine time of one that is
+  being worked on either. Also, two people entering time for the same operator or machine at the same
+  moment, on different steps, can no longer record the same period twice.
+- **An ERP sync no longer puts back material open orders have used.** The ERP learns what
+  an order used once the order is finished. Until then its figures still include it, and
+  reading them in put it back:
+  - a warehouse balance got back the consumption already booked there, so available stock
+    was too high as well. This covers running batches and finished batches of an order
+    that is still open;
+  - a lot got back what had been picked from it, so the same material could be picked
+    again;
+  - `stock_quantity` in material imports left out running batches, but not the finished
+    batches of an open order.
+
+  All of this is now left out until the order is finished, cancelled or rejected. If a
+  finished order is reopened, only batches that end after that are left out. Usage booked without
+  picking lots also stays off a warehouse total that a lot list rebuilds. So does usage
+  that had no warehouse to be booked at, for example with the Warehouses module off, also
+  when a running batch used more than it was given. The query that checks stock in the
+  warehouse rollout guide counts the same. A lot
+  that had run out can be picked again once the ERP reports more than was ever received.
+  Send the ERP's figures as they are. A physical count has to include what open orders have used
+  (see the warehouse rollout guide).
+- **Saving an account no longer drops roles the form doesn't show.** The form shows one role,
+  and saving someone else's account removed any others. They now stay unless a different
+  role is chosen, which replaces them all. The form names the other roles and says what
+  saving will do, and the list shows every role. The mobile app sends the role only when it
+  was changed. People who aren't administrators can't change their own roles, and the form
+  now says so.
+- **Every way of finishing an order records when it was finished.** The API and machine
+  messages didn't. The time no longer moves when a batch is still running after that.
+- **Resolving an issue that stopped a line also releases its own order when that has moved
+  to another line.** The order stayed blocked with no issue left open.
+- **The user list no longer offers Edit and Delete on accounts the server would refuse.**
+- **Sign-ins and sign-outs are logged once.** Laravel registered the listeners in
+  `app/Listeners` a second time, so each one ran twice and every sign-in, sign-out and
+  failed sign-in was in the audit log twice. Existing entries stay as they are.
+- **Pages with one centred column have their margins back.** On screens no wider than the
+  column, many pages (for example *Net requirements*, the reports and most forms)
+  ran right up to the edges. Lists still use the full width.
+
 ## [0.29.3] - 2026-11-18
 
 ### Fixed

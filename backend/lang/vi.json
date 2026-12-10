@@ -5875,7 +5875,7 @@
     "Price currency": "Tiền tệ của giá",
     "Minimum stock level": "Mức tồn kho tối thiểu",
     "Stock quantity": "Số lượng tồn kho",
-    "Sets the material's global quantity; per-warehouse balances come from warehouse stock.": "Đặt số lượng tổng của vật liệu; số dư theo từng kho lấy từ tồn kho của kho.",
+    "The material's total as another system shows it, including what open orders have taken or used; their share is left out of the available stock. Per-warehouse balances come from warehouse stock.": "Tổng lượng vật liệu theo hệ thống khác, bao gồm cả phần mà các lệnh đang mở đã lấy hoặc đã sử dụng; phần này không được tính vào tồn kho khả dụng. Số dư theo từng kho lấy từ tồn kho của kho.",
     "Supplier name": "Tên nhà cung cấp",
     "Supplier code": "Mã nhà cung cấp",
     "Tracking type": "Kiểu theo dõi",

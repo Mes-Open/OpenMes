@@ -8194,7 +8194,6 @@
     "It copies the steps, checklists, outputs, media, photos and BOM, and starts inactive. Orders keep the version they were released with.": "Skopiowane zostaną kroki, checklisty, wyniki, materiały, zdjęcia i BOM; nowa wersja startuje jako nieaktywna. Zlecenia zostają przy wersji, z którą je wydano.",
     "Create version :next as a copy of version :version?": "Utworzyć wersję :next jako kopię wersji :version?",
     "copied from v:version": "skopiowana z v:version",
-    "The material's total, including what running batches have taken; their share is left out of the available stock. Per-warehouse balances come from warehouse stock.": "Łączna ilość materiału razem z tym, co pobrały trwające partie; ich część nie wlicza się do dostępnego stanu. Stany per magazyn pochodzą ze stanów magazynowych.",
     "On hand, including active batches": "Na stanie razem z aktywnymi partiami",
     "Skip step": "Pomiń krok",
     "Skip :step": "Pomiń: :step",
@@ -8225,5 +8224,9 @@
     "No material: :material is not in the stock list.": "Brak materiału: :material nie ma w kartotece materiałów.",
     "Material for up to :qty :unit after planned orders; :material runs out first (:available :left_unit left).": "Po zaplanowanych zleceniach materiału wystarczy na maksymalnie :qty :unit; najpierw skończy się :material (zostało :available :left_unit).",
     "planned orders ahead take :qty": "wcześniejsze zlecenia z planu zużyją :qty",
-    ":material: :missing :unit missing (needs :required, :available left after other orders)": ":material: brakuje :missing :unit (potrzeba :required, po innych zleceniach zostaje :available)"
+    ":material: :missing :unit missing (needs :required, :available left after other orders)": ":material: brakuje :missing :unit (potrzeba :required, po innych zleceniach zostaje :available)",
+    "This account also has: :roles. These stay unless you choose a different role.": "To konto ma też role: :roles. Zostaną, jeśli nie wybierzesz innej roli.",
+    "Only an administrator can change your roles.": "Twoje role może zmienić tylko administrator.",
+    "Saving replaces all current roles (:roles) with :role.": "Zapisanie zastąpi wszystkie obecne role (:roles) rolą :role.",
+    "The material's total as another system shows it, including what open orders have taken or used; their share is left out of the available stock. Per-warehouse balances come from warehouse stock.": "Łączna ilość materiału według innego systemu, razem z tym, co pobrały lub zużyły otwarte zlecenia; ich część nie wlicza się do dostępnego stanu. Stany per magazyn pochodzą ze stanów magazynowych."
 }

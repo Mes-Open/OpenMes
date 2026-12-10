@@ -10,6 +10,7 @@ use App\Models\User;
 use App\Models\WorkOrder;
 use App\Models\Workstation;
 use App\Models\WorkstationState;
+use App\Support\ProductionFlow;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Carbon;
@@ -179,9 +180,14 @@ class StepTimeService
         $labor = $data['kind'] === BatchStepTimeEntry::KIND_LABOR;
 
         return DB::transaction(function () use ($step, $data, $by, $start, $end, $labor) {
-            $this->lockOwners([$step->id]);
             $ownerColumn = $labor ? 'user_id' : 'workstation_id';
             $ownerId = (int) $data[$ownerColumn];
+
+            // The step's lock does not stop the same period being entered on
+            // another step at the same moment, so entries take turns per
+            // operator or machine.
+            $this->takeTurn("manual-time:{$ownerColumn}:{$ownerId}");
+            $this->lockOwners([$step->id]);
 
             // Only read: these entries belong to other steps, which are not
             // locked here, and nothing is written to them.
@@ -272,9 +278,8 @@ class StepTimeService
      * Machine time from connectivity: a workstation entering RUNNING opens a
      * machine entry on the one step in progress there; leaving RUNNING closes
      * the entry the signal opened. Time an operator started by hand is left to
-     * the operator. Does nothing when the station has no single running step.
-     * A step that was running when its batch or order was called off keeps its
-     * status, so it must not count here.
+     * the operator. Does nothing when the station has no single running step
+     * ({@see runningStepAt()}).
      *
      * RecordStepMachineTime calls this after the state change is committed. A
      * database error caught here inside that transaction would roll the state
@@ -300,17 +305,9 @@ class StepTimeService
                 return;
             }
 
-            $steps = BatchStep::where('workstation_id', $workstation->id)
-                ->where('status', BatchStep::STATUS_IN_PROGRESS)
-                ->whereHas('batch', fn ($b) => $b->where('status', '!=', Batch::STATUS_CANCELLED)
-                    ->whereHas('workOrder', fn ($w) => $w->whereNotIn('status', self::CALLED_OFF)))
-                ->limit(2)
-                ->get();
-            if ($steps->count() !== 1) {
-                return;
+            if ($step = $this->runningStepAt($workstation)) {
+                $this->openMachine($step, $workstation, BatchStepTimeEntry::SOURCE_MACHINE, $at, null);
             }
-
-            $this->openMachine($steps->first(), $workstation, BatchStepTimeEntry::SOURCE_MACHINE, $at, null);
         } catch (\Throwable $e) {
             // Time tracking must never break signal ingestion.
             Log::warning('Machine time entry not recorded from a state change', [
@@ -320,6 +317,39 @@ class StepTimeService
                 'message' => $e->getMessage(),
             ]);
         }
+    }
+
+    /**
+     * The one step a machine signal at this workstation belongs to, or null
+     * when there is none, or more than one to choose from.
+     *
+     * A step keeps its status when its batch or order ends without it, so being
+     * in progress is not enough:
+     *  - on a cancelled batch, or a cancelled or rejected order, it never counts;
+     *  - on a paused, blocked or held order nobody works on it, and on a
+     *    finished one it may be a leftover, or a batch still running after the
+     *    order reached its plan. These count only when no other order has a
+     *    step in progress here. In the transfer flow nothing is produced on a
+     *    finished order, so there it never counts.
+     */
+    private function runningStepAt(Workstation $workstation): ?BatchStep
+    {
+        $inProgress = fn (\Closure $order) => BatchStep::where('workstation_id', $workstation->id)
+            ->where('status', BatchStep::STATUS_IN_PROGRESS)
+            ->whereHas('batch', fn ($b) => $b->where('status', '!=', Batch::STATUS_CANCELLED)
+                ->whereHas('workOrder', $order))
+            ->limit(2)
+            ->get();
+
+        $steps = $inProgress(fn ($w) => $w->whereNotIn('status', [...WorkOrder::HELD_STATUSES, ...WorkOrder::TERMINAL_STATUSES]));
+        if ($steps->isEmpty()) {
+            $steps = $inProgress(fn ($w) => $w->whereIn('status', [
+                ...WorkOrder::HELD_STATUSES,
+                ...(ProductionFlow::isTransfer() ? [] : [WorkOrder::STATUS_DONE]),
+            ]));
+        }
+
+        return $steps->count() === 1 ? $steps->first() : null;
     }
 
     /**
@@ -629,6 +659,19 @@ class StepTimeService
             if ($ids !== []) {
                 $query->whereKey($ids)->orderBy('id')->lockForUpdate()->get(['id']);
             }
+        }
+    }
+
+    /**
+     * Wait until every other transaction holding this key has ended. There may
+     * be no row to lock yet, and locking the operator's or the workstation's
+     * would also hold up other writes that refer to it. Only PostgreSQL needs
+     * it: SQLite lets one transaction write at a time.
+     */
+    private function takeTurn(string $key): void
+    {
+        if (DB::connection()->getDriverName() === 'pgsql') {
+            DB::select('SELECT pg_advisory_xact_lock(hashtext(?))', [$key]);
         }
     }
 

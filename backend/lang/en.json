@@ -8194,7 +8194,6 @@
     "It copies the steps, checklists, outputs, media, photos and BOM, and starts inactive. Orders keep the version they were released with.": "It copies the steps, checklists, outputs, media, photos and BOM, and starts inactive. Orders keep the version they were released with.",
     "Create version :next as a copy of version :version?": "Create version :next as a copy of version :version?",
     "copied from v:version": "copied from v:version",
-    "The material's total, including what running batches have taken; their share is left out of the available stock. Per-warehouse balances come from warehouse stock.": "The material's total, including what running batches have taken; their share is left out of the available stock. Per-warehouse balances come from warehouse stock.",
     "On hand, including active batches": "On hand, including active batches",
     "Skip step": "Skip step",
     "Skip :step": "Skip :step",
@@ -8225,5 +8224,9 @@
     "No material: :material is not in the stock list.": "No material: :material is not in the stock list.",
     "Material for up to :qty :unit after planned orders; :material runs out first (:available :left_unit left).": "Material for up to :qty :unit after planned orders; :material runs out first (:available :left_unit left).",
     "planned orders ahead take :qty": "planned orders ahead take :qty",
-    ":material: :missing :unit missing (needs :required, :available left after other orders)": ":material: :missing :unit missing (needs :required, :available left after other orders)"
+    ":material: :missing :unit missing (needs :required, :available left after other orders)": ":material: :missing :unit missing (needs :required, :available left after other orders)",
+    "This account also has: :roles. These stay unless you choose a different role.": "This account also has: :roles. These stay unless you choose a different role.",
+    "Only an administrator can change your roles.": "Only an administrator can change your roles.",
+    "Saving replaces all current roles (:roles) with :role.": "Saving replaces all current roles (:roles) with :role.",
+    "The material's total as another system shows it, including what open orders have taken or used; their share is left out of the available stock. Per-warehouse balances come from warehouse stock.": "The material's total as another system shows it, including what open orders have taken or used; their share is left out of the available stock. Per-warehouse balances come from warehouse stock."
 }

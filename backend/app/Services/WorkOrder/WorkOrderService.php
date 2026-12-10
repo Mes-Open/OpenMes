@@ -896,10 +896,13 @@ class WorkOrderService
         // Whole-batch flow keeps closing the moment the plan is reached.
         $waitForBatches = $hasInProgressBatch && ProductionFlow::isTransfer();
         if ($workOrder->isComplete() && ! $waitForBatches) {
-            $workOrder->update([
-                'status' => WorkOrder::STATUS_DONE,
-                'completed_at' => now(),
-            ]);
+            // A batch can still run after that: the order stays finished when it was.
+            if ($workOrder->status !== WorkOrder::STATUS_DONE) {
+                $workOrder->update([
+                    'status' => WorkOrder::STATUS_DONE,
+                    'completed_at' => now(),
+                ]);
+            }
 
             return;
         }
