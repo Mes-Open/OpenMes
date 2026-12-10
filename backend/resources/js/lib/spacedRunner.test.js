@@ -78,6 +78,43 @@ describe('createSpacedRunner', () => {
         expect(work).toHaveBeenCalledTimes(1);
     });
 
+    it('flushes at once in place of the run that waits, and waits the gap again after it', async () => {
+        const task = vi.fn();
+        const runner = createSpacedRunner(task, 5000);
+
+        runner.run();
+        runner.run(); // Waits for the gap.
+        await pass(2000);
+        runner.flush();
+        expect(task).toHaveBeenCalledTimes(2);
+
+        // The run that waited was the one flushed.
+        await pass(60000);
+        expect(task).toHaveBeenCalledTimes(2);
+
+        // With nothing waiting, a flush is a run like any other.
+        runner.flush();
+        runner.run();
+        expect(task).toHaveBeenCalledTimes(3);
+        await pass(4999);
+        expect(task).toHaveBeenCalledTimes(3);
+        await pass(1);
+        expect(task).toHaveBeenCalledTimes(4);
+    });
+
+    it('combines a flush with a run under way', async () => {
+        const task = vi.fn(() => new Promise((resolve) => { setTimeout(resolve, 1000); }));
+        const runner = createSpacedRunner(task, 5000);
+
+        runner.run();
+        runner.flush();
+        expect(task).toHaveBeenCalledTimes(1);
+        await pass(5999);
+        expect(task).toHaveBeenCalledTimes(1);
+        await pass(1);
+        expect(task).toHaveBeenCalledTimes(2);
+    });
+
     it('runs nothing once it is stopped', async () => {
         const task = vi.fn();
         const runner = createSpacedRunner(task, 5000);
