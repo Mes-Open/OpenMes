@@ -552,7 +552,9 @@ function BatchRow({ batch, defaultOpen, orderStatus }) {
                 return;
             }
             toast({ severity: 'success', title: verb === 'start' ? __('Started · :step', { step: step.name }) : __('Completed · :step', { step: step.name }) });
-            router.reload({ only: ['workOrder'] });
+            // A step can consume or pull material, so refresh the materials panel too:
+            // allocations is a top-level prop, not part of workOrder.
+            router.reload({ only: ['workOrder', 'allocations'] });
         } catch (e) {
             toast({ severity: 'error', title: e.message });
         } finally {

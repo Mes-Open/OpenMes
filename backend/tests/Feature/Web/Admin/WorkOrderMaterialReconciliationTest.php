@@ -79,6 +79,26 @@ class WorkOrderMaterialReconciliationTest extends TestCase
             );
     }
 
+    public function test_a_partial_reload_after_a_step_action_returns_the_allocations(): void
+    {
+        // Starting or completing a step reloads only some props. Allocations is a
+        // top-level prop, so it must be listed there, or the panel goes stale.
+        // The first visit sets the asset version a partial reload has to match.
+        $this->actingAs($this->admin())->get($this->base())->assertOk();
+
+        $this->get($this->base(), [
+            'X-Inertia' => 'true',
+            'X-Inertia-Version' => \Inertia\Inertia::getVersion(),
+            'X-Inertia-Partial-Component' => 'admin/work-orders/Show',
+            'X-Inertia-Partial-Data' => 'workOrder,allocations',
+        ])
+            ->assertOk()
+            ->assertJsonPath('props.workOrder.id', $this->workOrder->id)
+            ->assertJsonCount(1, 'props.allocations')
+            ->assertJsonPath('props.allocations.0.id', $this->allocation->id)
+            ->assertJsonMissingPath('props.stops');
+    }
+
     public function test_admin_records_consumption(): void
     {
         $this->actingAs($this->admin())
