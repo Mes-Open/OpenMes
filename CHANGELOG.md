@@ -306,8 +306,10 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
   import, which saves the year in which the week is closest to today. A year that is entered
   is the one the week belongs to, and week 53 is refused in a year without one. If the week
   is changed through the planner API, its year changes with it (`production_year` can be
-  sent too), and undo restores both. Choosing a month in an import now clears the order's
-  week, as the year is then the month's. The planner, the material check and line load all
+  sent too), and undo restores both. A month and year in an import leave an order planned
+  for a week in that week, with its year, so it stays on the board. A week or month
+  imported without a year gets it when the file is uploaded, also when the import waits in
+  the queue past New Year, and a week the year doesn't have is never saved. The planner, the material check and line load all
   use the saved year. The planner board used to show an order in that week of every year,
   and the month view left out its last week when that was only partly in view. A migration
   fills in a missing year, and moves a week 53 saved with a year that has none to the year
