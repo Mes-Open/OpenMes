@@ -127,6 +127,8 @@ class WorkstationController extends Controller
                 }
             }
             $order->setAttribute('quick_count_targets', $targets);
+            // The station offers no direct quantity entry for such an order.
+            $order->setAttribute('output_on_steps', $order->recordsOutputOnSteps());
             $order->unsetRelation('batches');
         }
 
@@ -358,8 +360,12 @@ class WorkstationController extends Controller
     {
         $workOrder->assertProductionAvailable();
 
-        if ($workOrder->usesStepLedger()) {
-            return back()->withErrors(['produced_qty' => __('Record production on the work order steps.')]);
+        if ($workOrder->recordsOutputOnSteps()) {
+            // Also flashed: the quantity dialog closes before it posts, so the
+            // validation error alone would never be seen (see shiftEntryLocked).
+            $message = __('Record production on the work order steps.');
+
+            return back()->withErrors(['produced_qty' => $message])->with('error', $message);
         }
 
         $lineId = $request->session()->get('selected_line_id');
@@ -446,8 +452,12 @@ class WorkstationController extends Controller
     {
         $workOrder->assertProductionAvailable();
 
-        if ($workOrder->usesStepLedger()) {
-            return back()->withErrors(['quantity' => __('Record production on the work order steps.')]);
+        if ($workOrder->recordsOutputOnSteps()) {
+            // Also flashed: the shift cells post without an error handler, and
+            // a step started on another screen flips this while the page is open.
+            $message = __('Record production on the work order steps.');
+
+            return back()->withErrors(['quantity' => $message])->with('error', $message);
         }
 
         $lineId = $request->session()->get('selected_line_id');

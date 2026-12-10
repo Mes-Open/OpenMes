@@ -403,6 +403,19 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Fixed
 
+- **The operator station no longer closes a routed order behind its steps
+  (whole-batch flow).** "Add quantity" and the shift quantity cells wrote the quantity
+  straight onto the order. On an order whose batches were already being worked step by
+  step, that marked the order done while its batches were still mid-routing, and the
+  receipt posted on completion carried none of the batches' lots. The station now
+  refuses it ("Record production on the work order steps.") once a step of a live batch
+  has started, and offers "Record output" instead, which opens the order. The same
+  holds for a "done" status on the Queue board (board-status workflow) and for
+  correcting an earlier shift entry. Transfer flow already refused all three. A routed
+  order nobody has started stays countable by quantity, for lines that only count at
+  the station. Machine counts and the admin and supervisor "complete with quantity"
+  actions are unchanged.
+
 - **A connectivity container could switch the web app into debug mode.** The backend and
   the optional `mqtt-listener`, `modbus-poller` and `queue-worker` containers share
   `bootstrap/cache`, and every one of them compiled its own configuration into it on start.

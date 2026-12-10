@@ -82,7 +82,8 @@ class WorkOrderController extends Controller
             ->orderBy('due_date', 'asc')
             ->get();
 
-        $activeWorkOrders->each(fn (WorkOrder $order) => $order->setAttribute('uses_step_ledger', $order->usesStepLedger()));
+        $activeWorkOrders->each(fn (WorkOrder $order) => $order->setAttribute('uses_step_ledger', $order->usesStepLedger())
+            ->setAttribute('output_on_steps', $order->recordsOutputOnSteps()));
 
         $completedWorkOrders = WorkOrder::availableForProduction()->where('line_id', $lineId)
             ->where('status', WorkOrder::STATUS_DONE)
@@ -126,7 +127,8 @@ class WorkOrderController extends Controller
             $workstationNotStarted = $selection->notStartedAt($queueSource, $selectedWorkstation);
             // Routed orders come from their own query: flag them like the line's.
             $workstationQueue->merge($workstationNotStarted)
-                ->each(fn (WorkOrder $order) => $order->setAttribute('uses_step_ledger', $order->usesStepLedger()));
+                ->each(fn (WorkOrder $order) => $order->setAttribute('uses_step_ledger', $order->usesStepLedger())
+                    ->setAttribute('output_on_steps', $order->recordsOutputOnSteps()));
         }
 
         // Load available workstations for this line (for the workstation filter dropdown)
@@ -201,7 +203,7 @@ class WorkOrderController extends Controller
             if ($workflowMode === 'board_status') {
                 $newStatus = LineStatus::find($validated['line_status_id']);
                 if ($newStatus && $newStatus->is_done_status) {
-                    if ($workOrder->usesStepLedger()) {
+                    if ($workOrder->recordsOutputOnSteps()) {
                         return back()->with('error', __('Record production on the work order steps.'));
                     }
                     $updates['status'] = WorkOrder::STATUS_DONE;
