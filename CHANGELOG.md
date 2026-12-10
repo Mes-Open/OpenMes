@@ -407,7 +407,7 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
   read "0 min", because the stored duration is whole minutes. The page now works the
   time out from the step's start and completion timestamps ("5 s", "3 min 12 s",
   "1 h 5 min") and still compares it with the estimate, which reads in the same units.
-  The supervisor's work order page does the same, in the selected language.
+  The supervisor's work order page shows step times the same way.
 
 - **A connectivity container could switch the web app into debug mode.** The backend and
   the optional `mqtt-listener`, `modbus-poller` and `queue-worker` containers share

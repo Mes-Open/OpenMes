@@ -5449,7 +5449,6 @@
     "Started :date": "Started :date",
     "completed :date": "completed :date",
     ":n min": ":n min",
-    "est. :n min": "est. :n min",
     "Started · :step": "Started · :step",
     "Completed · :step": "Completed · :step",
     "Problems": "Problems",
