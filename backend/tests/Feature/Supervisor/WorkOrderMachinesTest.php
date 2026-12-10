@@ -171,4 +171,26 @@ class WorkOrderMachinesTest extends TestCase
                 ->where('workOrder.machines.0.active_steps_count', 0)
             );
     }
+
+    public function test_supervisor_order_view_carries_step_timestamps_for_seconds(): void
+    {
+        $workOrder = WorkOrder::factory()->create();
+        $batch = Batch::factory()->create(['work_order_id' => $workOrder->id]);
+        BatchStep::factory()->create([
+            'batch_id' => $batch->id,
+            'step_number' => 1,
+            'status' => BatchStep::STATUS_DONE,
+            'started_at' => '2026-12-03 08:40:00',
+            'completed_at' => '2026-12-03 08:40:07',
+            'duration_minutes' => 0,
+        ]);
+
+        $this->actingAs($this->supervisor)
+            ->get(route('supervisor.work-orders.show', $workOrder))
+            ->assertOk()
+            ->assertInertia(fn (AssertableInertia $page) => $page
+                ->where('workOrder.batches.0.steps.0.started_at', '2026-12-03T08:40:00.000000Z')
+                ->where('workOrder.batches.0.steps.0.completed_at', '2026-12-03T08:40:07.000000Z')
+            );
+    }
 }

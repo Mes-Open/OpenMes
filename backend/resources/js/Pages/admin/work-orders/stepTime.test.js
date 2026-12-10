@@ -1,6 +1,6 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import { loadLocale } from '../../../lib/i18n';
-import { formatStepTime, stepSeconds } from './stepTime';
+import { finishedStepTime, formatEstimate, formatStepTime, stepSeconds } from './stepTime';
 
 const START = '2026-12-03T08:40:00.000000Z';
 const after = (s) => ({ started_at: START, completed_at: new Date(Date.parse(START) + s * 1000).toISOString() });
@@ -37,5 +37,40 @@ describe('formatStepTime', () => {
         [3900, '1 h 5 min'],
     ])('%i s reads "%s"', (seconds, text) => {
         expect(formatStepTime(seconds)).toBe(text);
+    });
+});
+
+describe('finishedStepTime', () => {
+    beforeAll(() => loadLocale('en'));
+
+    it('is null until the step has a duration', () => {
+        expect(finishedStepTime({ started_at: START, completed_at: null, duration_minutes: null }, 5)).toBeNull();
+    });
+
+    it('reads a seconds-long step in seconds, not "0 min"', () => {
+        expect(finishedStepTime({ ...after(7), duration_minutes: 0 }, 5)).toEqual({ label: '7 s / est. 5 min', overTime: false });
+    });
+
+    it('flags a step that ran past its estimate by seconds', () => {
+        expect(finishedStepTime({ ...after(301), duration_minutes: 5 }, 5)).toEqual({ label: '5 min 1 s / est. 5 min', overTime: true });
+    });
+
+    it('falls back to the stored minutes without timestamps', () => {
+        expect(finishedStepTime({ duration_minutes: 6 }, 5)).toEqual({ label: '6 min / est. 5 min', overTime: true });
+    });
+
+    it('treats a missing or zero estimate as none', () => {
+        expect(finishedStepTime({ ...after(7), duration_minutes: 0 }, null)).toEqual({ label: '7 s', overTime: false });
+        expect(finishedStepTime({ ...after(7), duration_minutes: 0 }, 0)).toEqual({ label: '7 s', overTime: false });
+    });
+});
+
+describe('formatEstimate', () => {
+    beforeAll(() => loadLocale('en'));
+
+    it('reads in the same units as the step time', () => {
+        expect(formatEstimate(5)).toBe('est. 5 min');
+        expect(formatEstimate(65)).toBe('est. 1 h 5 min');
+        expect(formatEstimate(1.5)).toBe('est. 1 min 30 s');
     });
 });

@@ -23,3 +23,23 @@ export function formatStepTime(seconds) {
     const m = minutes % 60;
     return m ? __(':h h :m min', { h, m }) : __(':h h', { h });
 }
+
+/** "est. 5 min", in the same units as the time a step took. */
+export function formatEstimate(minutes) {
+    return `${__('est.')} ${formatStepTime(Math.round(minutes * 60))}`;
+}
+
+/**
+ * A finished step's time against its estimate: the label ("3 min 12 s / est.
+ * 5 min") and whether it ran over. Null while the step has no duration yet.
+ * An estimate of 0 counts as none, so a step is never "over" a missing one.
+ */
+export function finishedStepTime(step, estimated) {
+    const actual = step?.duration_minutes ?? null;
+    if (actual == null) return null;
+    const seconds = stepSeconds(step);
+    const hasEstimate = estimated > 0;
+    const overTime = hasEstimate && (seconds != null ? seconds > estimated * 60 : actual > estimated);
+    const took = seconds != null ? formatStepTime(seconds) : __(':n min', { n: actual });
+    return { label: hasEstimate ? `${took} / ${formatEstimate(estimated)}` : took, overTime };
+}

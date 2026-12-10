@@ -4,7 +4,7 @@ import { Breadcrumbs, Button, Icon, ProgressBar, StatusBadge, StatusPill, Steppe
 
 import ResourceFormDrawer, { useResourceDrawer } from '../../../components/ResourceFormDrawer';
 import { workOrderInitial } from './workOrderInitial';
-import { formatStepTime, stepSeconds } from './stepTime';
+import { finishedStepTime, formatEstimate } from './stepTime';
 import { woFields } from './fields';
 import AppDataTable from '../../../components/AppDataTable';
 import AppLayout from '../../../layouts/AppLayout';
@@ -614,21 +614,18 @@ function BatchRow({ batch, defaultOpen, orderStatus }) {
 /** How long the step took, against its estimate. */
 function stepMeta(step) {
     const estimated = step.estimated_duration_minutes ?? null;
-    const actual = step.duration_minutes ?? null;
-    if (actual != null) {
-        // duration_minutes is whole minutes; the timestamps carry seconds.
-        const seconds = stepSeconds(step);
-        const overTime = estimated != null && (seconds != null ? seconds > estimated * 60 : actual > estimated);
+    const finished = finishedStepTime(step, estimated);
+    if (finished) {
         return (
-            <span className={`font-medium ${overTime ? 'text-om-blocked' : 'text-om-running'}`}>
-                {seconds != null ? formatStepTime(seconds) : __(':n min', { n: actual })}{estimated ? ` / ${__('est. :n min', { n: estimated })}` : ''}
+            <span className={`font-medium ${finished.overTime ? 'text-om-blocked' : 'text-om-running'}`}>
+                {finished.label}
             </span>
         );
     }
     if (step.started_at) {
         return <span className="text-om-accent">{elapsed(step.started_at)}</span>;
     }
-    return estimated != null ? <span className="text-om-faint">{__('est. :n min', { n: estimated })}</span> : null;
+    return estimated > 0 ? <span className="text-om-faint">{formatEstimate(estimated)}</span> : null;
 }
 
 /** The one thing this step is waiting for, if anything. */
