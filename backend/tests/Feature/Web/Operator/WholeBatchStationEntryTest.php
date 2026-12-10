@@ -94,7 +94,8 @@ class WholeBatchStationEntryTest extends TestCase
         $shift = Shift::create(['line_id' => $this->line->id, 'name' => 'Day', 'code' => 'D', 'start_time' => '00:00', 'end_time' => '23:59', 'is_active' => true]);
 
         $this->asOperator()->post("/operator/workstation/{$batch->work_order_id}/shift-entry", ['shift_id' => $shift->id, 'quantity' => 3])
-            ->assertSessionHasErrors('quantity');
+            ->assertSessionHasErrors('quantity')
+            ->assertSessionHas('error', 'Record production on the work order steps.');
 
         $this->assertEquals(0, (float) $batch->workOrder->fresh()->produced_qty);
         $this->assertDatabaseMissing('work_order_shift_entries', ['work_order_id' => $batch->work_order_id]);

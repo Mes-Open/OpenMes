@@ -449,7 +449,11 @@ class WorkstationController extends Controller
         $workOrder->assertProductionAvailable();
 
         if ($workOrder->recordsOutputOnSteps()) {
-            return back()->withErrors(['quantity' => __('Record production on the work order steps.')]);
+            // Also flashed: the shift cells post without an error handler, and
+            // a step started on another screen flips this while the page is open.
+            $message = __('Record production on the work order steps.');
+
+            return back()->withErrors(['quantity' => $message])->with('error', $message);
         }
 
         $lineId = $request->session()->get('selected_line_id');
