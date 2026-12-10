@@ -306,37 +306,44 @@ class IssueService
         // Deleted: nothing to release. A module can also hide orders from some
         // people. It must then refuse to resolve an issue that still holds a
         // hidden one, as only it knows who may change it.
-        $workOrder = WorkOrder::find($workOrderId);
-
         // Only process if currently blocked
-        if ($workOrder?->status !== WorkOrder::STATUS_BLOCKED) {
+        if (WorkOrder::find($workOrderId)?->status !== WorkOrder::STATUS_BLOCKED) {
             return;
         }
 
-        // Check if there are any remaining blocking issues
-        // ...on the order itself, or holding its whole line stopped.
-        $hasBlockingIssues = Issue::where('work_order_id', $workOrderId)->blocking()->exists()
-            || ($workOrder->line_id !== null && Issue::blockingLine($workOrder->line_id)->exists());
+        DB::transaction(function () use ($workOrderId) {
+            // Read again under the lock: the order may have been called off
+            // meanwhile, which returned its material. It stays called off.
+            $workOrder = WorkOrder::whereKey($workOrderId)->lockForUpdate()->first();
+            if ($workOrder?->status !== WorkOrder::STATUS_BLOCKED) {
+                return;
+            }
 
-        if (! $hasBlockingIssues) {
-            // Put back what the block replaced. Orders blocked before that was
-            // recorded fall back to guessing from the batches: IN_PROGRESS once
-            // one has run or is running, otherwise PENDING.
-            $newStatus = $workOrder->status_before_block
-                ?? ($workOrder->batches()->whereIn('status', [Batch::STATUS_IN_PROGRESS, Batch::STATUS_DONE])->exists()
-                    ? WorkOrder::STATUS_IN_PROGRESS
-                    : WorkOrder::STATUS_PENDING);
+            // Check if there are any remaining blocking issues
+            // ...on the order itself, or holding its whole line stopped.
+            $hasBlockingIssues = Issue::where('work_order_id', $workOrderId)->blocking()->exists()
+                || ($workOrder->line_id !== null && Issue::blockingLine($workOrder->line_id)->exists());
 
-            $workOrder->update([
-                'status' => $newStatus,
-                'status_before_block' => null,
-            ]);
+            if (! $hasBlockingIssues) {
+                // Put back what the block replaced. Orders blocked before that was
+                // recorded fall back to guessing from the batches: IN_PROGRESS once
+                // one has run or is running, otherwise PENDING.
+                $newStatus = $workOrder->status_before_block
+                    ?? ($workOrder->batches()->whereIn('status', [Batch::STATUS_IN_PROGRESS, Batch::STATUS_DONE])->exists()
+                        ? WorkOrder::STATUS_IN_PROGRESS
+                        : WorkOrder::STATUS_PENDING);
 
-            Log::info('Work order unblocked', [
-                'work_order_id' => $workOrderId,
-                'new_status' => $newStatus,
-            ]);
-        }
+                $workOrder->update([
+                    'status' => $newStatus,
+                    'status_before_block' => null,
+                ]);
+
+                Log::info('Work order unblocked', [
+                    'work_order_id' => $workOrderId,
+                    'new_status' => $newStatus,
+                ]);
+            }
+        });
     }
 
     /**
