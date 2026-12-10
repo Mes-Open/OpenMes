@@ -8214,5 +8214,14 @@
     "Media deleted.": "Media deleted.",
     ":count step|:count steps": ":count step|:count steps",
     ":count order in progress keeps the previous version|:count orders in progress keep the previous version": ":count order in progress keeps the previous version|:count orders in progress keep the previous version",
-    ":count not-started order will take this change.|:count not-started orders will take this change.": ":count not-started order will take this change.|:count not-started orders will take this change."
+    ":count not-started order will take this change.|:count not-started orders will take this change.": ":count not-started order will take this change.|:count not-started orders will take this change.",
+    "Lot :lot belongs to another material, not :material.": "Lot :lot belongs to another material, not :material.",
+    "There is no lot :lot of :material to issue.": "There is no lot :lot of :material to issue.",
+    "There is no lot with this number for this material.": "There is no lot with this number for this material.",
+    "Lot :lot is not released, so it cannot be issued.": "Lot :lot is not released, so it cannot be issued.",
+    "Lot :lot holds only :available.": "Lot :lot holds only :available.",
+    "Lot :lot is stored in another warehouse.": "Lot :lot is stored in another warehouse.",
+    "Another line gives this lot number to a different material.": "Another line gives this lot number to a different material.",
+    "Lot :lot holds only :available at :warehouse.": "Lot :lot holds only :available at :warehouse.",
+    "Could not create lot :lot. Try again.": "Could not create lot :lot. Try again."
 }

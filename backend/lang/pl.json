@@ -8214,5 +8214,14 @@
     "Media deleted.": "Usunięto plik.",
     ":count step|:count steps": ":count krok|:count kroki|:count kroków",
     ":count order in progress keeps the previous version|:count orders in progress keep the previous version": ":count zlecenie w toku zachowuje poprzednią wersję|:count zlecenia w toku zachowują poprzednią wersję|:count zleceń w toku zachowuje poprzednią wersję",
-    ":count not-started order will take this change.|:count not-started orders will take this change.": ":count nierozpoczęte zlecenie przejmie tę zmianę.|:count nierozpoczęte zlecenia przejmą tę zmianę.|:count nierozpoczętych zleceń przejmie tę zmianę."
+    ":count not-started order will take this change.|:count not-started orders will take this change.": ":count nierozpoczęte zlecenie przejmie tę zmianę.|:count nierozpoczęte zlecenia przejmą tę zmianę.|:count nierozpoczętych zleceń przejmie tę zmianę.",
+    "Lot :lot belongs to another material, not :material.": "Partia :lot należy do innego materiału, nie do :material.",
+    "There is no lot :lot of :material to issue.": "Nie ma partii :lot materiału :material do wydania.",
+    "There is no lot with this number for this material.": "Ten materiał nie ma partii o takim numerze.",
+    "Lot :lot is not released, so it cannot be issued.": "Partia :lot nie jest zwolniona, więc nie można jej wydać.",
+    "Lot :lot holds only :available.": "Partia :lot ma tylko :available.",
+    "Lot :lot is stored in another warehouse.": "Partia :lot leży w innym magazynie.",
+    "Another line gives this lot number to a different material.": "Inna pozycja przypisuje ten numer partii innemu materiałowi.",
+    "Lot :lot holds only :available at :warehouse.": "Partia :lot ma tylko :available w magazynie :warehouse.",
+    "Could not create lot :lot. Try again.": "Nie udało się utworzyć partii :lot. Spróbuj ponownie."
 }
