@@ -8,6 +8,7 @@ use App\Models\BatchStep;
 use App\Models\MaterialAllocation;
 use App\Models\StockMovement;
 use App\Models\WorkOrder;
+use App\Support\Proportion;
 use Illuminate\Database\Eloquent\Builder;
 
 /**
@@ -63,17 +64,41 @@ class OpenOrderUsage
     /** What open orders have taken from a lot. */
     public function takenFromLot(int $lotId): float
     {
-        return (float) AllocationLotPick::query()
-            ->where('material_lot_id', $lotId)
-            ->whereHas('allocation', fn (Builder $allocation) => $allocation->takenByOpenOrders())
-            ->with('allocation.lotPicks')
+        return (float) MaterialAllocation::takenByOpenOrders()
+            ->whereHas('lotPicks', fn (Builder $pick) => $pick->where('material_lot_id', $lotId))
+            ->with('lotPicks')
             ->get()
-            ->sum(function (AllocationLotPick $pick) {
-                // Spread over the lots by how much was picked from each.
-                $picked = (float) $pick->allocation->lotPicks->sum('picked_qty');
+            ->sum(fn (MaterialAllocation $allocation) => collect($this->takenByPick($allocation))
+                ->only($allocation->lotPicks->where('material_lot_id', $lotId)->modelKeys())
+                ->sum());
+    }
 
-                return $picked > 0 ? $pick->allocation->takenQuantity() * (float) $pick->picked_qty / $picked : 0;
-            });
+    /**
+     * An allocation's taken quantity, per pick. Each pick has taken what was
+     * charged to it, as that is the lot the usage was booked off; the rest is
+     * spread over what each has picked and not been charged. When more was
+     * charged than is taken (a correction down that booked nothing), the taken
+     * quantity is spread over the charges.
+     *
+     * @return array<int, float> pick id => quantity
+     */
+    private function takenByPick(MaterialAllocation $allocation): array
+    {
+        $taken = $allocation->takenQuantity();
+        $picks = $allocation->lotPicks->keyBy('id');
+        $charged = $picks->map(fn (AllocationLotPick $pick) => (float) $pick->location_deducted_qty)->all();
+
+        if (array_sum($charged) >= $taken) {
+            return Proportion::split($taken, $charged);
+        }
+
+        $unused = $picks->map(fn (AllocationLotPick $pick) => max(0.0, (float) $pick->picked_qty - (float) $pick->location_deducted_qty))->all();
+        $picked = $picks->map(fn (AllocationLotPick $pick) => (float) $pick->picked_qty)->all();
+        $weights = collect([$unused, $picked, $charged])->first(fn (array $weights) => array_sum($weights) > 0)
+            ?? array_fill_keys($picks->keys()->all(), 1.0);
+        $rest = Proportion::split($taken - array_sum($charged), $weights);
+
+        return collect($charged)->map(fn (float $charge, int $id) => round($charge + $rest[$id], 4))->all();
     }
 
     /** What open orders have booked off one warehouse's balance of a lot. */

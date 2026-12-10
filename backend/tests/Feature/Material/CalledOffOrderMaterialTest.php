@@ -525,6 +525,37 @@ class CalledOffOrderMaterialTest extends TestCase
         $this->assertEqualsWithDelta(5, (float) BatchStepLotConsumption::where('material_lot_id', $lot->id)->sole()->quantity_consumed, 0.0001);
     }
 
+    public function test_what_an_order_has_taken_from_each_lot_follows_what_each_was_charged(): void
+    {
+        $this->setting('lot_tracking_enabled', true);
+        $first = $this->lot('A', 2, '2027-01-01');
+        $second = $this->lot('B', 2, '2027-06-01');
+        $allocation = $this->allocate();
+        // Used 4: 3 booked off A, which has 1 left picked, and 1 off B, none left picked.
+        $allocation->update(['consumed_qty' => 4, 'consumption_recorded' => true]);
+        AllocationLotPick::where('material_lot_id', $first->id)->update(['picked_qty' => 1, 'location_deducted_qty' => 3]);
+        AllocationLotPick::where('material_lot_id', $second->id)->update(['picked_qty' => 0, 'location_deducted_qty' => 1]);
+        $usage = app(OpenOrderUsage::class);
+
+        $this->assertEqualsWithDelta(3, $usage->takenFromLot($first->id), 0.0001);
+        $this->assertEqualsWithDelta(1, $usage->takenFromLot($second->id), 0.0001);
+
+        // Charged less than it took: the rest comes from what is picked and not charged.
+        AllocationLotPick::where('material_lot_id', $first->id)->update(['picked_qty' => 3, 'location_deducted_qty' => 1]);
+        AllocationLotPick::where('material_lot_id', $second->id)->update(['picked_qty' => 1, 'location_deducted_qty' => 1]);
+        $this->assertEqualsWithDelta(3, $usage->takenFromLot($first->id), 0.0001);
+        $this->assertEqualsWithDelta(1, $usage->takenFromLot($second->id), 0.0001);
+
+        // Charged more than it took, after a correction down that booked nothing.
+        $allocation->update(['consumed_qty' => 2]);
+        AllocationLotPick::query()->update(['picked_qty' => 2, 'location_deducted_qty' => 0]);
+        AllocationLotPick::where('material_lot_id', $first->id)->update(['location_deducted_qty' => 3]);
+        AllocationLotPick::where('material_lot_id', $second->id)->update(['location_deducted_qty' => 1]);
+        $allocation->update(['allocated_qty' => 0]);
+        $this->assertEqualsWithDelta(1.5, $usage->takenFromLot($first->id), 0.0001);
+        $this->assertEqualsWithDelta(0.5, $usage->takenFromLot($second->id), 0.0001);
+    }
+
     public function test_undoing_the_migration_puts_the_picks_of_a_lot_together(): void
     {
         $migration = require database_path('migrations/2026_12_01_100000_allow_several_picks_of_a_lot_per_allocation.php');
