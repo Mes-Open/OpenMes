@@ -4,9 +4,12 @@ namespace App\Services\Warehouse;
 
 use App\Models\Batch;
 use App\Models\BatchStepLotConsumption;
+use App\Models\BomItem;
 use App\Models\Material;
 use App\Models\MaterialAllocation;
 use App\Models\MaterialLot;
+use App\Models\SerialUnit;
+use App\Models\SerialUnitComponent;
 use App\Models\StockDocument;
 use App\Models\Warehouse;
 use App\Models\WorkOrder;
@@ -30,11 +33,15 @@ use Illuminate\Support\Facades\Log;
  * not — a bakery that books flour by recipe still gets a correct release. What
  * cancelled batches used is listed either way, as it is gone from stock too.
  *
- * A semi-finished part — a product type that some material is produced by — is
- * received as that material into the raw-material warehouse, with one released
- * lot per batch when lot tracking is on. Booked as a product it would never reach
- * the material the next BOM level consumes, so MRP, allocation and lot genealogy
- * would all lose it between levels.
+ * A semi-finished part — a product type that makes a material something else is
+ * made with — is received as that material into the raw-material warehouse, with
+ * one released lot per batch when lot tracking is on. Booked as a product it would
+ * never reach the material the next BOM level consumes, so MRP, allocation and lot
+ * genealogy would all lose it between levels.
+ *
+ * A product for sale is received as a product even when it makes a material. With
+ * lot tracking on, its batches still get lots, for tracing only: the stock is the
+ * product's, so those lots stay empty.
  */
 class WorkOrderStockDocumentService
 {
@@ -54,8 +61,6 @@ class WorkOrderStockDocumentService
     {
         $created = [];
 
-        $semiFinished = $this->semiFinishedMaterial($workOrder);
-
         foreach ([StockDocument::TYPE_MATERIAL_ISSUE, StockDocument::TYPE_PRODUCT_RECEIPT] as $type) {
             if ($this->alreadyHas($workOrder, $type)) {
                 continue;
@@ -68,18 +73,10 @@ class WorkOrderStockDocumentService
                 && \App\Models\BatchStep::where('kind', \App\Models\TemplateStep::KIND_PACKING)->whereHas('batch', fn ($q) => $q->where('work_order_id', $workOrder->id))->exists()) {
                 continue;
             }
-            if ($type === StockDocument::TYPE_PRODUCT_RECEIPT && $semiFinished) {
-                if (! $this->alreadyHas($workOrder, StockDocument::TYPE_MATERIAL_RECEIPT)
-                    && ($document = $this->generateSemiFinishedReceipt($workOrder, $semiFinished))) {
-                    $created[] = $document;
-                }
-
-                continue;
-            }
 
             $document = $type === StockDocument::TYPE_MATERIAL_ISSUE
                 ? $this->generateMaterialIssue($workOrder)
-                : $this->generateProductReceipt($workOrder);
+                : $this->generateOutputReceipt($workOrder);
 
             if ($document) {
                 $created[] = $document;
@@ -87,6 +84,27 @@ class WorkOrderStockDocumentService
         }
 
         return $created;
+    }
+
+    /**
+     * The receipt of what the order made: as its material when the product is a
+     * semi-finished part, and otherwise as the product.
+     */
+    private function generateOutputReceipt(WorkOrder $workOrder): ?StockDocument
+    {
+        $material = $this->producedMaterial($workOrder);
+
+        // Maybe while the product still counted as a part, or made another material.
+        if ($this->isReceivedAsMaterial($workOrder, $material)) {
+            return null;
+        }
+        if (! $material) {
+            return $this->generateProductReceipt($workOrder);
+        }
+
+        return $this->isPart($material, $workOrder)
+            ? $this->generateSemiFinishedReceipt($workOrder, $material)
+            : $this->generateTracedProductReceipt($workOrder, $material);
     }
 
     /**
@@ -158,6 +176,28 @@ class WorkOrderStockDocumentService
     }
 
     /**
+     * The product receipt of a product for sale that makes a material. With lot
+     * tracking on, each batch that produced something gets a lot of that material
+     * linked to it, so the product can be traced. Nothing can be picked from these
+     * lots: posting the receipt puts the pieces in stock as the product.
+     */
+    private function generateTracedProductReceipt(WorkOrder $workOrder, Material $material): ?StockDocument
+    {
+        return DB::transaction(function () use ($workOrder, $material) {
+            if ($this->lots->isLotTrackingEnabled()) {
+                $workOrder->batches()
+                    ->where('status', '!=', Batch::STATUS_CANCELLED)
+                    ->where('produced_qty', '>', 0)
+                    ->orderBy('batch_number')
+                    ->get()
+                    ->each(fn (Batch $batch) => $this->lotForBatch($workOrder, $batch, $material));
+            }
+
+            return $this->generateProductReceipt($workOrder);
+        });
+    }
+
+    /**
      * Draft receipt of a semi-finished part as the material it is. With lot
      * tracking on, each batch that produced something gets a released lot linked
      * to it (source_batch_id), empty until the receipt is posted. Returns null when
@@ -206,7 +246,7 @@ class WorkOrderStockDocumentService
      * technology of that product makes the same material. None, or more than one
      * (no way to tell which), keeps the plain product receipt.
      */
-    public function semiFinishedMaterial(WorkOrder $workOrder): ?Material
+    private function producedMaterial(WorkOrder $workOrder): ?Material
     {
         if ($workOrder->product_type_id === null) {
             return null;
@@ -230,6 +270,97 @@ class WorkOrderStockDocumentService
         return $materials->first();
     }
 
+    /**
+     * Whether the material an order's product makes is a semi-finished part: it
+     * is of that type, or something is made with it. A product for sale can have
+     * such a material too, to trace its lots.
+     */
+    private function isPart(Material $material, WorkOrder $workOrder): bool
+    {
+        return (bool) $material->materialType?->isSemiFinished()
+            || $this->isInBom($material, $workOrder)
+            || $this->isSubAssembly($material, $workOrder)
+            || $this->isInOpenOrder($material, $workOrder);
+    }
+
+    /**
+     * Active or not, a BOM can list the material, or the product itself when the
+     * BOM is another product's.
+     */
+    private function isInBom(Material $material, WorkOrder $workOrder): bool
+    {
+        return BomItem::query()
+            ->where(fn (Builder $line) => $line
+                ->where('material_id', $material->id)
+                ->whereHas('processTemplate'))
+            ->orWhere(fn (Builder $line) => $line
+                ->where('product_type_id', $workOrder->product_type_id)
+                ->whereHas('processTemplate', fn (Builder $template) => $template->where('product_type_id', '!=', $workOrder->product_type_id)))
+            ->exists();
+    }
+
+    /**
+     * No BOM has to list a sub-assembly: operators can register it for the order
+     * on the label station, and scan it into a unit. A part taken out again,
+     * such as one scanned by mistake, doesn't count.
+     */
+    private function isSubAssembly(Material $material, WorkOrder $workOrder): bool
+    {
+        return SerialUnit::where('work_order_id', $workOrder->id)
+            ->where('material_id', $material->id)
+            ->whereHas('history', fn (Builder $step) => $step->where('parameters->event', 'subassembly_registered'))
+            ->exists()
+            || $this->isInstalled($material, (int) $workOrder->product_type_id);
+    }
+
+    /**
+     * What was scanned says what it is: its lot or unit. The material picked on
+     * the screen can be left over from the scan before, so it counts only when
+     * they have none. With none picked either, a unit goes by the product of its
+     * order when it is inside a unit of another product.
+     */
+    private function isInstalled(Material $material, int $productTypeId): bool
+    {
+        $order = fn (string $operator) => fn (Builder $order) => $order->withTrashed()->where('product_type_id', $operator, $productTypeId);
+
+        return SerialUnitComponent::installed()
+            ->where(fn (Builder $component) => $component
+                ->whereHas('materialLot', fn (Builder $lot) => $lot->withTrashed()->where('material_id', $material->id))
+                ->orWhereHas('componentUnit', fn (Builder $unit) => $unit->where('material_id', $material->id))
+                ->orWhere(fn (Builder $picked) => $picked->where('material_id', $material->id)
+                    ->whereNull('material_lot_id')
+                    ->whereDoesntHave('componentUnit', fn (Builder $unit) => $unit->whereNotNull('material_id')))
+                ->orWhere(fn (Builder $none) => $none->whereNull('material_id')
+                    ->whereHas('componentUnit', fn (Builder $unit) => $unit->whereNull('material_id')->whereHas('workOrder', $order('=')))
+                    ->whereHas('unit.workOrder', $order('!='))))
+            ->exists();
+    }
+
+    /**
+     * An open order keeps the BOM it was created with, so it can still need a
+     * part that no BOM lists any more. Only a line that names neither a material
+     * nor a product goes by the material's code, which another tenant can use
+     * too. Each different BOM is read once: many orders share one.
+     */
+    private function isInOpenOrder(Material $material, WorkOrder $workOrder): bool
+    {
+        return WorkOrder::query()
+            ->whereNotIn('status', WorkOrder::TERMINAL_STATUSES)
+            ->select(['tenant_id', 'product_type_id', 'process_snapshot->bom as bom'])
+            ->distinct()
+            ->toBase()
+            ->get()
+            ->contains(fn (object $order) => collect(json_decode((string) $order->bom, true))
+                ->filter(fn ($line) => is_array($line))
+                ->contains(fn (array $line) => match (true) {
+                    ! empty($line['material_id']) => (int) $line['material_id'] === $material->id,
+                    ! empty($line['product_type_id']) => (int) $line['product_type_id'] === (int) $workOrder->product_type_id
+                        && (int) $order->product_type_id !== (int) $workOrder->product_type_id,
+                    default => ($line['material_code'] ?? null) === $material->code
+                        && (int) $order->tenant_id === (int) $workOrder->tenant_id,
+                }));
+    }
+
     /** @param  array<int, array<string, mixed>>  $lines */
     private function createSemiFinishedReceipt(WorkOrder $workOrder, array $lines): StockDocument
     {
@@ -242,9 +373,10 @@ class WorkOrderStockDocumentService
     }
 
     /**
-     * The output lot of one batch: released, so the next level can pick it once
-     * the receipt is posted, and empty until then. Named after the batch's lot
-     * number (or order-batch), suffixed until the number is free.
+     * The output lot of one batch: released, so the next level can pick a part once
+     * its receipt is posted, and empty until then; that of a product for sale stays
+     * empty. Named after the batch's lot number (or order-batch), suffixed until the
+     * number is free.
      */
     private function lotForBatch(WorkOrder $workOrder, Batch $batch, Material $material): MaterialLot
     {
@@ -287,6 +419,24 @@ class WorkOrderStockDocumentService
     {
         return StockDocument::where('work_order_id', $workOrder->id)
             ->where('type', $type)
+            ->exists();
+    }
+
+    /**
+     * Whether the order has its material receipt: one generated here, which has
+     * no author, or one someone made of the material and didn't cancel. Someone's
+     * receipt of anything else, such as a return from the floor, is not the
+     * order's output.
+     */
+    private function isReceivedAsMaterial(WorkOrder $workOrder, ?Material $material): bool
+    {
+        return StockDocument::where('work_order_id', $workOrder->id)
+            ->where('type', StockDocument::TYPE_MATERIAL_RECEIPT)
+            ->where(fn (Builder $receipt) => $receipt
+                ->whereNull('created_by_id')
+                ->when($material, fn (Builder $query) => $query->orWhere(fn (Builder $byHand) => $byHand
+                    ->where('status', '!=', StockDocument::STATUS_CANCELLED)
+                    ->whereHas('lines', fn (Builder $line) => $line->where('material_id', $material->id)))))
             ->exists();
     }
 

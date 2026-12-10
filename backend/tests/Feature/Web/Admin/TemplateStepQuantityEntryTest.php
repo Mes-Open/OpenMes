@@ -85,6 +85,20 @@ class TemplateStepQuantityEntryTest extends TestCase
         $this->assertDatabaseMissing('template_steps', ['name' => 'Tester']);
     }
 
+    public function test_a_supervisor_granted_the_production_tab_may_delete_a_step_like_adding_one(): void
+    {
+        $supervisor = User::factory()->create();
+        $supervisor->assignRole('Supervisor');
+        \Spatie\Permission\Models\Role::findByName('Supervisor', 'web')->givePermissionTo('tab:production');
+        app(\Spatie\Permission\PermissionRegistrar::class)->forgetCachedPermissions();
+
+        $this->actingAs($supervisor)->post($this->stepsUrl(), ['name' => 'Tester'])->assertRedirect();
+        $step = TemplateStep::where('name', 'Tester')->firstOrFail();
+
+        $this->actingAs($supervisor)->delete($this->stepsUrl()."/{$step->id}")->assertRedirect();
+        $this->assertSoftDeleted($step);
+    }
+
     public function test_the_choice_travels_through_the_snapshot_onto_the_batch_steps_and_the_order_page(): void
     {
         TemplateStep::factory()->create(['process_template_id' => $this->template->id, 'step_number' => 1, 'name' => 'Assembly']);

@@ -202,18 +202,22 @@ function WeekBlock({ item, ctx, N, laneH, setPreview, offset = 0, short = false 
 }
 
 function StickyLineCell({ line, load, lc }) {
+    // None of the three lines may shrink: a truncated line has `overflow: hidden`, so
+    // the column squeezed the name and cut off the bottom of its letters. With fixed
+    // line heights they take 51px, which with the padding fits MIN_ROW; a taller row
+    // centres them.
     return (
-        <div style={{ width: LINE_COL_W, flexShrink: 0, position: 'sticky', left: 0, zIndex: 4, background: 'var(--om-card)', borderRight: '1px solid var(--om-line2)', padding: '7px 12px', display: 'flex', flexDirection: 'column', justifyContent: 'center' }}>
-            <div className="flex items-center gap-2">
+        <div style={{ width: LINE_COL_W, flexShrink: 0, position: 'sticky', left: 0, zIndex: 4, background: 'var(--om-card)', borderRight: '1px solid var(--om-line2)', padding: '2px 12px', display: 'flex', flexDirection: 'column', justifyContent: 'center' }}>
+            <div className="flex items-center gap-2" style={{ flexShrink: 0 }}>
                 <span style={{ width: 8, height: 8, borderRadius: 999, background: lc, flexShrink: 0 }} />
-                <span className="min-w-0 truncate" title={line.code} style={{ fontFamily: MONO, fontSize: 12, fontWeight: 600, color: 'var(--om-ink)' }}>{line.code}</span>
+                <span className="min-w-0 truncate" title={line.code} style={{ fontFamily: MONO, fontSize: 12, lineHeight: '16px', fontWeight: 600, color: 'var(--om-ink)' }}>{line.code}</span>
             </div>
-            <div className="truncate mt-1" title={line.name} style={{ fontSize: 11, color: 'var(--om-muted)' }}>{line.name}</div>
-            <div className="flex items-center gap-2" style={{ marginTop: 5 }}>
+            <div className="truncate mt-1" title={line.name} style={{ flexShrink: 0, fontSize: 11, lineHeight: '14px', color: 'var(--om-muted)' }}>{line.name}</div>
+            <div className="flex items-center gap-2" style={{ flexShrink: 0, marginTop: 5 }}>
                 <div className="rounded-full overflow-hidden" style={{ flex: 1, height: 5, background: 'var(--om-chip)', border: '1px solid var(--om-line2)' }}>
                     <div style={{ width: Math.min(100, load) + '%', height: '100%', background: lc, borderRadius: 20 }} />
                 </div>
-                <span style={{ fontFamily: MONO, fontSize: 10, fontWeight: 600, color: lc }}>{load}%</span>
+                <span style={{ fontFamily: MONO, fontSize: 10, lineHeight: '12px', fontWeight: 600, color: lc }}>{load}%</span>
             </div>
         </div>
     );
