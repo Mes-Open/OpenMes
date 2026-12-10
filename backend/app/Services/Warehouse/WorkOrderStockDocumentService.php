@@ -438,12 +438,24 @@ class WorkOrderStockDocumentService
             ->exists();
     }
 
-    /** Produced quantity, falling back to the plan for orders that never counted. */
+    /**
+     * Produced quantity, falling back to the plan for orders that never counted.
+     * An order whose every batch was cancelled did count: it made nothing, and
+     * what those batches used is listed on its own.
+     */
     private function producedQuantity(WorkOrder $workOrder): float
     {
         $produced = (float) $workOrder->produced_qty;
 
-        return $produced > 0 ? $produced : (float) $workOrder->planned_qty;
+        if ($produced > 0) {
+            return $produced;
+        }
+
+        $batches = $workOrder->batches();
+        $onlyCancelled = (clone $batches)->exists()
+            && ! (clone $batches)->where('status', '!=', Batch::STATUS_CANCELLED)->exists();
+
+        return $onlyCancelled ? 0.0 : (float) $workOrder->planned_qty;
     }
 
     /**
