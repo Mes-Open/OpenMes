@@ -1,0 +1,215 @@
+<?php
+
+namespace Tests\Feature\Web\Operator;
+
+use App\Models\Batch;
+use App\Models\BatchStep;
+use App\Models\Line;
+use App\Models\User;
+use App\Models\WorkOrder;
+use App\Services\Traceability\TraceabilityService;
+use App\Services\WorkOrder\WorkOrderService;
+use App\Support\ProductionRules;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
+use Spatie\Permission\Models\Role;
+use Tests\TestCase;
+
+/**
+ * A batch created by mistake can be deleted while nobody has worked on it
+ * (#478), when Settings → System → Production allows it (off by default).
+ * It is not hidden: it is cancelled and marked as deleted, so the order and
+ * traceability keep showing it. Once work has begun it can only be cancelled.
+ */
+class DeleteBatchTest extends TestCase
+{
+    use RefreshDatabase;
+
+    private User $operator;
+
+    private Line $line;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        Role::findOrCreate('Operator', 'web');
+        Role::findOrCreate('Supervisor', 'web');
+        Role::findOrCreate('Admin', 'web');
+        $this->operator = User::factory()->create();
+        $this->operator->assignRole('Operator');
+        $this->line = Line::factory()->create();
+        $this->allowDeleting(true);
+    }
+
+    private function allowDeleting(bool $on): void
+    {
+        DB::table('system_settings')->updateOrInsert(
+            ['key' => ProductionRules::BATCH_DELETION_ENABLED],
+            ['value' => json_encode($on)],
+        );
+    }
+
+    private function actingAsOperator(?Line $line = null): static
+    {
+        return $this->actingAs($this->operator)->withSession(['selected_line_id' => ($line ?? $this->line)->id]);
+    }
+
+    private function batch(): Batch
+    {
+        $order = WorkOrder::factory()->create([
+            'line_id' => $this->line->id,
+            'planned_qty' => 10,
+            'process_snapshot' => ['steps' => [
+                ['step_number' => 1, 'name' => 'Mix'],
+                ['step_number' => 2, 'name' => 'Pack'],
+            ]],
+        ]);
+
+        return app(WorkOrderService::class)->createBatch($order, 10);
+    }
+
+    public function test_an_untouched_batch_is_marked_deleted_and_stays_visible(): void
+    {
+        $batch = $this->batch();
+
+        $this->actingAsOperator()->delete(route('operator.batch.destroy', $batch))
+            ->assertRedirect(route('operator.work-order.detail', $batch->work_order_id))
+            ->assertSessionHas('success');
+
+        $batch->refresh();
+        $this->assertNull($batch->deleted_at, 'not hidden: the batch stays in every list');
+        $this->assertSame(Batch::STATUS_CANCELLED, $batch->status);
+        $this->assertNotNull($batch->removed_at);
+        $this->assertSame($this->operator->id, $batch->removed_by_id);
+        $this->assertSame(2, $batch->steps()->count());
+    }
+
+    public function test_deleting_is_off_by_default(): void
+    {
+        DB::table('system_settings')->where('key', ProductionRules::BATCH_DELETION_ENABLED)->delete();
+        $batch = $this->batch();
+
+        $this->assertFalse(ProductionRules::batchDeletionEnabled());
+        $this->actingAsOperator()->delete(route('operator.batch.destroy', $batch))->assertSessionHas('error');
+
+        $this->assertNull($batch->fresh()->removed_at);
+        $this->assertSame(Batch::STATUS_PENDING, $batch->fresh()->status);
+    }
+
+    public function test_the_order_screen_shows_the_deleted_batch_and_the_switch(): void
+    {
+        $batch = $this->batch();
+        $this->actingAsOperator()->delete(route('operator.batch.destroy', $batch));
+
+        $this->actingAsOperator()->get(route('operator.work-order.detail', $batch->work_order_id))
+            ->assertInertia(fn ($page) => $page
+                ->where('batchDeletionEnabled', true)
+                ->where('workOrder.batches.0.batch_number', 1)
+                ->where('workOrder.batches.0.status', Batch::STATUS_CANCELLED)
+                ->where('workOrder.batches.0.removed_by.id', $this->operator->id)
+                ->has('workOrder.batches.0.removed_at'));
+    }
+
+    public function test_the_admin_and_supervisor_order_pages_show_the_batch_as_deleted(): void
+    {
+        $this->seed(\Database\Seeders\RolesAndPermissionsSeeder::class);
+        $batch = $this->batch();
+        $this->actingAsOperator()->delete(route('operator.batch.destroy', $batch));
+
+        $admin = User::factory()->create();
+        $admin->assignRole('Admin');
+        $supervisor = User::factory()->create();
+        $supervisor->assignRole('Supervisor');
+
+        foreach ([[$admin, "/admin/work-orders/{$batch->work_order_id}"], [$supervisor, "/supervisor/work-orders/{$batch->work_order_id}"]] as [$user, $url]) {
+            $this->actingAs($user)->get($url)
+                ->assertOk()
+                ->assertInertia(fn ($page) => $page
+                    ->where('workOrder.batches.0.status', Batch::STATUS_CANCELLED)
+                    ->whereNot('workOrder.batches.0.removed_at', null));
+        }
+    }
+
+    public function test_traceability_shows_the_batch_as_deleted(): void
+    {
+        $batch = $this->batch();
+        $this->actingAsOperator()->delete(route('operator.batch.destroy', $batch));
+
+        $trace = app(TraceabilityService::class)->workOrderTrace($batch->workOrder);
+        $row = collect($trace['work_orders'][0]['batches'] ?? [])->firstWhere('batch_number', 1);
+
+        $this->assertNotNull($row, 'the deleted batch is still listed');
+        $this->assertTrue($row['removed']);
+    }
+
+    public function test_no_step_of_a_deleted_batch_can_be_started(): void
+    {
+        $batch = $this->batch();
+        $this->actingAsOperator()->delete(route('operator.batch.destroy', $batch));
+        $step = $batch->steps()->where('step_number', 1)->first();
+
+        $this->expectException(\DomainException::class);
+        app(\App\Services\WorkOrder\BatchService::class)->startStep($step, $this->operator);
+    }
+
+    public function test_the_next_batch_does_not_reuse_the_deleted_number(): void
+    {
+        $batch = $this->batch();
+        $this->actingAsOperator()->delete(route('operator.batch.destroy', $batch));
+
+        $next = app(WorkOrderService::class)->createBatch($batch->workOrder, 5);
+
+        $this->assertSame(2, $next->batch_number);
+    }
+
+    public function test_a_batch_with_a_started_step_is_not_deleted(): void
+    {
+        $batch = $this->batch();
+        $batch->steps()->where('step_number', 1)->update(['status' => BatchStep::STATUS_IN_PROGRESS, 'started_at' => now()]);
+
+        $this->actingAsOperator()->delete(route('operator.batch.destroy', $batch))
+            ->assertSessionHas('error');
+
+        $this->assertNull($batch->fresh()->removed_at);
+    }
+
+    public function test_a_batch_that_has_produced_is_not_deleted(): void
+    {
+        $batch = $this->batch();
+        $batch->update(['produced_qty' => 3]);
+
+        $this->actingAsOperator()->delete(route('operator.batch.destroy', $batch))->assertSessionHas('error');
+
+        $this->assertNull($batch->fresh()->removed_at);
+    }
+
+    public function test_a_cancelled_batch_is_not_deleted(): void
+    {
+        $batch = $this->batch();
+        $batch->update(['status' => Batch::STATUS_CANCELLED]);
+
+        $this->actingAsOperator()->delete(route('operator.batch.destroy', $batch))->assertSessionHas('error');
+
+        $this->assertNull($batch->fresh()->removed_at);
+    }
+
+    public function test_an_operator_on_another_line_cannot_delete_it(): void
+    {
+        $batch = $this->batch();
+
+        $this->actingAsOperator(Line::factory()->create())->delete(route('operator.batch.destroy', $batch))
+            ->assertSessionHas('error');
+
+        $this->assertNull($batch->fresh()->removed_at);
+    }
+
+    public function test_guests_and_users_without_a_production_role_are_refused(): void
+    {
+        $batch = $this->batch();
+
+        $this->delete(route('operator.batch.destroy', $batch))->assertRedirect(route('login'));
+        $this->actingAs(User::factory()->create())->delete(route('operator.batch.destroy', $batch))->assertForbidden();
+
+        $this->assertNull($batch->fresh()->removed_at);
+    }
+}

@@ -6,6 +6,7 @@ use App\Models\Batch;
 use App\Models\BatchStep;
 use App\Models\ProcessTemplate;
 use App\Models\ProductType;
+use App\Models\User;
 use App\Models\WorkOrder;
 use App\Support\ProductionFlow;
 use App\Support\ProductionRules;
@@ -782,8 +783,10 @@ class WorkOrderService
             WorkOrder::whereKey($workOrder->getKey())->lockForUpdate()->first();
             $workOrder->refresh();
 
-            // Calculate next batch number
-            $lastBatch = $workOrder->batches()->reorder('batch_number', 'desc')->first();
+            // Calculate next batch number. Deleted batches count too: their number
+            // is still taken (unique per order), and reusing it would also make
+            // the trash and the audit trail ambiguous.
+            $lastBatch = $workOrder->batches()->withTrashed()->reorder('batch_number', 'desc')->first();
             $batchNumber = $lastBatch ? $lastBatch->batch_number + 1 : 1;
 
             // Create batch
@@ -808,6 +811,38 @@ class WorkOrderService
             }
 
             return $batch;
+        });
+    }
+
+    /**
+     * Delete a batch nobody has worked on yet (#478) — undoing one created by
+     * mistake. It is not hidden: it is cancelled and marked as deleted, by whom
+     * and when, so lists and traceability keep showing it as "Deleted" and its
+     * number and LOT are not reused. Everything that skips a cancelled batch
+     * (planned quantity, open batches, completion) skips it too.
+     *
+     * @throws \DomainException when deleting is switched off, or the batch has been worked on
+     */
+    public function deleteUntouchedBatch(Batch $batch, User $user): void
+    {
+        if (! \App\Support\ProductionRules::batchDeletionEnabled()) {
+            throw new \DomainException(__('Deleting batches is turned off in Settings → System → Production.'));
+        }
+
+        DB::transaction(function () use ($batch, $user) {
+            // The order first, as createBatch() and the step services lock it.
+            WorkOrder::whereKey($batch->work_order_id)->lockForUpdate()->first();
+            $locked = Batch::whereKey($batch->getKey())->lockForUpdate()->firstOrFail();
+
+            if (! $locked->isUntouched()) {
+                throw new \DomainException(__('Batch #:number has already been worked on, so it cannot be deleted.', ['number' => $locked->batch_number]));
+            }
+
+            $locked->update([
+                'status' => Batch::STATUS_CANCELLED,
+                'removed_at' => now(),
+                'removed_by_id' => $user->id,
+            ]);
         });
     }
 

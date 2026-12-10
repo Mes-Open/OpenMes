@@ -357,6 +357,7 @@ export default function System() {
         // Opt-in: the server always sends the stored choice (false when never asked).
         telemetry_enabled: settings.telemetry_enabled ?? false,
         force_sequential_steps: settings.force_sequential_steps ?? true,
+        batch_deletion_enabled: settings.batch_deletion_enabled ?? false,
         workstation_routing_enabled: settings.workstation_routing_enabled ?? false,
         backflush_on_pallet_creation: settings.backflush_on_pallet_creation ?? false,
         pallet_stock_documents: settings.pallet_stock_documents ?? 'off',
@@ -805,6 +806,13 @@ export default function System() {
                                         onChange={(v) => setData('force_sequential_steps', v)}
                                         label={__('Force sequential steps')}
                                         help={__('Require production steps to be completed in defined order.')}
+                                    />
+
+                                    <SwitchRow
+                                        checked={data.batch_deletion_enabled}
+                                        onChange={(v) => setData('batch_deletion_enabled', v)}
+                                        label={__('Allow deleting batches')}
+                                        help={__('Operators may delete a batch nobody has started yet. It stays visible as deleted in the order and in traceability.')}
                                     />
 
                                     <SwitchRow

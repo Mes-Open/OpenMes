@@ -403,6 +403,13 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Fixed
 
+- **A batch created by mistake can be deleted.** A new switch in *Settings → System → Production*,
+  *Allow deleting batches* (off by default), gives a batch nobody has started yet (no step started,
+  finished or skipped, nothing produced, no material set aside) a *Delete* button with a confirmation
+  on the operator's order screen. The batch is not hidden: it is cancelled and shown as *Deleted*, with
+  who deleted it and when, on the operator's, supervisor's and admin's order pages and in traceability.
+  Its number and LOT are not reused, and none of its steps can be started any more (#478).
+
 - **A connectivity container could switch the web app into debug mode.** The backend and
   the optional `mqtt-listener`, `modbus-poller` and `queue-worker` containers share
   `bootstrap/cache`, and every one of them compiled its own configuration into it on start.

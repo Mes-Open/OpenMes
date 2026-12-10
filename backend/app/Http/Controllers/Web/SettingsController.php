@@ -141,6 +141,7 @@ class SettingsController extends Controller
             'telemetry_last_sent_at' => json_decode($rows['telemetry_last_sent_at']?->value ?? 'null', true),
             'telemetry_last_status' => json_decode($rows['telemetry_last_status']?->value ?? 'null', true),
             'force_sequential_steps' => \App\Support\ProductionRules::forceSequentialSteps(),
+            'batch_deletion_enabled' => \App\Support\ProductionRules::batchDeletionEnabled(),
             'workstation_routing_enabled' => json_decode($rows['workstation_routing_enabled']?->value ?? 'false', true) ?? false,
             'backflush_on_pallet_creation' => json_decode($rows['backflush_on_pallet_creation']?->value ?? 'false', true) ?? false,
             'hold_on_material_shortage' => json_decode($rows['hold_on_material_shortage']?->value ?? 'false', true) ?? false,
@@ -640,6 +641,8 @@ class SettingsController extends Controller
             'production_period' => $validated['production_period'],
             'allow_overproduction' => (bool) ($validated['allow_overproduction'] ?? false),
             'force_sequential_steps' => (bool) ($validated['force_sequential_steps'] ?? false),
+            // has()-guarded: a form that does not send the switch leaves it as it was.
+            ...($request->has('batch_deletion_enabled') ? ['batch_deletion_enabled' => (bool) $validated['batch_deletion_enabled']] : []),
             'workstation_routing_enabled' => (bool) ($validated['workstation_routing_enabled'] ?? false),
             'backflush_on_pallet_creation' => (bool) ($validated['backflush_on_pallet_creation'] ?? false),
             'hold_on_material_shortage' => (bool) ($validated['hold_on_material_shortage'] ?? false),

@@ -296,6 +296,7 @@ class WorkOrderController extends Controller
             'batches.steps.checklistCompletions.checkedBy',
             'batches.steps.outputValues.recordedBy',
             'batches.workstation',
+            'batches.removedBy:id,name',
             'batches.processConfirmations.confirmedBy',
             'batches.qualityChecks.samples',
             'batches.qualityChecks.checkedBy',
@@ -406,7 +407,10 @@ class WorkOrderController extends Controller
 
         $lotManualEntry = \App\Services\Lot\BatchLotRules::manualEntryAllowed();
 
-        return Inertia::render('operator/WorkOrderDetail', compact('batchableQty', 'lotManualEntry', 'hooks', 'workOrder', 'issueTypes', 'scrapReasons', 'workstations', 'defaultWorkstationId', 'line', 'labelTemplates', 'processPhotos', 'stepPhotos', 'stepMedia', 'stepChecklists', 'stepOutputs', 'issueCustomFields', 'engineeringDocuments', 'materialShortages', 'materialLines', 'flowMode', 'selectedWorkstation', 'serialUnits', 'syncLineId'));
+        // Settings → System → Production: may a batch nobody has started be deleted (#478)?
+        $batchDeletionEnabled = \App\Support\ProductionRules::batchDeletionEnabled();
+
+        return Inertia::render('operator/WorkOrderDetail', compact('batchableQty', 'batchDeletionEnabled', 'lotManualEntry', 'hooks', 'workOrder', 'issueTypes', 'scrapReasons', 'workstations', 'defaultWorkstationId', 'line', 'labelTemplates', 'processPhotos', 'stepPhotos', 'stepMedia', 'stepChecklists', 'stepOutputs', 'issueCustomFields', 'engineeringDocuments', 'materialShortages', 'materialLines', 'flowMode', 'selectedWorkstation', 'serialUnits', 'syncLineId'));
     }
 
     /**

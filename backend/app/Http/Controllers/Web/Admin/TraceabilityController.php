@@ -156,6 +156,8 @@ class TraceabilityController extends Controller
                 'batch_number' => $b->batch_number,
                 'lot_number' => $b->lot_number,
                 'status' => $b->status,
+                // Deleted from the operator screen (#478): cancelled, shown as deleted.
+                'removed' => $b->removed_at !== null,
                 'work_order' => $b->workOrder ? [
                     'order_no' => $b->workOrder->order_no,
                     'product' => $b->workOrder->productType?->name,

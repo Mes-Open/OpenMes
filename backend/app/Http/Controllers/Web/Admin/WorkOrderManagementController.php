@@ -113,6 +113,8 @@ class WorkOrderManagementController extends Controller
                 'id' => $batch->id,
                 'batch_number' => $batch->batch_number,
                 'status' => $batch->status,
+                // Deleted from the operator screen (#478): shown as deleted.
+                'removed_at' => $batch->removed_at?->toISOString(),
                 'produced_qty' => $batch->produced_qty,
                 'target_qty' => $batch->target_qty,
                 'started_at' => $batch->started_at?->toISOString(),

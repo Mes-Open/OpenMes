@@ -71,6 +71,7 @@ class UpdateSystemSettingsRequest extends FormRequest
             'block_negative_stock' => 'sometimes|boolean',
             'telemetry_enabled' => 'sometimes|boolean',
             'force_sequential_steps' => 'nullable|boolean',
+            'batch_deletion_enabled' => 'sometimes|boolean',
             'workstation_routing_enabled' => 'nullable|boolean',
             'backflush_on_pallet_creation' => 'nullable|boolean',
             'hold_on_material_shortage' => 'nullable|boolean',

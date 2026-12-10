@@ -69,6 +69,8 @@ const BATCH_TONE = {
     IN_PROGRESS: { tone: 'active', icon: 'play' },
     DONE: { tone: 'success', icon: 'circle-check' },
     CANCELLED: { tone: 'ghost', icon: 'slash' },
+    // Deleted from the operator screen (#478): cancelled, shown as deleted.
+    REMOVED: { tone: 'critical', icon: 'trash-2', label: 'Deleted batch' },
 };
 
 /** Activity tone → the dot's colour. */
@@ -533,7 +535,8 @@ function BatchRow({ batch, defaultOpen, orderStatus }) {
     const doneCount = steps.filter((s) => s.status === 'DONE').length;
     const target = Number(batch.target_qty ?? 0);
     const pct = target > 0 ? Math.min((Number(batch.produced_qty ?? 0) / target) * 100, 100) : 0;
-    const badge = BATCH_TONE[batch.status] ?? BATCH_TONE.PENDING;
+    const statusKey = batch.removed_at ? 'REMOVED' : batch.status;
+    const badge = BATCH_TONE[statusKey] ?? BATCH_TONE.PENDING;
 
     /**
      * Drive a step from here, through the same endpoint the operator station
@@ -573,7 +576,7 @@ function BatchRow({ batch, defaultOpen, orderStatus }) {
                 <span className="font-mono text-[13px] font-semibold text-om-ink">
                     {__('Batch #:number', { number: batch.batch_number })}
                 </span>
-                <StatusBadge size="sm" tone={badge.tone} icon={badge.icon} label={__(batch.status)} />
+                <StatusBadge size="sm" tone={badge.tone} icon={badge.icon} label={__(badge.label ?? batch.status)} />
                 <span className="font-mono text-[12px] text-om-muted">
                     {fmtQty(batch.produced_qty)} / {fmtQty(batch.target_qty)}
                 </span>

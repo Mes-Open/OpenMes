@@ -61,6 +61,9 @@ class Batch extends Model
         'udi_code',
         'scrap_qty',
         'notes',
+        // Deleted from the operator screen (#478): cancelled, kept visible as "Deleted".
+        'removed_at',
+        'removed_by_id',
     ];
 
     protected static function booted(): void
@@ -81,6 +84,7 @@ class Batch extends Model
             'started_at' => 'datetime',
             'completed_at' => 'datetime',
             'released_at' => 'datetime',
+            'removed_at' => 'datetime',
             'expiry_date' => CalendarDate::class,
         ];
     }
@@ -122,6 +126,33 @@ class Batch extends Model
     /**
      * Get the steps for this batch.
      */
+    /**
+     * Nobody has worked on this batch yet: it is still pending, has produced
+     * nothing, no step was started, finished or skipped by hand, and no material
+     * was set aside for it. Such a batch can be deleted (a mistake undone); once
+     * work has begun it can only be cancelled.
+     */
+    public function isUntouched(): bool
+    {
+        if ($this->status !== self::STATUS_PENDING || (float) $this->produced_qty > 0) {
+            return false;
+        }
+
+        $worked = $this->steps()
+            ->where(fn ($q) => $q->whereNotNull('started_at')
+                ->orWhereNotNull('completed_at')
+                ->orWhereIn('status', [BatchStep::STATUS_IN_PROGRESS, BatchStep::STATUS_DONE]))
+            ->exists();
+
+        return ! $worked && ! \App\Models\MaterialAllocation::where('batch_id', $this->id)->exists();
+    }
+
+    /** Who deleted it from the operator screen (#478). */
+    public function removedBy(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'removed_by_id');
+    }
+
     public function steps(): HasMany
     {
         return $this->hasMany(BatchStep::class)->orderBy('step_number');

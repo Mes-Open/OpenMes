@@ -100,8 +100,8 @@ function BatchRow({ batch, processSnapshot, workstationTypeNames = {}, onAssign 
                 <div className="flex items-center gap-3">
                     <span className="font-semibold text-om-ink">Batch #{batch.batch_number}</span>
                     <StatusPill
-                        status={BATCH_PILL_STATUS[batch.status] ?? 'pending'}
-                        label={batch.status.replace('_', ' ')}
+                        status={batch.removed_at ? 'blocked' : (BATCH_PILL_STATUS[batch.status] ?? 'pending')}
+                        label={batch.removed_at ? __('Deleted batch') : batch.status.replace('_', ' ')}
                     />
                     <span className="font-mono text-[12px] text-om-muted">
                         {fmtQty(batch.produced_qty)} / {fmtQty(batch.target_qty)}

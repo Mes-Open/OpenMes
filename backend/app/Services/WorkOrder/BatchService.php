@@ -53,6 +53,10 @@ class BatchService
     {
         return DB::transaction(function () use ($step, $user, $picksByMaterial) {
             $step = $this->lockProductionStep($step);
+            // A cancelled batch — deleted from the order screen too (#478) — takes no more work.
+            if ($step->batch->status === Batch::STATUS_CANCELLED) {
+                throw new \DomainException(__('Batch #:number is cancelled; its steps cannot be started.', ['number' => $step->batch->batch_number]));
+            }
             $step->batch->workOrder->assertProductionAvailable();
             if (ProductionFlow::isTransfer() && ($blocker = $step->productionBlocker())) {
                 throw new \DomainException($blocker);

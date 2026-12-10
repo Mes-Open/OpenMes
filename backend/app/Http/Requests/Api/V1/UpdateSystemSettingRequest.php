@@ -33,7 +33,7 @@ class UpdateSystemSettingRequest extends FormRequest
     public function rules(): array
     {
         $known = [CurrencyRegistry::SETTING_KEY => Rule::in(CurrencyRegistry::codes()), 'production_period' => 'in:none,weekly,monthly', 'allow_overproduction' => 'boolean',
-            'workflow_mode' => 'in:status,board_status', 'force_sequential_steps' => 'boolean', 'production_flow_mode' => 'in:whole_batch,transfer', 'pin_login_enabled' => 'boolean',
+            'workflow_mode' => 'in:status,board_status', 'force_sequential_steps' => 'boolean', 'batch_deletion_enabled' => 'boolean', 'production_flow_mode' => 'in:whole_batch,transfer', 'pin_login_enabled' => 'boolean',
             // Settings → System → Production, with the settings form's own rules.
             'production_tracking_mode' => 'in:per_operation,cumulative,hybrid', 'production_qty_edit_policy' => 'in:none,timed,full',
             'production_qty_edit_window_minutes' => ['integer', 'min:1', 'max:60'], 'scanner_mode' => 'in:hid,manual',
