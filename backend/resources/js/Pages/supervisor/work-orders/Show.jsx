@@ -143,7 +143,7 @@ function BatchRow({ batch, processSnapshot, workstationTypeNames = {}, onAssign 
                                 ) : estimated != null ? (
                                     <span className="font-mono text-om-faint">est. {estimated}min</span>
                                 ) : null,
-                                action: ['PENDING', 'READY'].includes(step.status) && step.workstation_type_id && !step.workstation_id ? (
+                                action: batch.status !== 'CANCELLED' && ['PENDING', 'READY'].includes(step.status) && step.workstation_type_id && !step.workstation_id ? (
                                     <button
                                         type="button"
                                         onClick={(event) => {

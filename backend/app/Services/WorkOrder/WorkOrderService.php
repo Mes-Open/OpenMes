@@ -817,9 +817,12 @@ class WorkOrderService
     /**
      * Delete a batch nobody has worked on yet (#478) — undoing one created by
      * mistake. It is not hidden: it is cancelled and marked as deleted, by whom
-     * and when, so lists and traceability keep showing it as "Deleted" and its
-     * number and LOT are not reused. Everything that skips a cancelled batch
-     * (planned quantity, open batches, completion) skips it too.
+     * and when, so lists and traceability keep showing it as "Deleted"; its
+     * number is not reused. Its LOT is freed, so the batch can be created again
+     * with the same LOT (the old value stays in the audit trail). Everything
+     * that skips a cancelled batch (planned quantity, open batches, completion)
+     * skips it too. Refused on a closed or held order, and for a batch an open
+     * change request is to take effect from.
      *
      * @throws \DomainException when deleting is switched off, or the batch has been worked on
      */
@@ -831,8 +834,26 @@ class WorkOrderService
 
         DB::transaction(function () use ($batch, $user) {
             // The order first, as createBatch() and the step services lock it.
-            WorkOrder::whereKey($batch->work_order_id)->lockForUpdate()->first();
+            $order = WorkOrder::whereKey($batch->work_order_id)->lockForUpdate()->firstOrFail();
             $locked = Batch::whereKey($batch->getKey())->lockForUpdate()->firstOrFail();
+
+            if (in_array($order->status, [...WorkOrder::TERMINAL_STATUSES, WorkOrder::STATUS_PAUSED, WorkOrder::STATUS_CHANGE_HOLD], true)) {
+                throw new \DomainException(__('Work order :order is :status — its batches cannot be deleted.', [
+                    'order' => $order->order_no,
+                    'status' => __(ucfirst(strtolower(str_replace('_', ' ', $order->status)))),
+                ]));
+            }
+
+            $pendingChange = \App\Models\WorkOrderChangeRequest::where('effective_from_batch_id', $locked->id)
+                ->whereIn('status', [
+                    \App\Enums\ChangeRequestStatus::Draft->value,
+                    \App\Enums\ChangeRequestStatus::Submitted->value,
+                    \App\Enums\ChangeRequestStatus::Approved->value,
+                ])
+                ->exists();
+            if ($pendingChange) {
+                throw new \DomainException(__('A change request is to take effect from batch #:number, so it cannot be deleted.', ['number' => $locked->batch_number]));
+            }
 
             if (! $locked->isUntouched()) {
                 throw new \DomainException(__('Batch #:number has already been worked on, so it cannot be deleted.', ['number' => $locked->batch_number]));
@@ -842,6 +863,8 @@ class WorkOrderService
                 'status' => Batch::STATUS_CANCELLED,
                 'removed_at' => now(),
                 'removed_by_id' => $user->id,
+                'lot_number' => null,
+                'lot_assigned_at' => null,
             ]);
         });
     }

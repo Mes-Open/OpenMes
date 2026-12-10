@@ -680,7 +680,6 @@ function BatchCard({ batch, defaultOpen, labelTemplates = [], stepPhotos = {}, s
         batch.release_type === 'for_sale' ? __('For Sale') : __('For Production');
     const isReleased = !!(batch.released_at || batch.released);
     const status = statusMeta(batchStatusKey(batch));
-    const { batchDeletionEnabled = false } = usePage().props;
 
     const steps = batch.steps ?? [];
     const finished = steps.length > 0 && steps.every((st) => ['DONE', 'SKIPPED'].includes(st.status));
@@ -688,7 +687,9 @@ function BatchCard({ batch, defaultOpen, labelTemplates = [], stepPhotos = {}, s
     const stepLabel = steps.length === 0 ? null : `${finished ? steps.length : (current?.step_number ?? 1)}/${steps.length}`;
     // Nobody has worked on it yet: it can be deleted, undoing one created by
     // mistake (#478). The server checks again, material set aside included.
+    const { batchDeletionEnabled = false, workOrder: order } = usePage().props;
     const deletable = batchDeletionEnabled
+        && ! ['DONE', 'REJECTED', 'CANCELLED', 'PAUSED', 'CHANGE_HOLD'].includes(order?.status)
         && batch.status === 'PENDING'
         && Number(batch.produced_qty ?? 0) === 0
         && steps.every((st) => ! st.started_at && ! st.completed_at && ! ['IN_PROGRESS', 'DONE'].includes(st.status));
@@ -2337,6 +2338,8 @@ export default function WorkOrderDetail() {
     const qualityPct = producedQty > 0 ? (Math.max(0, producedQty - totalScrap) / producedQty) * 100 : null;
 
     const batches = workOrder.batches ?? [];
+
+    const firstLiveBatchId = batches.find((b) => ! b.removed_at)?.id ?? null;
     const issues = workOrder.issues ?? [];
     const due = dueLine(workOrder.due_date, workOrder.status);
     const priority = priorityTag(workOrder.priority);
@@ -2465,11 +2468,12 @@ export default function WorkOrderDetail() {
                                     <div className="px-[18px] pt-4 pb-5 flex flex-col gap-3" role="tabpanel">
                                         {batches.length === 0 ? (
                                             <div className="text-center p-9 border border-dashed border-om-faintest rounded-xl text-[13.5px] text-om-faint">{__('No batches created yet.')}</div>
-                                        ) : batches.map((batch, idx) => (
+                                        ) : batches.map((batch) => (
                                             <BatchCard
                                                 key={batch.id}
                                                 batch={batch}
-                                                defaultOpen={urlStepBatchId ? batch.id === urlStepBatchId : idx === 0}
+                                                // The first batch still in play — a deleted one (#478) stays closed.
+                                                defaultOpen={urlStepBatchId ? batch.id === urlStepBatchId : batch.id === firstLiveBatchId}
                                                 labelTemplates={labelTemplates}
                                                 stepPhotos={stepPhotos}
                                                 stepMedia={stepMedia}

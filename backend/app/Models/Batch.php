@@ -124,13 +124,13 @@ class Batch extends Model
     }
 
     /**
-     * Get the steps for this batch.
-     */
-    /**
      * Nobody has worked on this batch yet: it is still pending, has produced
-     * nothing, no step was started, finished or skipped by hand, and no material
-     * was set aside for it. Such a batch can be deleted (a mistake undone); once
-     * work has begun it can only be cancelled.
+     * nothing, no step was started, finished or skipped by hand, and nothing was
+     * recorded against it — no material set aside or consumed, no confirmation,
+     * quality check, packaging checklist, serial unit or pallet, and no issue,
+     * document, checklist tick, output value or time entry on a step. Such a batch
+     * can be deleted (a mistake undone); once anything is recorded it can only be
+     * cancelled.
      */
     public function isUntouched(): bool
     {
@@ -141,10 +141,22 @@ class Batch extends Model
         $worked = $this->steps()
             ->where(fn ($q) => $q->whereNotNull('started_at')
                 ->orWhereNotNull('completed_at')
-                ->orWhereIn('status', [BatchStep::STATUS_IN_PROGRESS, BatchStep::STATUS_DONE]))
+                ->orWhereIn('status', [BatchStep::STATUS_IN_PROGRESS, BatchStep::STATUS_DONE])
+                ->orWhereHas('issues')
+                ->orWhereHas('lotConsumptions')
+                ->orWhereHas('documents')
+                ->orWhereHas('timeEntries')
+                ->orWhereHas('checklistCompletions')
+                ->orWhereHas('outputValues'))
             ->exists();
 
-        return ! $worked && ! \App\Models\MaterialAllocation::where('batch_id', $this->id)->exists();
+        return ! $worked
+            && ! MaterialAllocation::where('batch_id', $this->id)->exists()
+            && ! $this->processConfirmations()->exists()
+            && ! $this->qualityChecks()->exists()
+            && ! $this->packagingChecklist()->exists()
+            && ! $this->pallets()->exists()
+            && ! SerialUnit::where('batch_id', $this->id)->exists();
     }
 
     /** Who deleted it from the operator screen (#478). */
@@ -153,6 +165,9 @@ class Batch extends Model
         return $this->belongsTo(User::class, 'removed_by_id');
     }
 
+    /**
+     * Get the steps for this batch.
+     */
     public function steps(): HasMany
     {
         return $this->hasMany(BatchStep::class)->orderBy('step_number');

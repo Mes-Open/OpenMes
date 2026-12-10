@@ -445,7 +445,7 @@ class WorkOrderController extends Controller
         $batch = ($selectedWorkstationId
             ? $openBatches->first(fn (Batch $b) => $b->steps->contains(fn (BatchStep $s) => (int) $s->workstation_id === (int) $selectedWorkstationId
                 && in_array($s->status, [BatchStep::STATUS_READY, BatchStep::STATUS_IN_PROGRESS], true)))
-            : null) ?? $openBatches->first() ?? $workOrder->batches->last();
+            : null) ?? $openBatches->first() ?? $workOrder->batches->whereNull('removed_at')->last();
 
         $instructions = $this->workInstructions($workOrder);
         $transfer = \App\Support\ProductionFlow::isTransfer();

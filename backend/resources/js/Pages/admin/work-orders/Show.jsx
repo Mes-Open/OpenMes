@@ -600,7 +600,7 @@ function BatchRow({ batch, defaultOpen, orderStatus }) {
                             description: __(step.status),
                             status: STEP_STATUS[step.status] ?? 'pending',
                             meta: stepMeta(step),
-                            action: stepAction({ step, i, nextIndex, orderStatus, busy, run }),
+                            action: stepAction({ step, i, nextIndex, orderStatus, busy, run, settled: batch.status === 'CANCELLED' }),
                         }))}
                     />
                     {batch.started_at && (
@@ -634,9 +634,10 @@ function stepMeta(step) {
 }
 
 /** The one thing this step is waiting for, if anything. */
-function stepAction({ step, i, nextIndex, orderStatus, busy, run }) {
+function stepAction({ step, i, nextIndex, orderStatus, busy, run, settled = false }) {
     const live = orderStatus === 'IN_PROGRESS' || orderStatus === 'ACCEPTED';
-    if (!live || step.status === 'DONE') return null;
+    // A cancelled batch (deleted ones too, #478) takes no more work.
+    if (!live || settled || step.status === 'DONE') return null;
 
     if (step.status === 'IN_PROGRESS') {
         return (

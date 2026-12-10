@@ -6,7 +6,9 @@ use App\Models\Batch;
 use App\Models\BatchStep;
 use App\Models\Line;
 use App\Models\User;
+use App\Models\ProcessConfirmation;
 use App\Models\WorkOrder;
+use App\Models\WorkOrderChangeRequest;
 use App\Services\Traceability\TraceabilityService;
 use App\Services\WorkOrder\WorkOrderService;
 use App\Support\ProductionRules;
@@ -54,7 +56,7 @@ class DeleteBatchTest extends TestCase
         return $this->actingAs($this->operator)->withSession(['selected_line_id' => ($line ?? $this->line)->id]);
     }
 
-    private function batch(): Batch
+    private function batch(?string $lot = null): Batch
     {
         $order = WorkOrder::factory()->create([
             'line_id' => $this->line->id,
@@ -65,7 +67,12 @@ class DeleteBatchTest extends TestCase
             ]],
         ]);
 
-        return app(WorkOrderService::class)->createBatch($order, 10);
+        return app(WorkOrderService::class)->createBatch($order, 10, null, $lot);
+    }
+
+    private function deleteBatch(Batch $batch): \Illuminate\Testing\TestResponse
+    {
+        return $this->actingAsOperator()->delete(route('operator.batch.destroy', $batch));
     }
 
     public function test_an_untouched_batch_is_marked_deleted_and_stays_visible(): void
@@ -153,6 +160,87 @@ class DeleteBatchTest extends TestCase
 
         $this->expectException(\DomainException::class);
         app(\App\Services\WorkOrder\BatchService::class)->startStep($step, $this->operator);
+    }
+
+    public function test_no_step_of_a_deleted_batch_can_be_skipped(): void
+    {
+        $batch = $this->batch();
+        $this->deleteBatch($batch);
+        $step = $batch->steps()->where('step_number', 1)->first();
+        $before = $step->status;
+
+        try {
+            app(\App\Services\WorkOrder\BatchService::class)->skipStep($step, $this->operator, 'test');
+            $this->fail('a step of a deleted batch was skipped');
+        } catch (\DomainException) {
+        }
+
+        $this->assertSame(Batch::STATUS_CANCELLED, $batch->fresh()->status);
+        $this->assertSame($before, $step->fresh()->status);
+    }
+
+    public function test_a_batch_with_something_recorded_against_it_is_not_deleted(): void
+    {
+        $batch = $this->batch();
+        ProcessConfirmation::create([
+            'batch_id' => $batch->id,
+            'confirmed_by' => $this->operator->id,
+            'confirmed_at' => now(),
+            'confirmation_type' => ProcessConfirmation::TYPE_DRYING,
+            'value' => '30',
+        ]);
+
+        $this->deleteBatch($batch)->assertSessionHas('error');
+
+        $this->assertNull($batch->fresh()->removed_at);
+    }
+
+    public function test_deleting_frees_the_lot_for_the_batch_made_again(): void
+    {
+        $batch = $this->batch('LOT-RETRY-1');
+
+        $this->deleteBatch($batch)->assertSessionHas('success');
+        $this->assertNull($batch->fresh()->lot_number);
+
+        $again = app(WorkOrderService::class)->createBatch($batch->workOrder, 10, null, 'LOT-RETRY-1');
+        $this->assertSame('LOT-RETRY-1', $again->lot_number);
+    }
+
+    public function test_a_batch_of_a_held_or_closed_order_is_not_deleted(): void
+    {
+        foreach ([WorkOrder::STATUS_PAUSED, WorkOrder::STATUS_CHANGE_HOLD, WorkOrder::STATUS_DONE] as $status) {
+            $batch = $this->batch();
+            $batch->workOrder->update(['status' => $status]);
+
+            $this->deleteBatch($batch)->assertSessionHas('error');
+            $this->assertNull($batch->fresh()->removed_at, "deleted on a {$status} order");
+        }
+    }
+
+    public function test_a_batch_a_change_request_takes_effect_from_is_not_deleted(): void
+    {
+        $batch = $this->batch();
+        WorkOrderChangeRequest::factory()->create([
+            'work_order_id' => $batch->work_order_id,
+            'effective_from_batch_id' => $batch->id,
+            'status' => \App\Enums\ChangeRequestStatus::Submitted->value,
+        ]);
+
+        $this->deleteBatch($batch)->assertSessionHas('error');
+
+        $this->assertNull($batch->fresh()->removed_at);
+    }
+
+    public function test_the_execution_panel_falls_back_to_the_last_batch_still_in_play(): void
+    {
+        $first = $this->batch();
+        $first->update(['status' => Batch::STATUS_DONE, 'produced_qty' => 10]);
+        $second = app(WorkOrderService::class)->createBatch($first->workOrder, 5);
+        $this->deleteBatch($second)->assertSessionHas('success');
+
+        $this->actingAsOperator()->getJson(route('operator.work-order.panel', $first->work_order_id))
+            ->assertOk()
+            ->assertJsonPath('batch.batch_number', 1);
     }
 
     public function test_the_next_batch_does_not_reuse_the_deleted_number(): void
