@@ -525,7 +525,7 @@ class SchedulePlannerService
         }
 
         $current = $this->placementSnapshot($workOrder);
-        $s = $change->before;
+        $s = $change->before ?? [];
 
         $workOrder->update([
             'line_id' => $s['line_id'] ?? null,
