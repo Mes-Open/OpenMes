@@ -69,7 +69,7 @@ class StoreStockDocumentRequest extends FormRequest
                 ->pluck('material_id', 'id');
             // And for lots typed by number: lot number => material id.
             $numberOwners = MaterialLot::whereIn('lot_number', array_filter(array_map(
-                fn ($line) => is_array($line) ? trim((string) ($line['lot_number'] ?? '')) : '',
+                fn ($line) => is_array($line) ? self::lotNumberOf($line) : '',
                 $lines,
             )))->pluck('material_id', 'lot_number');
             // Typed numbers mean lots only for lot-tracked materials in a plant that
@@ -84,6 +84,11 @@ class StoreStockDocumentRequest extends FormRequest
             $numbersInPayload = [];
 
             foreach ($lines as $index => $line) {
+                // A line that is not an object fails the per-field rules already.
+                if (! is_array($line)) {
+                    continue;
+                }
+
                 $field = $expectsMaterial ? 'material_id' : 'product_type_id';
                 $forbidden = $expectsMaterial ? 'product_type_id' : 'material_id';
 
@@ -124,7 +129,7 @@ class StoreStockDocumentRequest extends FormRequest
                     );
                 }
 
-                $number = trim((string) ($line['lot_number'] ?? ''));
+                $number = self::lotNumberOf($line);
                 $materialId = (int) ($line['material_id'] ?? 0);
 
                 if (! $expectsMaterial || ! empty($lotId) || $number === '' || ! isset($lotTracked[$materialId])) {
@@ -150,5 +155,19 @@ class StoreStockDocumentRequest extends FormRequest
                 }
             }
         });
+    }
+
+    /**
+     * The typed lot number of a line, '' when there is none. A value that is not a
+     * string is the `string` rule's to report as a 422; casting an array here would
+     * fail the request with a 500 instead.
+     *
+     * @param  array<string, mixed>  $line
+     */
+    private static function lotNumberOf(array $line): string
+    {
+        $number = $line['lot_number'] ?? '';
+
+        return is_string($number) ? trim($number) : '';
     }
 }

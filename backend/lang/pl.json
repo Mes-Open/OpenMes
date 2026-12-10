@@ -8073,5 +8073,7 @@
     "Lot :lot is not released, so it cannot be issued.": "Partia :lot nie jest zwolniona, więc nie można jej wydać.",
     "Lot :lot holds only :available.": "Partia :lot ma tylko :available.",
     "Lot :lot is stored in another warehouse.": "Partia :lot leży w innym magazynie.",
-    "Another line gives this lot number to a different material.": "Inna pozycja przypisuje ten numer partii innemu materiałowi."
+    "Another line gives this lot number to a different material.": "Inna pozycja przypisuje ten numer partii innemu materiałowi.",
+    "Lot :lot holds only :available at :warehouse.": "Partia :lot ma tylko :available w magazynie :warehouse.",
+    "Could not create lot :lot. Try again.": "Nie udało się utworzyć partii :lot. Spróbuj ponownie."
 }

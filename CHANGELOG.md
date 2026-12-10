@@ -311,8 +311,9 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
   could pick and that no lot accounted for. Posting now books the line into the lot with
   that number, and a receipt of a lot-tracked material creates the lot it brings in. A lot
   number that belongs to another material is refused. An issue must name a released lot
-  that holds the quantity in that warehouse. A material without lots, or a plant that does
-  not track lots, keeps the number as a note, as before.
+  that holds the quantity in that warehouse. A second delivery under an existing lot's
+  number raises the quantity the lot received. A material without lots, or a plant that
+  does not track lots, keeps the number as a note, as before.
 - **The planner no longer cuts off a line's name.** In a row with one lane of orders the
   name under the line code lost the bottom of its letters, or disappeared completely.
 - **User administration no longer gives more rights than the editor has.** Someone who is

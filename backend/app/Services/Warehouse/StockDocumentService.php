@@ -342,6 +342,7 @@ class StockDocumentService
             return;
         }
 
+        $this->lockLotNumber($document, $number);
         $lot = $this->lotNumbered($document, $number);
         $isIssue = $document->direction() < 0;
 
@@ -365,6 +366,25 @@ class StockDocumentService
 
         $line->material_lot_id = $lot->id;
         $line->save();
+    }
+
+    /**
+     * Serialise the postings that resolve one lot number, until the transaction ends.
+     *
+     * The unique index on (lot_number, tenant_id) cannot stop two concurrent receipts
+     * of a new number from both creating it on an install without tenants: PostgreSQL
+     * treats NULL tenant ids as distinct. With this lock the second posting waits, then
+     * finds the first one's lot. Elsewhere (SQLite in tests) the index alone decides.
+     */
+    private function lockLotNumber(StockDocument $document, string $number): void
+    {
+        if (DB::getDriverName() !== 'pgsql') {
+            return;
+        }
+
+        DB::select('SELECT pg_advisory_xact_lock(hashtext(?))', [
+            'material-lot-number:'.($document->tenant_id ?? 0).':'.$number,
+        ]);
     }
 
     /** The lot with this number; numbers are unique per tenant, across materials. */
@@ -400,15 +420,16 @@ class StockDocumentService
         } catch (UniqueConstraintViolationException) {
             return $this->lotNumbered($document, $number)
                 ?? throw ValidationException::withMessages([
-                    'lines' => __('Could not read the stock balance to update. Try again.'),
+                    'lines' => __('Could not create lot :lot. Try again.', ['lot' => $number]),
                 ]);
         }
     }
 
     /**
-     * An issue may only draw a released lot, no more than it holds, and from the
-     * warehouse it is in. adjustLot() would otherwise clamp the lot at zero and
-     * the shortfall would vanish from its trail.
+     * An issue may only draw a released lot, no more than it holds, and no more than
+     * it holds in the warehouse the document issues from. adjustLot() would otherwise
+     * clamp the lot at zero and the shortfall would vanish from its trail, and a lot
+     * split across warehouses could be overdrawn in one of them.
      */
     private function guardLotIssue(StockDocument $document, MaterialLot $lot, float $quantity): void
     {
@@ -424,14 +445,48 @@ class StockDocumentService
             ]);
         }
 
-        $storedHere = WarehouseStock::where('warehouse_id', $document->warehouse_id)
-            ->where('material_lot_id', $lot->id)
-            ->where('quantity', '>', 0)
-            ->exists();
+        // The material total first, then the lot's row: the order the shop floor locks
+        // them in, so the two cannot deadlock. Both locks last until the posting ends,
+        // so a concurrent issue cannot spend the balance between this check and the move.
+        $this->warehouseStock->lockOrCreate([
+            'warehouse_id' => $document->warehouse_id,
+            'material_id' => $lot->material_id,
+        ]);
 
-        if (! $storedHere && $lot->warehouse_id !== null && (int) $lot->warehouse_id !== (int) $document->warehouse_id) {
+        $here = WarehouseStock::where('warehouse_id', $document->warehouse_id)
+            ->where('material_id', $lot->material_id)
+            ->whereNull('product_type_id')
+            ->where('material_lot_id', $lot->id)
+            ->lockForUpdate()
+            ->first();
+
+        // A lot no warehouse balance has ever named predates per-warehouse lot stock;
+        // only the warehouse the lot records can tell where it is.
+        if ($here === null && ! WarehouseStock::where('material_lot_id', $lot->id)->exists()) {
+            if ($lot->warehouse_id !== null && (int) $lot->warehouse_id !== (int) $document->warehouse_id) {
+                throw ValidationException::withMessages([
+                    'lines' => __('Lot :lot is stored in another warehouse.', ['lot' => $lot->lot_number]),
+                ]);
+            }
+
+            return;
+        }
+
+        $heldHere = (float) ($here?->quantity ?? 0);
+
+        if ($heldHere <= 0) {
             throw ValidationException::withMessages([
                 'lines' => __('Lot :lot is stored in another warehouse.', ['lot' => $lot->lot_number]),
+            ]);
+        }
+
+        if ($quantity > $heldHere + 0.00005) {
+            throw ValidationException::withMessages([
+                'lines' => __('Lot :lot holds only :available at :warehouse.', [
+                    'lot' => $lot->lot_number,
+                    'available' => $heldHere,
+                    'warehouse' => $document->warehouse?->code ?? $document->warehouse_id,
+                ]),
             ]);
         }
     }
@@ -449,6 +504,14 @@ class StockDocumentService
         }
 
         $lot->quantity_available = max(0, round((float) $lot->quantity_available + $signed, 4));
+
+        // A lot never holds more than was received into it. A lot registered ahead of
+        // its goods (by hand, an inspection, a semi-finished order) already counts the
+        // receipt that fills it; a second delivery under the same number does not, and
+        // must raise it, as an ERP lot import does.
+        if ($signed > 0 && (float) $lot->quantity_available > (float) $lot->quantity_received) {
+            $lot->quantity_received = $lot->quantity_available;
+        }
 
         // A lot drained by an issue is consumed; returning stock to an emptied
         // lot makes it usable again.

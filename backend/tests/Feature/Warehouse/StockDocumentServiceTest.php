@@ -542,6 +542,8 @@ class StockDocumentServiceTest extends TestCase
 
         $this->assertSame(1, MaterialLot::where('lot_number', 'VALVE-D2')->count());
         $this->assertEquals(1, (float) $lot->fresh()->quantity_available);
+        // Registered with this delivery already counted: the receipt does not count it twice.
+        $this->assertEquals(1, (float) $lot->fresh()->quantity_received);
         $this->assertEquals(1, (float) WarehouseStock::where('material_lot_id', $lot->id)->value('quantity'));
     }
 
@@ -793,5 +795,90 @@ class StockDocumentServiceTest extends TestCase
 
         $this->assertArrayHasKey('lines.1.lot_number', $errors);
         $this->assertArrayNotHasKey('lines.0.lot_number', $errors);
+    }
+
+    public function test_a_second_delivery_into_a_lot_raises_what_the_lot_received(): void
+    {
+        $warehouse = $this->rawWarehouse();
+        [$material, $lot] = $this->stockedLot($warehouse, 5);
+
+        $this->service->post($this->receiptOf($material, 'VALVE-S1', 2, $warehouse));
+
+        // It held all 5 it was received with; 2 more arrived under the same number.
+        // Left at 5, the lot would hold more than it ever received, which reads as
+        // consumption to the lot page and to deletion.
+        $this->assertEquals(7, (float) $lot->fresh()->quantity_available);
+        $this->assertEquals(7, (float) $lot->fresh()->quantity_received);
+    }
+
+    public function test_an_issue_of_more_than_the_lot_holds_in_this_warehouse_is_refused(): void
+    {
+        $here = $this->rawWarehouse();
+        $there = Warehouse::factory()->rawMaterial()->create(['code' => 'RAW-2']);
+        // 3 of the lot here and 2 in the other warehouse: 5 in the plant.
+        [$material, $lot] = $this->stockedLot($here, 3, ['quantity_received' => 5, 'quantity_available' => 5]);
+        $material->update(['stock_quantity' => 5]);
+        WarehouseStock::factory()->create(['warehouse_id' => $there->id, 'material_id' => $material->id, 'material_lot_id' => $lot->id, 'quantity' => 2]);
+        WarehouseStock::factory()->create(['warehouse_id' => $there->id, 'material_id' => $material->id, 'quantity' => 2]);
+        // This warehouse holds enough of the material, in other lots.
+        WarehouseStock::where('warehouse_id', $here->id)->where('material_id', $material->id)
+            ->whereNull('material_lot_id')->update(['quantity' => 10]);
+
+        $this->assertIssueRefused($material, $lot, 4, $here, 'holds only 3 at RAW-1');
+
+        $this->service->post($this->issueOf($material, 'VALVE-S1', 3, $here));
+        $this->assertEquals(0, (float) WarehouseStock::where('warehouse_id', $here->id)->where('material_lot_id', $lot->id)->value('quantity'));
+        $this->assertEquals(2, (float) $lot->fresh()->quantity_available);
+    }
+
+    public function test_an_issue_of_a_lot_with_no_warehouse_balance_follows_the_lot_warehouse(): void
+    {
+        // A lot from before per-warehouse lot stock: no balance row names it.
+        $warehouse = $this->rawWarehouse();
+        $material = $this->lotTrackedMaterial();
+        $material->update(['stock_quantity' => 5]);
+        WarehouseStock::factory()->create(['warehouse_id' => $warehouse->id, 'material_id' => $material->id, 'quantity' => 5]);
+        $lot = MaterialLot::factory()->create([
+            'material_id' => $material->id, 'lot_number' => 'OLD-1', 'warehouse_id' => null,
+            'quantity_received' => 5, 'quantity_available' => 5, 'status' => MaterialLot::STATUS_RELEASED,
+        ]);
+
+        $this->service->post($this->issueOf($material, 'OLD-1', 2, $warehouse));
+
+        $this->assertEquals(3, (float) $lot->fresh()->quantity_available);
+    }
+
+    public function test_a_failed_lot_creation_says_so(): void
+    {
+        $warehouse = $this->rawWarehouse();
+        $material = $this->lotTrackedMaterial();
+        $document = $this->receiptOf($material, 'VALVE-RACE', 2, $warehouse);
+        // A concurrent posting won the insert, and its lot cannot be read back.
+        MaterialLot::creating(fn () => throw new \Illuminate\Database\UniqueConstraintViolationException(
+            'sqlite', 'insert into material_lots', [], new \PDOException('duplicate'),
+        ));
+
+        try {
+            $this->service->post($document);
+            $this->fail('The posting should have been refused.');
+        } catch (ValidationException $e) {
+            $this->assertStringContainsString('Could not create lot VALVE-RACE', $e->getMessage());
+        }
+
+        $this->assertTrue($document->fresh()->isDraft());
+    }
+
+    public function test_the_form_reports_a_lot_number_that_is_not_text(): void
+    {
+        $this->rawWarehouse();
+        $material = $this->lotTrackedMaterial();
+
+        $errors = $this->validateForm([
+            'type' => StockDocument::TYPE_MATERIAL_RECEIPT,
+            'lines' => [['material_id' => $material->id, 'lot_number' => ['A', 'B'], 'quantity' => 1], 'not-a-line'],
+        ]);
+
+        $this->assertArrayHasKey('lines.0.lot_number', $errors);
+        $this->assertArrayHasKey('lines.1.quantity', $errors);
     }
 }

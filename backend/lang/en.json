@@ -8073,5 +8073,7 @@
     "Lot :lot is not released, so it cannot be issued.": "Lot :lot is not released, so it cannot be issued.",
     "Lot :lot holds only :available.": "Lot :lot holds only :available.",
     "Lot :lot is stored in another warehouse.": "Lot :lot is stored in another warehouse.",
-    "Another line gives this lot number to a different material.": "Another line gives this lot number to a different material."
+    "Another line gives this lot number to a different material.": "Another line gives this lot number to a different material.",
+    "Lot :lot holds only :available at :warehouse.": "Lot :lot holds only :available at :warehouse.",
+    "Could not create lot :lot. Try again.": "Could not create lot :lot. Try again."
 }
