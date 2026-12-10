@@ -7,6 +7,7 @@ import { filterNavItems, flattenNavItems, groupVisible, searchResultKeys } from 
 import LiveAlertCount from '../components/LiveAlertCount';
 import ViewAsBar from '../components/ViewAsBar';
 import FlashToasts from '../components/FlashToasts';
+import DemoAccountsDialog from '../components/DemoAccountsDialog';
 import LatestAlerts from '../components/LatestAlerts';
 import Tooltip from '../components/Tooltip';
 import HoverPanel from '../components/HoverPanel';
@@ -387,6 +388,7 @@ export default function AppLayout({ children }) {
             redirect's "saved" floats instead of pushing the page down. */}
         <ToastProvider dismissLabel={__('Close')}>
         <FlashToasts />
+        <DemoAccountsDialog />
         <div className="flex h-screen overflow-hidden bg-om-bg">
             <LiveAlertCount fallback={nav?.alertCount ?? 0}>
                 {(alertCount) => (
