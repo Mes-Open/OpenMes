@@ -1,7 +1,11 @@
 import { usePage } from '@inertiajs/react';
-import { resolveHookComponent } from '../lib/hooks';
+import { Replaceable } from '../lib/hooks';
 
 export const QUANTITY_FIELD_HOOK = 'display.operator.quantity_field';
+
+function PlainInput({ variant, onChange, ...rest }) {
+    return <input type="number" {...rest} onChange={(e) => onChange(e.target.value)} />;
+}
 
 /**
  * The operator's number input.
@@ -16,19 +20,15 @@ export const QUANTITY_FIELD_HOOK = 'display.operator.quantity_field';
  *   onChange  called with the new value — the value, not an event
  *   variant   'big' (a modal's single hero field) or 'compact' (inline forms)
  * Every other prop (aria-label, min, max, step, placeholder, required,
- * className, …) is passed through.
+ * className, …) is passed through, but `name`, `hooks` and `as`, which are
+ * <Replaceable>'s.
  *
  * With nothing contributed — a community install — this is exactly the
- * <input type="number"> it replaced.
+ * <input type="number"> it replaced. It is also what a module's component that
+ * fails to render gives way to.
  */
-export default function QuantityField({ value, onChange, variant = 'compact', ...rest }) {
+export default function QuantityField({ variant = 'compact', ...rest }) {
     const { hooks } = usePage().props;
-    const contribution = hooks?.[QUANTITY_FIELD_HOOK]?.[0];
-    const Component = contribution?.component ? resolveHookComponent(contribution.component) : null;
 
-    if (Component) {
-        return <Component {...(contribution.props ?? {})} {...rest} value={value} onChange={onChange} variant={variant} />;
-    }
-
-    return <input type="number" {...rest} value={value} onChange={(e) => onChange(e.target.value)} />;
+    return <Replaceable {...rest} variant={variant} name={QUANTITY_FIELD_HOOK} hooks={hooks} as={PlainInput} />;
 }
