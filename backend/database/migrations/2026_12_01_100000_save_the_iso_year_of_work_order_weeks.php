@@ -7,15 +7,19 @@ use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 
 /**
- * `production_year` becomes the ISO year an order's week belongs to. Until now
- * the import filled in the calendar year it was run in, so at New Year the week
- * could belong to the next or the previous one. From now on the year is read as
- * it is saved, so the existing ones are put right once.
+ * `production_year` becomes the ISO year an order's week belongs to, and is
+ * read as it is saved from now on. Only rows that cannot be right are put
+ * right. A saved week and year that exist stay as they are, even when the
+ * import may have filled in the calendar year: whether a year was typed in or
+ * filled in cannot be told from the row, and a typed one must not change.
  *
- * Only when the order was created is sure. A year that fits that stays, and a
- * missing one is filled in only when it does. The import history doesn't say which orders a run changed: going by it, a run of
- * other orders would move one that is overdue. The audit log has no imports
- * that ran in the queue, and undoing a move looks like a new week in it.
+ * - A week 53 saved with a year that has none (an import on 1 January 2027
+ *   filled in 2027 for week 53 of 2026) moves to the year next to it that has
+ *   one. Two years with a week 53 are never only two years apart, so there is
+ *   at most one.
+ * - A missing year is filled in with the one in which the week is nearest to
+ *   when the order was created, if that week was not over by then. Otherwise
+ *   it stays empty and is read as the week nearest to today, as before.
  */
 return new class extends Migration
 {
@@ -35,35 +39,21 @@ return new class extends Migration
             });
     }
 
-    /** The years that were there are not kept, and the new ones are valid before too. */
+    /** The rows changed held no week that exists, so there is nothing to go back to. */
     public function down(): void {}
 
     private function isoYear(int $week, int $year, Carbon $created): ?int
     {
         if ($year === 0) {
-            // A week that was over may have been set later. Without a year it
-            // stays the one nearest to today.
             $nearest = IsoWeek::nearestYear($week, $created);
 
             return $nearest !== null && IsoWeek::monday($nearest, $week)->addWeek()->gt($created) ? $nearest : null;
         }
 
-        // The first days of January, while last year's week 52 or 53 is running.
-        $lastYears = IsoWeek::exists($year - 1, $week) ? IsoWeek::monday($year - 1, $week) : null;
-        if ($week >= 52 && $lastYears && $created->year === $year && $created->lt($lastYears->copy()->addWeek())) {
-            return $year - 1;
-        }
-        if (! IsoWeek::exists($year, $week)) {
-            return $lastYears ? $year - 1 : null;
+        if (IsoWeek::exists($year, $week)) {
+            return $year;
         }
 
-        // Nobody plans a week more than half a year back, and it was entered
-        // when the order was created or later: it is next year's, entered at
-        // the end of this one.
-        if (IsoWeek::monday($year, $week)->addWeeks(26)->lt($created) && IsoWeek::exists($year + 1, $week)) {
-            return $year + 1;
-        }
-
-        return $year;
+        return collect([$year - 1, $year + 1])->first(fn (int $next) => IsoWeek::exists($next, $week));
     }
 };

@@ -124,8 +124,8 @@ class WorkOrderWeekYearTest extends TestCase
         Carbon::setTestNow('2027-02-01 08:00:00');
         $upload(['import_week' => 53, 'production_year' => 2027])
             ->assertJsonValidationErrors(['options.import_week' => 'There is no week 53 in 2027.']);
-        $upload(['import_week' => 53, 'production_year' => 2026])->assertJsonMissingValidationErrors('options.import_week');
-        $upload(['import_week' => 53])->assertJsonMissingValidationErrors('options.import_week');
+        $upload(['import_week' => 53, 'production_year' => 2026])->assertSuccessful()->assertJsonMissingValidationErrors('options.import_week');
+        $upload(['import_week' => 53])->assertSuccessful()->assertJsonMissingValidationErrors('options.import_week');
         foreach (['soon', 20266, 1e30] as $typo) {
             $upload(['import_week' => 40, 'production_year' => $typo])->assertStatus(422)->assertJsonValidationErrors('options.production_year');
         }
@@ -148,9 +148,59 @@ class WorkOrderWeekYearTest extends TestCase
         $import(['import_month' => 12]);
         $this->assertSame([2, 2027], [$order->fresh()->week_number, $order->fresh()->production_year]);
 
+        // A month keeps an order planned for a week in that week, on the board.
+        Carbon::setTestNow('2027-01-06 08:00:00');
         $import(['import_month' => 12, 'production_year' => 2026]);
         $order->refresh();
-        $this->assertSame([null, 12, 2026], [$order->week_number, $order->month_number, $order->production_year]);
+        $this->assertSame([2, null, 2027], [$order->week_number, $order->month_number, $order->production_year]);
+        $this->assertFalse(WorkOrder::plannerBacklog()->whereKey($order->id)->exists());
+        $this->assertSame([$order->id], $this->onBoard('2027-01-11', 'weekly'));
+
+        // An order without a week takes the month and its year, also when the
+        // year is left out: then it is this one, as the form fills it in.
+        $monthly = $this->order(['production_year' => 2020]);
+        app(WorkOrderImporter::class)->import([['order_no' => $monthly->order_no, 'quantity' => 5.0], ['order_no' => 'MONTH-1', 'quantity' => 5.0]], ['import_month' => 3]);
+        foreach ([$monthly->fresh(), WorkOrder::firstWhere('order_no', 'MONTH-1')] as $saved) {
+            $this->assertSame([null, 3, 2027], [$saved->week_number, $saved->month_number, $saved->production_year]);
+        }
+    }
+
+    public function test_a_week_without_a_year_gets_its_year_when_the_upload_is_accepted(): void
+    {
+        Storage::fake('local');
+        $order = $this->order(['week_number' => 10, 'production_year' => 2027]);
+
+        // Sunday 2 January 2028 is still in week 52 of 2027, and week 53 of 2026 is near.
+        Carbon::setTestNow('2028-01-02 20:00:00');
+        $token = $this->actingAs($this->admin)->postJson('/admin/import/work-orders/upload', [
+            'file' => UploadedFile::fake()->createWithContent('orders.csv', 'order_no,quantity
+A,1
+'),
+            'delimiter' => 'comma',
+            'encoding' => 'utf-8',
+            'options' => ['import_week' => 53],
+        ])->assertSuccessful()->json('token');
+        $options = session("import.uploads.{$token}")['options'];
+        $this->assertSame(2026, $options['production_year']);
+
+        // On Monday no year around today has a week 53, yet the run keeps the year it was given.
+        Carbon::setTestNow('2028-01-03 08:00:00');
+        app(WorkOrderImporter::class)->import([['order_no' => $order->order_no, 'quantity' => 5.0]], $options);
+        $this->assertSame([53, 2026], [$order->fresh()->week_number, $order->fresh()->production_year]);
+    }
+
+    public function test_an_import_never_saves_a_week_its_year_does_not_have(): void
+    {
+        Carbon::setTestNow('2028-01-03 08:00:00');
+        $order = $this->order(['week_number' => 10, 'production_year' => 2027]);
+
+        foreach ([['import_week' => 53], ['import_week' => 53, 'production_year' => 2027]] as $options) {
+            $result = app(WorkOrderImporter::class)->import([['order_no' => $order->order_no, 'quantity' => 5.0], ['order_no' => 'NEW-1', 'quantity' => 5.0]], $options);
+
+            $this->assertCount(2, $result['errors']);
+            $this->assertSame([10, 2027], [$order->fresh()->week_number, $order->fresh()->production_year]);
+            $this->assertNull(WorkOrder::firstWhere('order_no', 'NEW-1'));
+        }
     }
 
     public function test_an_overdue_week_stays_in_its_own_year(): void
@@ -319,16 +369,20 @@ class WorkOrderWeekYearTest extends TestCase
     {
         return [
             // week, year, created, ISO year
-            'week 1, entered in December' => [1, 2026, '2026-12-28', 2027],
-            'week 1, entered when it had begun in December' => [1, 2025, '2025-12-30', 2026],
-            'week 2, entered in December' => [2, 2026, '2026-12-28', 2027],
+            // A week and year that exist are never changed: the year may have been typed in.
+            'week 1, entered in December' => [1, 2026, '2026-12-28', 2026],
+            'week 1, entered when it had begun in December' => [1, 2025, '2025-12-30', 2025],
+            'week 2, entered in December' => [2, 2026, '2026-12-28', 2026],
             'week 1, overdue since January' => [1, 2026, '2025-12-15', 2026],
             'week 1, overdue and entered late' => [1, 2026, '2026-03-02', 2026],
+            'week 2, planned months back' => [2, 2026, '2026-09-01', 2026],
             'week 1 of next year, as it should be' => [1, 2027, '2026-12-28', 2027],
-            'week 52, entered on 1 January' => [52, 2022, '2022-01-01', 2021],
+            'week 52, entered on 1 January' => [52, 2022, '2022-01-01', 2022],
+            // Only a week the year does not have moves, to the year next to it that has it.
             'week 53, entered on 1 January' => [53, 2027, '2027-01-01', 2026],
             'a week 53 the year does not have' => [53, 2027, '2026-10-01', 2026],
             'a week 53 no year around it has' => [53, 2029, '2029-01-10', 2029],
+            'a week 53 a year early' => [53, 2025, '2025-12-01', 2026],
             'a week 53 the year has' => [53, 2026, '2026-01-02', 2026],
             'a year plan entered in the first days' => [52, 2026, '2026-01-02', 2026],
             'a year plan entered before its year' => [52, 2026, '2025-12-01', 2026],
@@ -340,7 +394,7 @@ class WorkOrderWeekYearTest extends TestCase
     }
 
     #[DataProvider('savedBefore')]
-    public function test_the_migration_puts_saved_years_right_by_when_the_order_was_created(int $week, ?int $year, string $created, ?int $isoYear): void
+    public function test_the_migration_only_corrects_a_year_that_cannot_be_right(int $week, ?int $year, string $created, ?int $isoYear): void
     {
         Carbon::setTestNow('2027-06-01 08:00:00'); // When it runs makes no difference.
         $order = $this->order(['week_number' => $week, 'production_year' => $year]);

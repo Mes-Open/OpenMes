@@ -8,6 +8,7 @@ use App\Models\ProductType;
 use App\Services\Material\MaterialAllocationService;
 use App\Services\Schedule\PlannedMaterialService;
 use App\Services\WorkOrder\WorkOrderService;
+use App\Support\ConsistentRead;
 use Illuminate\Http\JsonResponse;
 
 /**
@@ -26,11 +27,12 @@ class ProducibleQuantityController extends Controller
 
         // The BOM the order would be created with, so the two always agree.
         $snapshot = $workOrders->buildProcessSnapshot($product->id, $request->validated('bom_template_ids') ?? []);
-        $producible = $materials->producible(
+        // What the plan claims and the stock it is taken from, read together.
+        $producible = ConsistentRead::run(fn () => $materials->producible(
             $snapshot['bom'] ?? [],
             $planned->claims(),
             $product->quantityDecimals(),
-        );
+        ));
 
         return response()->json(['data' => [
             // Null without a BOM that names materials: none limits it.

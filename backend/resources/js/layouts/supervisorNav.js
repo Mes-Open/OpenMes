@@ -57,6 +57,15 @@ export const SUPERVISOR_LINKS = [
         lucide: 'layout-grid',
         match: ['/supervisor/shift-board'],
     },
+    {
+        // Supervisors may work the operator screens (route group
+        // `role:Operator|Supervisor|Admin`); without a link they had to type the URL.
+        key: 'supervisor-operator-panel',
+        label: 'Operator panel',
+        href: '/operator/select-line',
+        lucide: 'monitor-smartphone',
+        match: ['/operator'],
+    },
 ];
 
 export const SUPERVISOR_GROUPS = [
@@ -88,6 +97,20 @@ export const SUPERVISOR_GROUPS = [
             { label: 'Quality Tasks', href: '/supervisor/quality-tasks', match: ['/supervisor/quality-tasks'], lucide: 'clipboard-check', module: 'quality' },
             { label: 'Shift Handover', href: '/supervisor/shift-handover', match: ['/supervisor/shift-handover'], lucide: 'arrow-left-right' },
             { label: 'Machine counters', href: '/admin/connectivity/counters', match: ['/admin/connectivity/counters'], lucide: 'gauge', tab: 'machine_counters' },
+        ],
+    },
+    {
+        // Admin pages a supervisor holds only through the `materials` tab grant
+        // (Settings → Access) — hidden for everyone without it.
+        key: 'supervisor-materials',
+        label: 'Materials & tracing',
+        lucide: 'layers',
+        href: '/admin/traceability',
+        match: ['/admin/traceability', '/admin/material-lots', '/admin/materials'],
+        children: [
+            { label: 'Traceability', href: '/admin/traceability', match: ['/admin/traceability'], tab: 'materials', lucide: 'route' },
+            { label: 'Material Lots', href: '/admin/material-lots', match: ['/admin/material-lots'], tab: 'materials', lucide: 'layers' },
+            { label: 'Materials', href: '/admin/materials', match: ['/admin/materials'], tab: 'materials', lucide: 'package' },
         ],
     },
     {

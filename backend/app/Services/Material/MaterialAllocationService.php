@@ -11,6 +11,7 @@ use App\Models\MaterialAllocation;
 use App\Models\StockMovement;
 use App\Models\User;
 use App\Models\WorkOrder;
+use App\Support\ConsistentRead;
 use App\Support\StockMovementReason;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
@@ -198,24 +199,29 @@ class MaterialAllocationService
      */
     private function limitOf(array $components, array $stock, array $claimed, int $decimals): ?array
     {
+        $scale = 10 ** $decimals;
         $lowest = null;
 
         foreach ($components as $component) {
             ['material' => $material, 'material_id' => $materialId, 'item' => $item] = $component;
-            // Measured per 10 000 units: one unit's requirement is rounded to four
-            // decimals, which would blur a component used in tiny amounts.
-            $perUnit = $this->requiredOf($component, 10000) / 10000;
+            $perUnit = 0.0;
+            foreach ($component['lines'] as $line) {
+                $perUnit += ($line['quantity_per_unit'] ?? 0) * (1 + ($line['scrap_percentage'] ?? 0) / 100);
+            }
             if ($perUnit <= 0) {
                 continue;
             }
 
             $available = $material ? max(0, $stock[$materialId]['available'] - ($claimed[$materialId] ?? 0)) : 0.0;
             $possible = $available / $perUnit;
+            $steps = $this->largestCovered($component, $available, $perUnit, $scale);
 
-            // Compared before rounding: whole pieces hide which one runs out first.
-            if ($lowest === null || $possible < $lowest['quantity']) {
+            // Whole pieces hide which one runs out first, so a tie goes to the
+            // component with less to spare.
+            if ($lowest === null || [$steps, $possible] < [$lowest['steps'], $lowest['possible']]) {
                 $lowest = [
-                    'quantity' => $possible,
+                    'steps' => $steps,
+                    'possible' => $possible,
                     'limited_by' => [
                         'material_code' => $item['material_code'] ?? $material?->code,
                         'material_name' => $item['material_name'] ?? $material?->name,
@@ -229,12 +235,38 @@ class MaterialAllocationService
             }
         }
 
-        if ($lowest !== null) {
-            // The epsilon keeps 0.3 / 0.1 from rounding down to 2.
-            $lowest['quantity'] = floor(($lowest['quantity'] + 1e-9) * 10 ** $decimals) / 10 ** $decimals;
+        return $lowest === null ? null : [
+            'quantity' => $lowest['steps'] / $scale,
+            'limited_by' => $lowest['limited_by'],
+        ];
+    }
+
+    /**
+     * The most steps of 1 / `$scale` an order can ask for and still have this
+     * component covered, checked exactly as the order check does it: each BOM
+     * line rounded on its own, the stock compared to four decimals. Rounding
+     * moves that away from what the stock divided by `$perUnit` gives by a
+     * little, so the answer is looked for around it.
+     *
+     * @param  array{lines: list<array<string, mixed>>}  $component
+     */
+    private function largestCovered(array $component, float $available, float $perUnit, int $scale): int
+    {
+        $covers = fn (int $steps) => round($available - $this->requiredOf($component, $steps / $scale), 4) >= 0;
+        // Each line, and the comparison, is off by at most half a last decimal.
+        $slack = (count($component['lines']) + 1) * 0.0001 / $perUnit;
+        $low = max(0, (int) floor(($available / $perUnit - $slack) * $scale) - 1);
+        $high = (int) ceil(($available / $perUnit + $slack) * $scale) + 1;
+        if (! $covers($low)) {
+            $low = 0;
+        }
+        // The largest covered number of steps lies in [low, high).
+        while ($high - $low > 1) {
+            $middle = intdiv($low + $high, 2);
+            $covers($middle) ? $low = $middle : $high = $middle;
         }
 
-        return $lowest;
+        return $low;
     }
 
     /**
@@ -243,6 +275,17 @@ class MaterialAllocationService
      * @return array{short: array<int, list<array<string, mixed>>>, claimed: array<int, float>}
      */
     private function measure(Collection $workOrders, bool $netted, array $consumed = []): array
+    {
+        // Stock and what the orders have taken of it, as they were at one moment.
+        return ConsistentRead::run(fn () => $this->measureNow($workOrders, $netted, $consumed));
+    }
+
+    /**
+     * @param  Collection<int, WorkOrder>  $workOrders
+     * @param  array<int, float>  $consumed
+     * @return array{short: array<int, list<array<string, mixed>>>, claimed: array<int, float>}
+     */
+    private function measureNow(Collection $workOrders, bool $netted, array $consumed): array
     {
         $workOrders = $workOrders->reject(fn ($order) => in_array($order->status, ['DONE', 'CANCELLED', 'REJECTED'], true));
 
@@ -267,23 +310,30 @@ class MaterialAllocationService
 
         $stock = $this->stockOf($byId, $byCode);
 
-        $covered = [];
+        // What each batch of an order has already taken off stock, per material.
+        $byBatch = [];
         MaterialAllocation::whereIntegerInRaw('work_order_id', $workOrders->pluck('id'))
             ->where('status', '!=', MaterialAllocation::STATUS_RETURNED)
             ->whereHas('batch', fn ($query) => $query->where('status', '!=', 'CANCELLED'))
-            ->groupBy('work_order_id', 'material_id')
-            // What operators returned has already come off allocated_qty.
-            ->selectRaw('work_order_id, material_id, sum(allocated_qty) as covered_qty')
+            ->groupBy('work_order_id', 'batch_id', 'material_id')
+            // What operators returned has already come off allocated_qty. A
+            // finished batch gave back what it did not use or scrap, so only
+            // that counts for it. Using more than it took came off no stock.
+            ->selectRaw(
+                'work_order_id, batch_id, material_id, sum(case when status = ? and coalesce(consumed_qty, 0) + coalesce(scrap_qty, 0) < allocated_qty then coalesce(consumed_qty, 0) + coalesce(scrap_qty, 0) else allocated_qty end) as covered_qty',
+                [MaterialAllocation::STATUS_CONSUMED],
+            )
             ->toBase()
             ->get()
-            ->each(function ($row) use (&$covered) {
-                $covered[$row->work_order_id][$row->material_id] = (float) $row->covered_qty;
+            ->each(function ($row) use (&$byBatch) {
+                $byBatch[$row->work_order_id][$row->material_id][$row->batch_id] = (float) $row->covered_qty;
             });
 
         // What packing on a pallet has booked (backflush) is off stock already.
-        // That replaces taking material to batches, so the two never add up.
-        // It stays booked when the pallet is deleted. A cancelled batch is made
-        // again, with material of its own.
+        // In a batch it replaces taking material to the batch, so there the
+        // larger of the two counts; across batches they add up. It stays
+        // booked when the pallet is deleted. A cancelled batch is made again,
+        // with material of its own.
         DB::table('stock_movements')
             ->join('pallets', 'pallets.id', '=', 'stock_movements.source_id')
             ->leftJoin('batches', 'batches.id', '=', 'pallets.batch_id')
@@ -291,13 +341,21 @@ class MaterialAllocationService
             ->where('stock_movements.source_type', StockMovement::SOURCE_PALLET)
             ->where('stock_movements.movement_type', StockMovement::TYPE_CONSUME)
             ->whereIntegerInRaw('pallets.work_order_id', $workOrders->pluck('id'))
-            ->groupBy('pallets.work_order_id', 'stock_movements.material_id')
-            ->selectRaw('pallets.work_order_id, stock_movements.material_id, -sum(stock_movements.quantity) as booked_qty')
+            ->groupBy('pallets.work_order_id', 'batches.id', 'stock_movements.material_id')
+            ->selectRaw('pallets.work_order_id, batches.id as batch_id, stock_movements.material_id, -sum(stock_movements.quantity) as booked_qty')
             ->get()
-            ->each(function ($row) use (&$covered) {
-                $taken = &$covered[$row->work_order_id][$row->material_id];
+            ->each(function ($row) use (&$byBatch) {
+                // A pallet without a batch shares none with an allocation.
+                $taken = &$byBatch[$row->work_order_id][$row->material_id][$row->batch_id ?? 'pallets'];
                 $taken = max($taken ?? 0, (float) $row->booked_qty);
             });
+
+        $covered = [];
+        foreach ($byBatch as $orderId => $materials) {
+            foreach ($materials as $materialId => $batches) {
+                $covered[$orderId][$materialId] = array_sum($batches);
+            }
+        }
         $out = [];
 
         foreach ($workOrders as $workOrder) {

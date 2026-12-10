@@ -40,25 +40,25 @@ class BatchReleaseService
     {
         if (! $batch->canRelease()) {
             if ($batch->isReleased()) {
-                throw new \RuntimeException('Batch is already released.');
+                throw new \RuntimeException(__('Batch is already released.'));
             }
-            throw new \RuntimeException('Batch must be completed (DONE) before release.');
+            throw new \RuntimeException(__('Batch must be completed (DONE) before release.'));
         }
 
         if (! in_array($releaseType, [Batch::RELEASE_FOR_PRODUCTION, Batch::RELEASE_FOR_SALE])) {
-            throw new \RuntimeException("Invalid release type: {$releaseType}");
+            throw new \RuntimeException(__('Invalid release type: :type', ['type' => $releaseType]));
         }
 
         // Quality gate: don't release a batch whose work order is blocked by an
         // open non-conformance, or that consumed a held (quarantined/rejected) lot.
         if ($batch->workOrder?->isBlocked()) {
-            throw new \RuntimeException('Cannot release: the work order is blocked by an open non-conformance.');
+            throw new \RuntimeException(__('Cannot release: the work order is blocked by an open non-conformance.'));
         }
         if ($this->hasHeldConsumedLot($batch)) {
-            throw new \RuntimeException('Cannot release: a material lot consumed by this batch is on quality hold.');
+            throw new \RuntimeException(__('Cannot release: a material lot consumed by this batch is on quality hold.'));
         }
         if (QualityControlTask::hasOpenBlockingForBatch($batch->id)) {
-            throw new \RuntimeException('Cannot release: a required quality control is still outstanding for this batch.');
+            throw new \RuntimeException(__('Cannot release: a required quality control is still outstanding for this batch.'));
         }
 
         return DB::transaction(function () use ($batch, $user, $releaseType) {
@@ -75,10 +75,16 @@ class BatchReleaseService
                 'release_type' => $releaseType,
             ];
 
-            // Auto-calculate expiry date for finished goods (3 years from production)
-            if ($releaseType === Batch::RELEASE_FOR_SALE) {
-                $productionDate = $batch->completed_at ?? $batch->started_at ?? now();
-                $updateData['expiry_date'] = $productionDate->copy()->addYears(3)->toDateString();
+            // Release for sale never moves an expiry the batch already has - it is
+            // the date printed during packaging. A batch without one gets it from
+            // the product's shelf life, counted from the day the batch was created;
+            // a product without a shelf life keeps the old default of 3 years.
+            if ($releaseType === Batch::RELEASE_FOR_SALE && $batch->expiry_date === null) {
+                $productType = $batch->workOrder?->productType;
+                $productionDate = $batch->created_at ?? $batch->started_at ?? now();
+                $expiry = $productType?->expiryFrom($productionDate)
+                    ?? ($batch->completed_at ?? $batch->started_at ?? now())->copy()->addYears(3);
+                $updateData['expiry_date'] = $expiry->toDateString();
             }
 
             $batch->update($updateData);

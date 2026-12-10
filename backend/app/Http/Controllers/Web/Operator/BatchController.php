@@ -3,12 +3,15 @@
 namespace App\Http\Controllers\Web\Operator;
 
 use App\Exceptions\InsufficientStockException;
+use App\Exceptions\StepRegeneratedException;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Operator\CompleteBatchStepRequest;
+use App\Http\Requests\Operator\RecordStepOutputRequest;
 use App\Http\Requests\Operator\RecordStepQuantityRequest;
 use App\Http\Requests\Operator\RecordStepTimeRequest;
 use App\Http\Requests\Operator\SkipStepRequest;
 use App\Http\Requests\Operator\StartStepRequest;
+use App\Http\Requests\Operator\StoreBatchRequest;
 use App\Models\Batch;
 use App\Models\BatchStep;
 use App\Models\BatchStepChecklistCompletion;
@@ -28,6 +31,7 @@ use App\Services\Production\ProcessConfirmationService;
 use App\Services\Production\QualityCheckService;
 use App\Services\Production\StepTimeService;
 use App\Services\WorkOrder\BatchService;
+use App\Services\WorkOrder\StepDefinitions;
 use App\Services\WorkOrder\WorkOrderService;
 use Illuminate\Http\Request;
 
@@ -296,36 +300,45 @@ class BatchController extends Controller
      */
     public function toggleChecklistItem(Request $request, BatchStep $batchStep, TemplateStepChecklistItem $checklistItem)
     {
+        // The route binds trashed rows (for the template row); a deleted batch step is
+        // still gone — regenerated after a template edit, so the screen is stale.
+        throw_if($batchStep->trashed(), StepRegeneratedException::class);
+
         if (! $this->servesStep($request, $batchStep)) {
             return back()->with('error', __('This step does not belong to the selected line.'));
         }
 
-        // Anti-IDOR: the item must belong to this step's template and step number.
-        $templateId = $batchStep->batch?->workOrder?->process_snapshot['template_id'] ?? null;
-        $checklistItem->loadMissing('templateStep:id,step_number');
-        if ($checklistItem->process_template_id !== $templateId
-            || $checklistItem->templateStep?->step_number !== $batchStep->step_number) {
+        // Anti-IDOR: the item must be one the order was released with on this step
+        // (process snapshot). Bound with trashed rows, so an item deleted from the
+        // template later can still be ticked on an order that was released with it.
+        if (! StepDefinitions::stepHas($batchStep, StepDefinitions::CHECKLIST, $checklistItem->id)) {
             return back()->with('error', __('This checklist item does not belong to this step.'));
         }
 
-        $existing = BatchStepChecklistCompletion::where('batch_step_id', $batchStep->id)
-            ->where('checklist_item_id', $checklistItem->id)
-            ->first();
+        return \Illuminate\Support\Facades\DB::transaction(function () use ($request, $batchStep, $checklistItem) {
+            if ($this->stepRecordsLockedForUpdate($batchStep)) {
+                return $this->stepRecordsLockedResponse($request);
+            }
 
-        if ($existing) {
-            $existing->delete();
+            $existing = BatchStepChecklistCompletion::where('batch_step_id', $batchStep->id)
+                ->where('checklist_item_id', $checklistItem->id)
+                ->first();
 
-            return back()->with('success', __('Checklist item unchecked.'));
-        }
+            if ($existing) {
+                $existing->delete();
 
-        BatchStepChecklistCompletion::create([
-            'batch_step_id' => $batchStep->id,
-            'checklist_item_id' => $checklistItem->id,
-            'checked_by_id' => $request->user()->id,
-            'checked_at' => now(),
-        ]);
+                return back()->with('success', __('Checklist item unchecked.'));
+            }
 
-        return back()->with('success', __('Checklist item checked.'));
+            BatchStepChecklistCompletion::create([
+                'batch_step_id' => $batchStep->id,
+                'checklist_item_id' => $checklistItem->id,
+                'checked_by_id' => $request->user()->id,
+                'checked_at' => now(),
+            ]);
+
+            return back()->with('success', __('Checklist item checked.'));
+        });
     }
 
     /**
@@ -334,20 +347,30 @@ class BatchController extends Controller
      * uploaded image on the private disk. Re-recording soft-deletes the prior
      * value (audit preserved) and inserts a fresh one.
      */
-    public function recordOutput(Request $request, BatchStep $batchStep, TemplateStepOutput $output, ImageSanitizer $sanitizer)
+    public function recordOutput(RecordStepOutputRequest $request, BatchStep $batchStep, TemplateStepOutput $output, ImageSanitizer $sanitizer)
     {
+        // The route binds trashed rows (for the template row); a deleted batch step is
+        // still gone — regenerated after a template edit, so the screen is stale.
+        throw_if($batchStep->trashed(), StepRegeneratedException::class);
+
         if (! $this->servesStep($request, $batchStep)) {
             return back()->with('error', __('This step does not belong to the selected line.'));
         }
 
-        // Anti-IDOR: the output must belong to this step's template + step number.
-        $templateId = $batchStep->batch?->workOrder?->process_snapshot['template_id'] ?? null;
-        $output->loadMissing('templateStep:id,step_number');
-        if ($output->process_template_id !== $templateId
-            || $output->templateStep?->step_number !== $batchStep->step_number) {
+        // Anti-IDOR: the output must be one the order was released with on this
+        // step (see toggleChecklistItem()).
+        // Its type is the one the order was released with (see RecordStepOutputRequest).
+        $definition = StepDefinitions::findOnStep($batchStep, StepDefinitions::OUTPUTS, $output->id);
+        if (! $definition) {
             return back()->with('error', __('This output does not belong to this step.'));
         }
 
+        if ($batchStep->recordsLocked()) {
+            return $this->stepRecordsLockedResponse($request);
+        }
+
+        $valueType = $definition['value_type'];
+        $value = $request->validated()['value'];
         $attrs = [
             'batch_step_id' => $batchStep->id,
             'output_id' => $output->id,
@@ -355,27 +378,24 @@ class BatchController extends Controller
             'recorded_at' => now(),
         ];
 
-        try {
-            if ($output->value_type === TemplateStepOutput::TYPE_PICTURE) {
-                $validated = $request->validate(['value' => ['required', 'image', 'max:10240']]);
-                $clean = $sanitizer->sanitize($validated['value']->getRealPath());
-                $path = 'batch-step-outputs/'.\Illuminate\Support\Str::random(40).'.'.$clean['extension'];
-                // Pin to the private disk explicitly: the default disk follows
-                // FILESYSTEM_DISK, and a `public` default would web-expose the file.
-                \Illuminate\Support\Facades\Storage::disk('local')->put($path, $clean['bytes']);
-                $attrs += [
-                    'file_path' => $path,
-                    'original_name' => $validated['value']->getClientOriginalName(),
-                    'mime_type' => $clean['mime'],
-                    'file_size' => strlen($clean['bytes']),
-                ];
-            } else {
-                $attrs += $this->scalarOutputAttrs($request, $output);
+        if ($valueType === TemplateStepOutput::TYPE_PICTURE) {
+            try {
+                $clean = $sanitizer->sanitize($value->getRealPath());
+            } catch (\InvalidArgumentException $e) {
+                return back()->with('error', __('The uploaded file is not a valid image.'));
             }
-        } catch (\InvalidArgumentException $e) {
-            return back()->with('error', __('The uploaded file is not a valid image.'));
-        } catch (\Illuminate\Validation\ValidationException $e) {
-            throw $e;
+            $path = 'batch-step-outputs/'.\Illuminate\Support\Str::random(40).'.'.$clean['extension'];
+            // Pin to the private disk explicitly: the default disk follows
+            // FILESYSTEM_DISK, and a `public` default would web-expose the file.
+            \Illuminate\Support\Facades\Storage::disk('local')->put($path, $clean['bytes']);
+            $attrs += [
+                'file_path' => $path,
+                'original_name' => $value->getClientOriginalName(),
+                'mime_type' => $clean['mime'],
+                'file_size' => strlen($clean['bytes']),
+            ];
+        } else {
+            $attrs += $this->scalarOutputAttrs($valueType, $value);
         }
 
         // Overwrite: soft-delete any live value, then insert the new one (keeps the
@@ -383,47 +403,68 @@ class BatchController extends Controller
         // steps run in one transaction with the live rows locked, so a failed insert
         // can't leave the output with no value and two concurrent posts can't both
         // pass the delete and then collide on the partial-unique index.
-        \Illuminate\Support\Facades\DB::transaction(function () use ($batchStep, $output, $attrs) {
+        $recorded = \Illuminate\Support\Facades\DB::transaction(function () use ($batchStep, $output, $attrs) {
+            if ($this->stepRecordsLockedForUpdate($batchStep)) {
+                return false;
+            }
             BatchStepOutputValue::where('batch_step_id', $batchStep->id)
                 ->where('output_id', $output->id)
                 ->lockForUpdate()
                 ->get()->each->delete();
             BatchStepOutputValue::create($attrs);
+
+            return true;
         });
+
+        if (! $recorded) {
+            // The step was completed between the early check and the write.
+            if (isset($attrs['file_path'])) {
+                \Illuminate\Support\Facades\Storage::disk('local')->delete($attrs['file_path']);
+            }
+
+            return $this->stepRecordsLockedResponse($request);
+        }
 
         return back()->with('success', __('Output recorded'));
     }
 
     /**
-     * Validate + map a scalar output value to its typed column.
+     * Map a validated scalar output value to its typed column.
      *
      * @return array<string, mixed>
      */
-    private function scalarOutputAttrs(Request $request, TemplateStepOutput $output): array
+    private function scalarOutputAttrs(string $valueType, mixed $value): array
     {
-        return match ($output->value_type) {
-            TemplateStepOutput::TYPE_NUMBER => [
-                'value_number' => $request->validate(['value' => ['required', 'numeric']])['value'],
-            ],
-            TemplateStepOutput::TYPE_BOOLEAN => [
-                // Require the field: without it a missing value would silently record
-                // `false` and satisfy the required-output gate. The UI posts '1'/'0'.
-                'value_boolean' => (bool) $request->validate([
-                    'value' => ['required', 'boolean'],
-                ])['value'],
-            ],
-            TemplateStepOutput::TYPE_DATE => [
-                'value_date' => $request->validate(['value' => ['required', 'date']])['value'],
-            ],
-            TemplateStepOutput::TYPE_SELECT => [
-                'value_text' => $request->validate([
-                    'value' => ['required', \Illuminate\Validation\Rule::in($output->options ?? [])],
-                ])['value'],
-            ],
-            default => [
-                'value_text' => $request->validate(['value' => ['required', 'string', 'max:5000']])['value'],
-            ],
+        return match ($valueType) {
+            TemplateStepOutput::TYPE_NUMBER => ['value_number' => $value],
+            TemplateStepOutput::TYPE_BOOLEAN => ['value_boolean' => (bool) $value],
+            TemplateStepOutput::TYPE_DATE => ['value_date' => $value],
+            default => ['value_text' => $value],
         };
+    }
+
+    /**
+     * BatchStep::recordsLocked() on the step re-read under a row lock, for use
+     * inside the write's transaction: completeStep() locks the same row, so a
+     * tick or a value can't slip in while the step is being completed.
+     */
+    private function stepRecordsLockedForUpdate(BatchStep $batchStep): bool
+    {
+        return BatchStep::whereKey($batchStep->id)->lockForUpdate()->first()?->recordsLocked() ?? true;
+    }
+
+    /**
+     * Refusal for a write to a step's checklist or outputs while the step is not
+     * running (see BatchStep::recordsLocked()): 422 for JSON callers, an error
+     * flash on the redirect back for the operator page.
+     */
+    private function stepRecordsLockedResponse(Request $request)
+    {
+        $message = __('Checklist and outputs can only be recorded while the step is in progress.');
+
+        return $request->expectsJson()
+            ? response()->json(['message' => $message], 422)
+            : back()->with('error', $message);
     }
 
     /**
@@ -497,16 +538,8 @@ class BatchController extends Controller
         return app(OperatorWorkstationSelection::class)->servesStep($request, $batchStep);
     }
 
-    public function store(Request $request)
+    public function store(StoreBatchRequest $request)
     {
-        $request->validate([
-            'work_order_id' => 'required|exists:work_orders,id',
-            'target_qty' => 'required|numeric|min:0.01',
-            'workstation_id' => 'nullable|exists:workstations,id',
-            'lot_number' => 'nullable|string|max:50',
-            'auto_lot' => 'nullable|boolean',
-        ]);
-
         $workOrder = WorkOrder::find($request->input('work_order_id'));
 
         if (! app(OperatorWorkstationSelection::class)->servesWorkOrder($request, $workOrder)) {
@@ -543,8 +576,10 @@ class BatchController extends Controller
 
                 return redirect()->route('operator.work-order.detail', $workOrder)
                     ->with('success', $lotNumber ? __('Batch created (LOT: :lot)', ['lot' => $lotNumber]) : __('Batch created'));
+            } catch (\Illuminate\Validation\ValidationException $e) {
+                throw $e;
             } catch (\Exception $e) {
-                return back()->with('error', 'Failed to create batch: '.$e->getMessage())->withInput();
+                return back()->with('error', __('Failed to create batch: :error', ['error' => $e->getMessage()]))->withInput();
             }
         });
     }
@@ -564,7 +599,7 @@ class BatchController extends Controller
                 $this->confirmationService->confirm($batch, $request->user(), $request->input('confirmation_type'), null, $request->input('notes'), $request->input('value'));
             }
 
-            return back()->with('success', 'Process confirmed successfully.');
+            return back()->with('success', __('Process confirmed successfully.'));
         } catch (\RuntimeException $e) {
             return back()->with('error', $e->getMessage());
         }
@@ -605,7 +640,7 @@ class BatchController extends Controller
         $check = $this->qcService->performCheck($batch, $request->user(), $samples, $request->input('production_quantity'), null, null, $pallet);
 
         return back()->with($check->all_passed ? 'success' : 'warning',
-            $check->all_passed ? 'Quality check passed.' : 'Quality check recorded — some samples failed.');
+            $check->all_passed ? __('Quality check passed.') : __('Quality check recorded — some samples failed.'));
     }
 
     public function packagingChecklist(Request $request, Batch $batch)
@@ -628,7 +663,7 @@ class BatchController extends Controller
             ]);
 
             return back()->with($checklist->fresh()->all_passed ? 'success' : 'warning',
-                $checklist->fresh()->all_passed ? 'Packaging checklist passed.' : 'Packaging checklist — some items failed.');
+                $checklist->fresh()->all_passed ? __('Packaging checklist passed.') : __('Packaging checklist — some items failed.'));
         } catch (\RuntimeException $e) {
             return back()->with('error', $e->getMessage());
         }
@@ -648,10 +683,9 @@ class BatchController extends Controller
         try {
             $released = $this->releaseService->release($batch, $request->user(), $request->input('release_type'));
 
-            $msg = "Batch released (LOT: {$released->lot_number})";
-            if ($released->expiry_date) {
-                $msg .= " — Expiry: {$released->expiry_date->format('Y-m-d')}";
-            }
+            $msg = $released->expiry_date
+                ? __('Batch released (LOT: :lot) — Expiry: :expiry', ['lot' => $released->lot_number, 'expiry' => $released->expiry_date->format('Y-m-d')])
+                : __('Batch released (LOT: :lot)', ['lot' => $released->lot_number]);
 
             return back()->with('success', $msg);
         } catch (\RuntimeException $e) {

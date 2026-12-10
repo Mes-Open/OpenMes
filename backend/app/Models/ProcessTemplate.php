@@ -3,6 +3,8 @@
 namespace App\Models;
 
 use App\Models\Concerns\HasTenant;
+use App\Models\Concerns\KeepsRecordedExecution;
+use App\Models\Concerns\RecordsTemplateHistory;
 use App\Models\Concerns\SoftDeletesWithAudit;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
@@ -12,12 +14,15 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 class ProcessTemplate extends Model
 {
     use HasFactory, HasTenant;
+    use KeepsRecordedExecution;
+    use RecordsTemplateHistory;
     use SoftDeletesWithAudit;
 
     protected $fillable = [
         'product_type_id',
         'name',
         'version',
+        'copied_from_id',
         'ideal_cycle_minutes',
         'is_active',
         'tenant_id',
@@ -38,6 +43,12 @@ class ProcessTemplate extends Model
     public function productType(): BelongsTo
     {
         return $this->belongsTo(ProductType::class);
+    }
+
+    /** The version this one was copied from with "New version" (ProcessTemplateVersioner). */
+    public function copiedFrom(): BelongsTo
+    {
+        return $this->belongsTo(self::class, 'copied_from_id')->withTrashed();
     }
 
     /**
@@ -97,8 +108,11 @@ class ProcessTemplate extends Model
             'template_id' => $this->id,
             'template_name' => $this->name,
             'template_version' => $this->version,
-            'steps' => $this->steps->map(function ($step) {
+            'steps' => $this->steps->loadMissing(['checklistItems', 'outputs', 'media'])->map(function ($step) {
                 return [
+                    // Recorded ticks / values point at template rows; the id ties a
+                    // snapshot step back to the template step it was frozen from.
+                    'template_step_id' => $step->id,
                     'step_number' => $step->step_number,
                     'name' => $step->name,
                     'kind' => $step->kind ?? TemplateStep::KIND_PRODUCTION,
@@ -120,6 +134,13 @@ class ProcessTemplate extends Model
                     'is_optional' => (bool) $step->is_optional,
                     'variant_group' => $step->variant_group,
                     'is_default_variant' => (bool) $step->is_default_variant,
+                    // Work instructions are part of what the order was released
+                    // with: an order in progress keeps these even when the
+                    // template is edited (orders not started yet are refreshed,
+                    // see ProcessTemplateChangePropagator).
+                    'checklist_items' => $step->checklistItems->map->toStepDefinition()->values()->all(),
+                    'outputs' => $step->outputs->map->toStepDefinition()->values()->all(),
+                    'media' => $step->media->map->toStepDefinition()->values()->all(),
                 ];
             })->toArray(),
             'bom' => $this->bomSnapshot(),
@@ -148,7 +169,7 @@ class ProcessTemplate extends Model
                     'quantity_per_unit' => (float) $item->quantity_per_unit,
                     'scrap_percentage' => (float) $item->scrap_percentage,
                     'consumed_at' => $item->consumed_at,
-                    'step_number' => $item->templateStep?->step_number,
+                    ...$item->snapshotStep(),
                     'external_code' => null,
                     'external_system' => null,
                 ];
@@ -170,29 +191,11 @@ class ProcessTemplate extends Model
                 'quantity_per_basis' => (float) $item->quantity_per_unit,
                 'scrap_percentage' => (float) $item->scrap_percentage,
                 'consumed_at' => $item->consumed_at,
-                'step_number' => $item->templateStep?->step_number,
+                ...$item->snapshotStep(),
                 'external_code' => $item->material->external_code,
                 'external_system' => $item->material->external_system,
             ];
         })->toArray();
-    }
-
-    /**
-     * How many non-finished work orders currently reference this template —
-     * either as their primary process (`process_snapshot.template_id`) or as one
-     * of their selected BOMs (`work_order_boms`). Used to warn an admin that
-     * editing the steps here won't touch those running orders (they keep their
-     * frozen snapshot) and isn't versioned.
-     */
-    public function activeWorkOrderCount(): int
-    {
-        return \App\Models\WorkOrder::query()
-            ->whereNotIn('status', \App\Models\WorkOrder::TERMINAL_STATUSES)
-            ->where(function ($q) {
-                $q->where('process_snapshot->template_id', $this->id)
-                    ->orWhereHas('bomTemplates', fn ($b) => $b->where('process_templates.id', $this->id));
-            })
-            ->count();
     }
 
     /**
@@ -214,5 +217,38 @@ class ProcessTemplate extends Model
             [\App\Models\TemplateStepMedia::class, 'process_template_id'],
             [\App\Models\TemplateStepChecklistItem::class, 'process_template_id'],
         ];
+    }
+
+    protected function recordedExecutionScope(): array
+    {
+        return [
+            'checklist' => TemplateStepChecklistItem::query()->where('process_template_id', $this->id),
+            'outputs' => TemplateStepOutput::query()->where('process_template_id', $this->id),
+        ];
+    }
+
+    public function historySubject(): string
+    {
+        return 'process_template';
+    }
+
+    /** The fields whose changes go into the template's change history. */
+    public function historyFields(): array
+    {
+        return [
+            'name',
+            'is_active',
+            'ideal_cycle_minutes',
+        ];
+    }
+
+    public function historyTemplateId(): ?int
+    {
+        return $this->id;
+    }
+
+    public function historyStep(): ?array
+    {
+        return null;
     }
 }
