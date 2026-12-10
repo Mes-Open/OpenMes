@@ -310,9 +310,10 @@ class WorkOrderImportService
 
                 // A year that comes without a week, alone or with a month, is for
                 // orders that have no week. One planned for a week keeps it with
-                // its year, so it stays where it is on the planner board.
+                // its year, so it stays where it is on the planner board, and
+                // gets no month that could say otherwise.
                 if ($existing->week_number && ! array_key_exists('week_number', $data)) {
-                    unset($data['production_year']);
+                    unset($data['production_year'], $data['month_number']);
                 }
 
                 $existing->update($data);

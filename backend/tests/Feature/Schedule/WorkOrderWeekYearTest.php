@@ -152,7 +152,7 @@ class WorkOrderWeekYearTest extends TestCase
         Carbon::setTestNow('2027-01-06 08:00:00');
         $import(['import_month' => 12, 'production_year' => 2026]);
         $order->refresh();
-        $this->assertSame([2, 12, 2027], [$order->week_number, $order->month_number, $order->production_year]);
+        $this->assertSame([2, null, 2027], [$order->week_number, $order->month_number, $order->production_year]);
         $this->assertFalse(WorkOrder::plannerBacklog()->whereKey($order->id)->exists());
         $this->assertSame([$order->id], $this->onBoard('2027-01-11', 'weekly'));
 

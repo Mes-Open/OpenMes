@@ -78,14 +78,18 @@ class PlannedMaterialService
      */
     public function shortagesOfRun(Collection $run): array
     {
-        $underway = fn (WorkOrder $order) => $order->isUnderway();
-        [$outsideUnderway, $outsidePlanned] = $this->outside($run->pluck('id')->all())->partition($underway);
-        [$runUnderway, $runWaiting] = $run->partition($underway);
+        // The orders outside the run, and whether they are underway, are read
+        // with the stock.
+        $short = ConsistentRead::run(function () use ($run) {
+            $underway = fn (WorkOrder $order) => $order->isUnderway();
+            [$outsideUnderway, $outsidePlanned] = $this->outside($run->pluck('id')->all())->partition($underway);
+            [$runUnderway, $runWaiting] = $run->partition($underway);
 
-        $short = $this->allocation->shortagesForWorkOrders(
-            collect([...$outsideUnderway, ...$runUnderway, ...$outsidePlanned, ...$runWaiting]),
-            netted: true,
-        );
+            return $this->allocation->shortagesForWorkOrders(
+                collect([...$outsideUnderway, ...$runUnderway, ...$outsidePlanned, ...$runWaiting]),
+                netted: true,
+            );
+        });
 
         return array_intersect_key($short, $run->keyBy('id')->all());
     }

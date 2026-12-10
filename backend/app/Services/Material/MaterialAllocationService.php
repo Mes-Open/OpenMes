@@ -281,9 +281,9 @@ class MaterialAllocationService
             ->groupBy('work_order_id', 'batch_id', 'material_id')
             // What operators returned has already come off allocated_qty. A
             // finished batch gave back what it did not use or scrap, so only
-            // that counts for it.
+            // that counts for it. Using more than it took came off no stock.
             ->selectRaw(
-                'work_order_id, batch_id, material_id, sum(case when status = ? then coalesce(consumed_qty, 0) + coalesce(scrap_qty, 0) else allocated_qty end) as covered_qty',
+                'work_order_id, batch_id, material_id, sum(case when status = ? and coalesce(consumed_qty, 0) + coalesce(scrap_qty, 0) < allocated_qty then coalesce(consumed_qty, 0) + coalesce(scrap_qty, 0) else allocated_qty end) as covered_qty',
                 [MaterialAllocation::STATUS_CONSUMED],
             )
             ->toBase()

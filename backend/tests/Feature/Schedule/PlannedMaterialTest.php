@@ -374,6 +374,10 @@ class PlannedMaterialTest extends TestCase
 
         $this->assertEquals(93, $this->steel->fresh()->available_quantity);
         $this->assertEquals([$this->steel->id => 13], app(PlannedMaterialService::class)->claims());
+
+        // Using more than it took came off no stock, so it covers no more than that.
+        $allocation->update(['consumed_qty' => 12]);
+        $this->assertEquals([$this->steel->id => 10], app(PlannedMaterialService::class)->claims());
     }
 
     private function allocate(WorkOrder $order, Batch $batch, float $qty): void

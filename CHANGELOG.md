@@ -308,7 +308,7 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
   is the one the week belongs to, and week 53 is refused in a year without one. If the week
   is changed through the planner API, its year changes with it (`production_year` can be
   sent too), and undo restores both. A month and year in an import leave an order planned
-  for a week in that week, with its year, so it stays on the board. A week or month
+  for a week in that week, with its year and without a month, so it stays on the board. A week or month
   imported without a year gets it when the file is uploaded, also when the import waits in
   the queue past New Year, and a week the year doesn't have is never saved. The planner, the material check and line load all
   use the saved year. The planner board used to show an order in that week of every year,
