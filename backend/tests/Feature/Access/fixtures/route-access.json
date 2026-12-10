@@ -2731,6 +2731,13 @@
             "Operator": "deny",
             "no-role": "deny"
         },
+        "GET admin/schedule/producible": {
+            "guest": "login",
+            "Admin": "allow",
+            "Supervisor": "deny",
+            "Operator": "deny",
+            "no-role": "deny"
+        },
         "GET admin/schedule/simulations/{simulation}/status": {
             "guest": "login",
             "Admin": "allow",

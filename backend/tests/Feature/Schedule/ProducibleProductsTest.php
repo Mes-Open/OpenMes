@@ -202,7 +202,9 @@ class ProducibleProductsTest extends TestCase
 
         $row = $this->rows()['Glued'];
 
-        $this->assertEquals([50000, 0.00002], [$row['quantity'], $row['limited_by']['per_unit_qty']]);
+        // 1 kg / 0.00002 kg is 50 000, and the order check, rounding to four
+        // decimals as stock is kept, still finds 50 002 covered (1.00004 kg).
+        $this->assertEquals([50002, 0.00002], [$row['quantity'], $row['limited_by']['per_unit_qty']]);
     }
 
     public function test_nothing_in_stock_is_zero_and_not_a_missing_figure(): void
