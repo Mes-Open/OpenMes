@@ -507,6 +507,32 @@ class PlannedMaterialTest extends TestCase
         $this->assertSame([$tooMany->id], array_keys($this->shortages($fits, $tooMany)));
     }
 
+    public static function roundedLines(): array
+    {
+        return [
+            // stock, lines [per unit, scrap %], decimals, answer
+            'rounding lets one more piece fit' => [0.001, [[0.0005, 4]], 0, 2],
+            'three lines that each round up' => [0.0002, [[0.0001, 0], [0.0001, 0], [0.0001, 0]], 2, 0.49],
+            'a tiny amount with scrap' => [1, [[0.000001, 0.4]], 0, 996065],
+        ];
+    }
+
+    #[DataProvider('roundedLines')]
+    public function test_the_answer_is_what_the_order_check_accepts_line_by_line(float $stock, array $lines, int $decimals, float $answer): void
+    {
+        $this->steel->update(['stock_quantity' => $stock]);
+        $bom = array_map(fn (array $line) => ['scrap_percentage' => $line[1]] + $this->bomLine($this->steel, $line[0]), $lines);
+
+        $quantity = app(MaterialAllocationService::class)->producible($bom, [], $decimals)['quantity'];
+
+        $this->assertEqualsWithDelta($answer, $quantity, 1e-9);
+        $fits = $this->order($quantity, ['process_snapshot' => ['bom' => $bom]]);
+        $tooMany = $this->order($quantity + 10 ** -$decimals, ['process_snapshot' => ['bom' => $bom]]);
+        $materials = app(MaterialAllocationService::class);
+        $this->assertSame([], $materials->shortagesForWorkOrders(collect([$fits])));
+        $this->assertSame([$tooMany->id], array_keys($materials->shortagesForWorkOrders(collect([$tooMany]))));
+    }
+
     public function test_only_products_not_counted_in_pieces_get_a_fraction_and_exact_divisions_stay_exact(): void
     {
         $this->steel->update(['stock_quantity' => 0.3]);

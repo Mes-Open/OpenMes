@@ -153,24 +153,29 @@ class MaterialAllocationService
     public function producible(array $bom, array $claimed = [], int $decimals = 2): ?array
     {
         [$byId, $byCode] = $this->materialsOf([$bom]);
+        $scale = 10 ** $decimals;
         $lowest = null;
 
         foreach ($this->components($bom, $byId, $byCode) as $component) {
             ['material' => $material, 'item' => $item] = $component;
-            // Measured per 10 000 units: one unit's requirement is rounded to four
-            // decimals, which would blur a component used in tiny amounts.
-            $perUnit = $this->requiredOf($component, 10000) / 10000;
+            $perUnit = 0.0;
+            foreach ($component['lines'] as $line) {
+                $perUnit += ($line['quantity_per_unit'] ?? 0) * (1 + ($line['scrap_percentage'] ?? 0) / 100);
+            }
             if ($perUnit <= 0) {
                 continue;
             }
 
             $available = $material ? max(0, (float) $material->available_quantity - ($claimed[$material->id] ?? 0)) : 0.0;
             $possible = $available / $perUnit;
+            $steps = $this->largestCovered($component, $available, $perUnit, $scale);
 
-            // Compared before rounding: whole pieces hide which one runs out first.
-            if ($lowest === null || $possible < $lowest['quantity']) {
+            // Whole pieces hide which one runs out first, so a tie goes to the
+            // component with less to spare.
+            if ($lowest === null || [$steps, $possible] < [$lowest['steps'], $lowest['possible']]) {
                 $lowest = [
-                    'quantity' => $possible,
+                    'steps' => $steps,
+                    'possible' => $possible,
                     'limited_by' => [
                         'material_code' => $item['material_code'] ?? $material?->code,
                         'material_name' => $item['material_name'] ?? $material?->name,
@@ -183,12 +188,38 @@ class MaterialAllocationService
             }
         }
 
-        if ($lowest !== null) {
-            // The epsilon keeps 0.3 / 0.1 from rounding down to 2.
-            $lowest['quantity'] = floor(($lowest['quantity'] + 1e-9) * 10 ** $decimals) / 10 ** $decimals;
+        return $lowest === null ? null : [
+            'quantity' => $lowest['steps'] / $scale,
+            'limited_by' => $lowest['limited_by'],
+        ];
+    }
+
+    /**
+     * The most steps of 1 / `$scale` an order can ask for and still have this
+     * component covered, checked exactly as the order check does it: each BOM
+     * line rounded on its own, the stock compared to four decimals. Rounding
+     * moves that away from what the stock divided by `$perUnit` gives by a
+     * little, so the answer is looked for around it.
+     *
+     * @param  array{lines: list<array<string, mixed>>}  $component
+     */
+    private function largestCovered(array $component, float $available, float $perUnit, int $scale): int
+    {
+        $covers = fn (int $steps) => round($available - $this->requiredOf($component, $steps / $scale), 4) >= 0;
+        // Each line, and the comparison, is off by at most half a last decimal.
+        $slack = (count($component['lines']) + 1) * 0.0001 / $perUnit;
+        $low = max(0, (int) floor(($available / $perUnit - $slack) * $scale) - 1);
+        $high = (int) ceil(($available / $perUnit + $slack) * $scale) + 1;
+        if (! $covers($low)) {
+            $low = 0;
+        }
+        // The largest covered number of steps lies in [low, high).
+        while ($high - $low > 1) {
+            $middle = intdiv($low + $high, 2);
+            $covers($middle) ? $low = $middle : $high = $middle;
         }
 
-        return $lowest;
+        return $low;
     }
 
     /**
