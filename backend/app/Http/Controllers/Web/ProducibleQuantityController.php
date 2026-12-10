@@ -7,6 +7,7 @@ use App\Http\Requests\Web\ProducibleQuantityRequest;
 use App\Models\ProductType;
 use App\Services\Material\MaterialAllocationService;
 use App\Services\Schedule\PlannedMaterialService;
+use App\Services\Schedule\ProducibleProductsService;
 use App\Services\WorkOrder\WorkOrderService;
 use App\Support\ConsistentRead;
 use Illuminate\Http\JsonResponse;
@@ -26,19 +27,22 @@ class ProducibleQuantityController extends Controller
         $product = ProductType::findOrFail($request->validated('product_type_id'));
 
         // The BOM the order would be created with, so the two always agree.
-        $snapshot = $workOrders->buildProcessSnapshot($product->id, $request->validated('bom_template_ids') ?? []);
+        ['process' => $hasProcess, 'bom' => $bom] = $workOrders->chosenBom($product->id, $request->validated('bom_template_ids') ?? []);
         // What the plan claims and the stock it is taken from, read together.
-        $producible = ConsistentRead::run(fn () => $materials->producible(
-            $snapshot['bom'] ?? [],
-            $planned->claims(),
-            $product->quantityDecimals(),
-        ));
+        $figure = $bom === null ? null : ConsistentRead::run(
+            fn () => $materials->producibleEach([$bom], $planned->claims(), [$product->quantityDecimals()])[0],
+        );
+        $figure ??= ['quantity' => null, 'limited_by' => null, 'unchecked' => []];
 
         return response()->json(['data' => [
             // Null without a BOM that names materials: none limits it.
-            'quantity' => $producible['quantity'] ?? null,
+            'quantity' => $figure['quantity'],
             'unit_of_measure' => $product->unit_of_measure ?: 'pcs',
-            'limited_by' => $producible['limited_by'] ?? null,
+            'limited_by' => $figure['limited_by'],
+            // Lines for another product, which limit nothing.
+            'unchecked' => $figure['unchecked'],
+            // Why there is no quantity, as on Schedule → What we can make.
+            'reason' => ProducibleProductsService::reason($hasProcess, $bom, $figure),
         ]]);
     }
 }

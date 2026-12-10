@@ -20,7 +20,8 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
   product is counted on its own: products can share materials, so the quantities don't add
   up. A part kept as a material counts only as far as it is in stock. A part added to the
   BOM as a product is checked only when a material has the same code. Otherwise its row
-  names it. Products without a figure say why. The page needs the *Schedule* tab.
+  names it. Products without a figure say why, here and under *Planned Qty* in the order
+  form. The page needs the *Schedule* tab.
 
 - **Change history on a process template.** *Change history* on the template page
   lists every change to the template, newest first. Each entry is a plain sentence

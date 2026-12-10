@@ -137,6 +137,7 @@ class ProducibleProductsTest extends TestCase
             $this->assertEquals($form['quantity'], $row['quantity'], $product->name);
             $this->assertEquals($form['limited_by'], $row['limited_by'], $product->name);
             $this->assertSame($form['unit_of_measure'], $row['unit_of_measure'], $product->name);
+            $this->assertSame([$form['unchecked'], $form['reason']], [$row['unchecked'], $row['reason']], $product->name);
         }
         $this->assertEquals([5, 'PAINT'], [$rows['Kit']['quantity'], $rows['Kit']['limited_by']['material_code']]);
         $this->assertEquals(60, $rows['Packed']['quantity']); // 5 cartons of 12
@@ -171,6 +172,33 @@ class ProducibleProductsTest extends TestCase
         foreach ($rows as $name => $row) {
             $this->assertSame($name === 'Fine', $row['quantity'] !== null && $row['from_stock'] !== null && $row['limited_by'] !== null, $name);
         }
+
+        // The new order form says the same, also with a deleted material.
+        $this->actingAs($this->admin());
+        foreach ($rows as $name => $row) {
+            $this->getJson("/admin/work-orders/producible?product_type_id={$row['id']}")->assertOk()
+                ->assertJsonPath('data.reason', $row['reason'])
+                ->assertJsonPath('data.unchecked', $row['unchecked']);
+        }
+    }
+
+    public function test_a_packing_material_used_in_tiny_amounts_still_limits(): void
+    {
+        $this->product('Box');
+        $template = $this->bom(ProductType::firstWhere('name', 'Box'), [['material_id' => $this->steel->id, 'quantity_per_unit' => 0.001]]);
+        $step = TemplateStep::factory()->create(['process_template_id' => $template->id, 'step_number' => 1, 'config' => ['carton_capacity' => 10000]]);
+        // A gram of tape per carton of 10 000, and none of it in stock.
+        BomItem::factory()->create(['process_template_id' => $template->id, 'template_step_id' => $step->id, 'material_id' => $this->material('TAPE', 0)->id, 'quantity_per_unit' => 0.001, 'per' => BomItem::PER_CARTON, 'scrap_percentage' => 0]);
+
+        $row = $this->rows()['Box'];
+
+        // Until the order needs 0.0001 kg, which is how exactly stock is kept
+        // and the order check counts, there is enough: about 500 boxes, not
+        // the 100 000 the steel allows.
+        $this->assertSame('TAPE', $row['limited_by']['material_code']);
+        $this->assertGreaterThanOrEqual(499, $row['quantity']);
+        $this->assertLessThan(501, $row['quantity']);
+        $this->assertEqualsWithDelta(0.0000001, collect($template->fresh()->bomSnapshot())->firstWhere('material_code', 'TAPE')['quantity_per_unit'], 1e-12);
     }
 
     public function test_parts_added_as_products_are_named_unless_a_material_has_their_code(): void

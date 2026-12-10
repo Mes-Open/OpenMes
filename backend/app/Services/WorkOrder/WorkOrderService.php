@@ -431,10 +431,36 @@ class WorkOrderService
             ->load(['bomItems.material.materialType', 'bomItems.productType', 'bomItems.templateStep']);
 
         return $templates->mapWithKeys(fn (ProcessTemplate $template) => [
-            $template->product_type_id => $template->bomItems->contains(fn ($item) => ! $item->product_type_id && $item->material === null)
-                ? null
-                : $this->mergeBoms([$template->bomSnapshot()]),
+            $template->product_type_id => $this->hasDeletedMaterial($template) ? null : $this->mergeBoms([$template->bomSnapshot()]),
         ])->all();
+    }
+
+    /**
+     * The BOM an order of a product would be created with from this choice
+     * of BOMs, as {@see buildProcessSnapshot()} builds it. `process` is false
+     * when no process applies, and `bom` null when a material in it has been
+     * deleted, so no order can be created with it.
+     *
+     * @param  array<int, int|string>  $templateIds
+     * @return array{process: bool, bom: list<array<string, mixed>>|null}
+     */
+    public function chosenBom(?int $productTypeId, array $templateIds = []): array
+    {
+        $templates = $this->resolveBomTemplates($productTypeId, $templateIds)->load('bomItems.material');
+        if ($templates->isEmpty()) {
+            return ['process' => false, 'bom' => null];
+        }
+        if ($templates->contains(fn (ProcessTemplate $template) => $this->hasDeletedMaterial($template))) {
+            return ['process' => true, 'bom' => null];
+        }
+
+        return ['process' => true, 'bom' => $this->buildProcessSnapshot($productTypeId, $templateIds)['bom'] ?? []];
+    }
+
+    /** A material line whose material has been deleted. Its BOM items load. */
+    private function hasDeletedMaterial(ProcessTemplate $template): bool
+    {
+        return $template->bomItems->contains(fn ($item) => ! $item->product_type_id && $item->material === null);
     }
 
     /** Active templates, the one a product's orders use by default first. */

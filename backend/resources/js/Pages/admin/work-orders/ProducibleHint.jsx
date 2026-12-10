@@ -50,19 +50,33 @@ export default function ProducibleHint({ url, data, active = true }) {
     );
 }
 
+/** Why there is no figure, as on Schedule → What we can make. */
+function reasonText(reason) {
+    switch (reason) {
+        case 'no_process': return __('No active process, so there is no bill of materials to check.');
+        case 'deleted_material': return __('A material in its bill of materials has been deleted.');
+        case 'only_products': return __('Its bill of materials names only other products.');
+        default: return __('This product has no materials in its bill of materials, so material is not checked.');
+    }
+}
+
 function message(result) {
     if (!result) return __('Material could not be checked.');
-    if (result.quantity == null) return __('This product has no materials in its bill of materials, so material is not checked.');
+    if (result.quantity == null) return reasonText(result.reason);
 
     const limit = result.limited_by;
     const material = limit.material_name || limit.material_code || '?';
-    if (!limit.material_exists) return __('No material: :material is not in the stock list.', { material });
+    const unchecked = (result.unchecked ?? []).length > 0
+        ? ` ${__('Not checked: :products', { products: result.unchecked.map((name) => name ?? __('a deleted product')).join(', ') })}`
+        : '';
+    if (!limit.material_exists) return __('No material: :material is not in the stock list.', { material }) + unchecked;
 
     return __('Material for up to :qty :unit after planned orders; :material runs out first (:available :left_unit left).', {
         qty: formatNumber(result.quantity),
         unit: __(result.unit_of_measure),
         material,
-        available: formatNumber(limit.available_qty),
+        // As exact as stock is kept: a little glue left is not none.
+        available: formatNumber(limit.available_qty, { maximumFractionDigits: 4 }),
         left_unit: limit.unit_of_measure ? __(limit.unit_of_measure) : '',
-    });
+    }) + unchecked;
 }

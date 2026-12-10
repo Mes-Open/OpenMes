@@ -55,14 +55,25 @@ class ProducibleProductsService
                 'name' => $product->name,
                 'unit_of_measure' => $product->unit_of_measure ?: 'pcs',
                 ...$figure,
-                'reason' => match (true) {
-                    $figure['quantity'] !== null => null,
-                    ! array_key_exists($product->id, $boms) => self::REASON_NO_PROCESS,
-                    $boms[$product->id] === null => self::REASON_DELETED_MATERIAL,
-                    $boms[$product->id] !== [] && count($figure['unchecked']) === count($boms[$product->id]) => self::REASON_ONLY_PRODUCTS,
-                    default => self::REASON_NO_MATERIALS,
-                },
+                'reason' => self::reason(array_key_exists($product->id, $boms), $boms[$product->id] ?? null, $figure),
             ];
         })->all();
+    }
+
+    /**
+     * Why there is no quantity, or null when there is one.
+     *
+     * @param  list<array<string, mixed>>|null  $bom  null when a material in it has been deleted
+     * @param  array{quantity: float|null, unchecked: list<string|null>}  $figure
+     */
+    public static function reason(bool $hasProcess, ?array $bom, array $figure): ?string
+    {
+        return match (true) {
+            $figure['quantity'] !== null => null,
+            ! $hasProcess => self::REASON_NO_PROCESS,
+            $bom === null => self::REASON_DELETED_MATERIAL,
+            $bom !== [] && count($figure['unchecked']) === count($bom) => self::REASON_ONLY_PRODUCTS,
+            default => self::REASON_NO_MATERIALS,
+        };
     }
 }
