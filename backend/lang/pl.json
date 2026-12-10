@@ -8066,5 +8066,10 @@
     "You cannot grant a permission you do not have.": "Nie możesz nadać uprawnienia, którego nie masz.",
     "This account has rights you do not have. Only an administrator can change it.": "To konto ma uprawnienia, których nie masz. Może je zmienić tylko administrator.",
     "You cannot change the type of your own account.": "Nie możesz zmienić typu własnego konta.",
-    "You cannot choose a workstation on a line you are not assigned to.": "Nie możesz wybrać stanowiska na linii, do której nie masz przypisania."
+    "You cannot choose a workstation on a line you are not assigned to.": "Nie możesz wybrać stanowiska na linii, do której nie masz przypisania.",
+    "Example accounts created": "Utworzono konta przykładowe",
+    "Shown once — copy them now": "Pokazane tylko raz — skopiuj je teraz",
+    "I have saved these": "Zapisałem je",
+    "These passwords are shown only now": "Te hasła są pokazane tylko teraz",
+    "Each account must set a new password at first sign-in. Save or share these credentials before closing — they cannot be shown again.": "Każde konto musi ustawić nowe hasło przy pierwszym logowaniu. Zapisz lub przekaż te dane przed zamknięciem — nie da się ich pokazać ponownie."
 }
