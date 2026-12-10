@@ -8,6 +8,7 @@ use App\Models\WorkOrder;
 use App\Models\WorkOrderPlacement;
 use App\Services\Material\MaterialAllocationService;
 use App\Services\Schedule\Finite\ResourceCalendar;
+use App\Support\ConsistentRead;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 
@@ -44,13 +45,16 @@ class PlannedMaterialService
      */
     public function shortages(Collection $unplanned): array
     {
-        $planned = $this->plannedOrders();
-        ['short' => $short, 'claimed' => $claimed] = $this->allocation->claimsOf($planned);
+        // Both passes read stock: they have to read the same.
+        return ConsistentRead::run(function () use ($unplanned) {
+            $planned = $this->plannedOrders();
+            ['short' => $short, 'claimed' => $claimed] = $this->allocation->claimsOf($planned);
 
-        return $short + $this->allocation->shortagesForWorkOrders(
-            $unplanned->whereNotIn('id', $planned->modelKeys()),
-            claimed: $claimed,
-        );
+            return $short + $this->allocation->shortagesForWorkOrders(
+                $unplanned->whereNotIn('id', $planned->modelKeys()),
+                claimed: $claimed,
+            );
+        });
     }
 
     /**

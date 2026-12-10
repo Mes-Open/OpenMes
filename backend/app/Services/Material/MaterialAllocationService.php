@@ -11,6 +11,7 @@ use App\Models\MaterialAllocation;
 use App\Models\StockMovement;
 use App\Models\User;
 use App\Models\WorkOrder;
+use App\Support\ConsistentRead;
 use App\Support\StockMovementReason;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
@@ -228,6 +229,17 @@ class MaterialAllocationService
      * @return array{short: array<int, list<array<string, mixed>>>, claimed: array<int, float>}
      */
     private function measure(Collection $workOrders, bool $netted, array $consumed = []): array
+    {
+        // Stock and what the orders have taken of it, as they were at one moment.
+        return ConsistentRead::run(fn () => $this->measureNow($workOrders, $netted, $consumed));
+    }
+
+    /**
+     * @param  Collection<int, WorkOrder>  $workOrders
+     * @param  array<int, float>  $consumed
+     * @return array{short: array<int, list<array<string, mixed>>>, claimed: array<int, float>}
+     */
+    private function measureNow(Collection $workOrders, bool $netted, array $consumed): array
     {
         $workOrders = $workOrders->reject(fn ($order) => in_array($order->status, ['DONE', 'CANCELLED', 'REJECTED'], true));
 
