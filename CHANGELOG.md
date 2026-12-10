@@ -403,6 +403,11 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Fixed
 
+- **A copy of a module no longer shows up as a second install.** Any directory under `modules/`
+  with a `module.json` was listed, so an updater's rollback copy appeared in *Admin → Modules*
+  as a second, enabled module with its own *Uninstall*. Only a directory named after its module
+  is listed now; anything else is skipped and logged once (#333).
+
 - **A connectivity container could switch the web app into debug mode.** The backend and
   the optional `mqtt-listener`, `modbus-poller` and `queue-worker` containers share
   `bootstrap/cache`, and every one of them compiled its own configuration into it on start.
