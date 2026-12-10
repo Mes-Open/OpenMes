@@ -542,6 +542,37 @@ class CalledOffOrderMaterialTest extends TestCase
         $this->assertSame($lot->id, AllocationLotPick::sole()->material_lot_id);
     }
 
+    public function test_undoing_the_migration_keeps_the_warehouse_a_lot_was_charged_in(): void
+    {
+        $migration = require database_path('migrations/2026_12_01_100000_allow_several_picks_of_a_lot_per_allocation.php');
+        $this->setting('lot_tracking_enabled', true);
+        $lot = $this->lot('A', 4, '2027-01-01');
+        $old = $this->storeWithLot('WH1', $lot);
+        $new = $this->storeWithLot('WH2', $lot);
+        $pick = AllocationLotPick::where('material_allocation_id', $this->allocate()->id)->sole();
+        $pick->update(['picked_qty' => 1, 'consumption_warehouse_id' => $old->id]);
+        $second = AllocationLotPick::create([...$pick->only('material_allocation_id', 'material_lot_id', 'picking_strategy'), 'picked_qty' => 3, 'consumption_warehouse_id' => $new->id]);
+
+        // Charged only in the second warehouse: one pick can still say so.
+        $second->update(['location_deducted_qty' => 3]);
+        $migration->down();
+        $this->assertSame(['A' => 4.0], $this->picks());
+        $this->assertSame([$new->id, 3.0], [AllocationLotPick::sole()->consumption_warehouse_id, (float) AllocationLotPick::sole()->location_deducted_qty]);
+        $migration->up();
+
+        // Charged in both, it cannot: nothing is changed.
+        AllocationLotPick::sole()->update(['picked_qty' => 1, 'location_deducted_qty' => 1, 'consumption_warehouse_id' => $old->id]);
+        AllocationLotPick::create([...$pick->only('material_allocation_id', 'material_lot_id', 'picking_strategy'), 'picked_qty' => 3, 'location_deducted_qty' => 3, 'consumption_warehouse_id' => $new->id]);
+        try {
+            $migration->down();
+            $this->fail('Undoing the migration merged what two warehouses were charged.');
+        } catch (\RuntimeException $e) {
+            $this->assertStringContainsString('No rows or schema were changed', $e->getMessage());
+        }
+        $this->assertSame([[$old->id, 1.0], [$new->id, 3.0]], AllocationLotPick::orderBy('id')->get()
+            ->map(fn ($pick) => [$pick->consumption_warehouse_id, (float) $pick->location_deducted_qty])->all());
+    }
+
     public function test_returning_part_of_an_allocation_keeps_the_lots_that_were_used(): void
     {
         $this->setting('lot_tracking_enabled', true);
