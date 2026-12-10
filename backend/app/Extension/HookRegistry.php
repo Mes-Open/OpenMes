@@ -20,13 +20,13 @@ use Illuminate\Support\Facades\Log;
  * a user included) would run for every later request too. Per-request decisions
  * belong inside the listener, which gets the request's context as its argument.
  *
- * ⚠️ `component` works only for a module that was present when the core frontend
- * was built. The page glob below is expanded by Vite at build time, and the
- * release ZIP ships a prebuilt frontend — so a module INSTALLED FROM A ZIP can
- * never deliver a working component, and naming one produces an empty region and
- * a console warning. Such a module must contribute the data fields instead and
- * let core render them. This is the same trap that produced a blank
- * /admin/plant-reports; do not walk into it again.
+ * `component` names a file under the module's resources/js/Components. A module
+ * that was present when the core frontend was built has it compiled in. One
+ * INSTALLED FROM A ZIP registers it at runtime from its own script, so that
+ * script must be built with an @openmes/module that does this. ⚠️ If neither has
+ * it, the region stays empty, or keeps core's control if the point replaces one
+ * (<Hook> and <Replaceable> say so in the browser console). Contribute the data
+ * fields instead where core can render them.
  *
  * Naming a hook point: `display.<page>.<region>`, e.g.
  *   display.auth.login.before

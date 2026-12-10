@@ -220,7 +220,9 @@ function BomSection({ workOrder }) {
             meta: { align: 'left' },
             cell: ({ row }) => (
                 <span className="font-mono text-[12px] text-om-muted">
-                    {row.original.step_number ? `#${row.original.step_number}` : __('General')}
+                    {row.original.step_number
+                        ? `#${row.original.step_number}${row.original.step_name ? ` ${row.original.step_name}` : ''}`
+                        : __('General')}
                 </span>
             ),
         },
@@ -277,11 +279,11 @@ function ProcessPhotosSection({ photos = [] }) {
                                 type="button"
                                 onClick={() => setLightbox(photo)}
                                 className="block w-full cursor-pointer"
-                                aria-label={photo.caption || 'Work instruction'}
+                                aria-label={photo.caption || __('Work instruction')}
                             >
                                 <img
                                     src={photo.url}
-                                    alt={photo.caption || 'Work instruction'}
+                                    alt={photo.caption || __('Work instruction')}
                                     loading="lazy"
                                     className="w-full h-[110px] object-cover rounded-[7px] bg-om-chip"
                                 />
@@ -304,19 +306,19 @@ function ProcessPhotosSection({ photos = [] }) {
                     <figure className="max-w-4xl max-h-full m-0" onClick={(e) => e.stopPropagation()}>
                         <img
                             src={lightbox.url}
-                            alt={lightbox.caption || 'Work instruction'}
+                            alt={lightbox.caption || __('Work instruction')}
                             className="max-w-full max-h-[80vh] rounded-om shadow-2xl"
                         />
                         {lightbox.caption && (
                             <figcaption className="text-white/90 text-sm mt-3 text-center">{lightbox.caption}</figcaption>
                         )}
                     </figure>
-                    <Tooltip label="Close">
+                    <Tooltip label={__('Close')}>
                         <button
                             type="button"
                             onClick={() => setLightbox(null)}
                             className="absolute top-5 right-5 text-white/80 hover:text-white cursor-pointer"
-                            aria-label="Close"
+                            aria-label={__('Close')}
                         >
                             <Icon name="x" size={28} />
                         </button>
@@ -526,7 +528,7 @@ function ReleaseForm({ batch, onClose }) {
                     {__('For Sale')}
                 </Button>
                 <Button variant="secondary" onClick={onClose} className="px-5 py-3 text-[14px]">
-                    Cancel
+                    {__('Cancel')}
                 </Button>
             </div>
         </div>
@@ -657,7 +659,7 @@ function ProductionControls({ batch }) {
                     rel="noreferrer"
                     className="inline-flex items-center justify-center rounded-om-sm border border-om-line bg-transparent px-5 py-3 text-[14px] font-semibold text-om-ink hover:bg-om-chip transition-colors"
                 >
-                    Series Report
+                    {__('Series Report')}
                 </a>
             )}
         </div>
@@ -673,7 +675,7 @@ function BatchCard({ batch, defaultOpen, labelTemplates = [], stepPhotos = {}, s
     const showControls = batch.status === 'IN_PROGRESS' || batch.status === 'DONE';
 
     const releaseLabel =
-        batch.release_type === 'for_sale' ? 'For Sale' : 'For Production';
+        batch.release_type === 'for_sale' ? __('For Sale') : __('For Production');
     const isReleased = !!(batch.released_at || batch.released);
     const status = statusMeta(batch.status);
 
@@ -683,7 +685,7 @@ function BatchCard({ batch, defaultOpen, labelTemplates = [], stepPhotos = {}, s
     const stepLabel = steps.length === 0 ? null : `${finished ? steps.length : (current?.step_number ?? 1)}/${steps.length}`;
     const facts = [
         batch.workstation && `${__('Workstation')}: ${batch.workstation.name}`,
-        batch.expiry_date && `${__('Expiry')}: ${batch.expiry_date}`,
+        batch.expiry_date && `${__('Expiry date')}: ${formatDate(batch.expiry_date)}`,
     ].filter(Boolean);
 
     return (
@@ -1163,12 +1165,25 @@ function BatchStepList({ steps, current = null, labelTemplates = [], stepPhotos 
 
     // Record a typed output value (scalar or a picture file). forceFormData carries
     // the File for a picture; scalars post a plain value.
+    // A refused value (rule or module check, 422) is shown under its own field;
+    // before, the save failed with no message and the operator saw nothing.
+    const [outputErrors, setOutputErrors] = useState({});
     const handleRecordOutput = (step, output, value) => {
-        setInflightCheckId(`out:${step.id}:${output.id}`);
+        const key = `${step.id}:${output.id}`;
+        setInflightCheckId(`out:${key}`);
+        setOutputErrors((prev) => ({ ...prev, [key]: null }));
         router.post(
             `/operator/batch-step/${step.id}/outputs/${output.id}`,
             { value },
-            { preserveScroll: true, forceFormData: value instanceof File, onFinish: () => setInflightCheckId(null) }
+            {
+                preserveScroll: true,
+                forceFormData: value instanceof File,
+                onError: (errors) => setOutputErrors((prev) => ({
+                    ...prev,
+                    [key]: errors.value ?? Object.values(errors)[0] ?? __('The value was not saved.'),
+                })),
+                onFinish: () => setInflightCheckId(null),
+            }
         );
     };
 
@@ -1223,6 +1238,9 @@ function BatchStepList({ steps, current = null, labelTemplates = [], stepPhotos 
         const outputValues = step.output_values || [];
         const recorded = new Set(outputValues.map((v) => v.output_id));
         const canCheck = step.status === 'IN_PROGRESS' || step.status === 'READY' || step.status === 'PENDING';
+        // Checklist ticks and output values are the running step's record:
+        // the server refuses them before the start and after completion.
+        const canRecord = step.status === 'IN_PROGRESS';
         const startable = step.status === 'PENDING' || step.status === 'READY';
         // Optional (or variant) steps can be skipped, also ahead of time.
         const skipButton = canSkipStep(step) && (
@@ -1262,7 +1280,7 @@ function BatchStepList({ steps, current = null, labelTemplates = [], stepPhotos 
                 done: !!byItem[item.id],
                 required: !!item.is_required,
                 meta: byItem[item.id]?.checked_by?.name ?? null,
-                onClick: canCheck ? () => handleToggleChecklist(step, item) : null,
+                onClick: canRecord ? () => handleToggleChecklist(step, item) : null,
                 busy: inflightCheckId === `${step.id}:${item.id}`,
             })),
             ...checkDocs.map((doc) => ({
@@ -1305,9 +1323,9 @@ function BatchStepList({ steps, current = null, labelTemplates = [], stepPhotos 
         const tools = (
             <div className="flex flex-wrap items-center gap-2 empty:hidden">
                 {photo && (
-                    <Tooltip label={photo.caption || 'Step photo'}>
-                        <button type="button" onClick={() => setPhotoZoom(photo)} className="shrink-0 cursor-pointer" aria-label={photo.caption || 'Step photo'}>
-                            <img src={photo.url} alt={photo.caption || 'Step photo'} loading="lazy" className="w-11 h-11 object-cover rounded-[9px] border border-om-line bg-om-chip" />
+                    <Tooltip label={photo.caption || __('Step photo')}>
+                        <button type="button" onClick={() => setPhotoZoom(photo)} className="shrink-0 cursor-pointer" aria-label={photo.caption || __('Step photo')}>
+                            <img src={photo.url} alt={photo.caption || __('Step photo')} loading="lazy" className="w-11 h-11 object-cover rounded-[9px] border border-om-line bg-om-chip" />
                         </button>
                     </Tooltip>
                 )}
@@ -1331,7 +1349,7 @@ function BatchStepList({ steps, current = null, labelTemplates = [], stepPhotos 
             </div>
         );
         const outputsEl = outputs.length > 0 && (
-            <StepOutputs step={step} outputs={outputs} values={outputValues} canRecord={canCheck} inflightCheckId={inflightCheckId} onRecord={handleRecordOutput} />
+            <StepOutputs step={step} outputs={outputs} values={outputValues} canRecord={canRecord} inflightCheckId={inflightCheckId} onRecord={handleRecordOutput} errors={outputErrors} />
         );
 
         return (
@@ -1555,7 +1573,7 @@ function BatchStepList({ steps, current = null, labelTemplates = [], stepPhotos 
             {photoZoom && (
                 <div className="fixed inset-0 bg-black/80 z-50 flex items-center justify-center p-6" onClick={() => setPhotoZoom(null)}>
                     <figure className="max-w-3xl max-h-full m-0" onClick={(e) => e.stopPropagation()}>
-                        <img src={photoZoom.url} alt={photoZoom.caption || 'Step photo'} className="max-w-full max-h-[80vh] rounded-om shadow-2xl" />
+                        <img src={photoZoom.url} alt={photoZoom.caption || __('Step photo')} className="max-w-full max-h-[80vh] rounded-om shadow-2xl" />
                         {photoZoom.caption && (
                             <figcaption className="text-white/90 text-sm mt-3 text-center">{photoZoom.caption}</figcaption>
                         )}
@@ -1615,7 +1633,7 @@ function StepInstructions({ media = [], onZoom }) {
 
 // Typed operator outputs on a step: one input per definition; a picture output
 // takes a file upload and shows the recorded photo. Records who filled each value.
-function StepOutputs({ step, outputs = [], values = [], canRecord, inflightCheckId, onRecord }) {
+function StepOutputs({ step, outputs = [], values = [], canRecord, inflightCheckId, onRecord, errors = {} }) {
     const byOutput = Object.fromEntries(values.map((v) => [v.output_id, v]));
 
     const displayValue = (o, v) => {
@@ -1682,6 +1700,9 @@ function StepOutputs({ step, outputs = [], values = [], canRecord, inflightCheck
                             ) : (
                                 <OutputScalarInput output={o} initial={displayValue(o, v)} disabled={!canRecord || busy} onSubmit={(val) => onRecord(step, o, val)} />
                             )}
+                            {errors[`${step.id}:${o.id}`] && (
+                                <p role="alert" className={errorCls}>{errors[`${step.id}:${o.id}`]}</p>
+                            )}
                         </li>
                     );
                 })}
@@ -1714,7 +1735,7 @@ function OutputScalarInput({ output, initial, disabled, onSubmit }) {
 // Create Batch Modal
 // ---------------------------------------------------------------------------
 
-function CreateBatchModal({ workOrder, workstations, defaultWorkstationId, batchableQty, onClose }) {
+function CreateBatchModal({ workOrder, workstations, defaultWorkstationId, batchableQty, lotManualEntry = true, onClose }) {
     // With overproduction off the server says how much new batches may still
     // add up to (a short finished batch frees the rest, an open one holds its
     // full target); with it on (null) there is no ceiling.
@@ -1728,7 +1749,8 @@ function CreateBatchModal({ workOrder, workstations, defaultWorkstationId, batch
         target_qty: String(remaining),
         workstation_id: defaultWorkstationId ? String(defaultWorkstationId) : (workstations.length === 1 ? String(workstations[0].id) : ''),
         lot_number: '',
-        auto_lot: false,
+        // LOTs only from the sequence (Settings): always the next sequence number.
+        auto_lot: !lotManualEntry,
     });
 
     // Said under the field instead of left to the browser's max bubble or to
@@ -1803,16 +1825,23 @@ function CreateBatchModal({ workOrder, workstations, defaultWorkstationId, batch
                     )}
 
                     {/* Auto-LOT */}
-                    <div className="mb-4">
-                        <Checkbox
-                            checked={form.data.auto_lot}
-                            onChange={(next) => form.setData('auto_lot', next)}
-                            label={__('Auto-generate LOT number')}
-                        />
-                    </div>
+                    {lotManualEntry ? (
+                        <div className="mb-4">
+                            <Checkbox
+                                checked={form.data.auto_lot}
+                                onChange={(next) => form.setData('auto_lot', next)}
+                                label={__('Auto-generate LOT number')}
+                            />
+                        </div>
+                    ) : (
+                        <p className="mb-4 text-sm text-om-muted">{__('The LOT number is taken from the LOT sequence.')}</p>
+                    )}
+                    {!lotManualEntry && form.errors.lot_number && (
+                        <p className={`${errorCls} mb-4`}>{form.errors.lot_number}</p>
+                    )}
 
                     {/* Manual LOT */}
-                    {!form.data.auto_lot && (
+                    {lotManualEntry && !form.data.auto_lot && (
                         <div className="mb-4">
                             <div className={fieldLabelCls}>
                                 {__('LOT Number (manual)')}
@@ -1938,7 +1967,7 @@ function ReportIssueModal({ workOrder, issueTypes, customFields = [], onClose })
 
                 <div className={modalFooterCls}>
                     <Button variant="secondary" onClick={onClose} className="px-6 py-4 text-[15px] font-semibold">
-                        Cancel
+                        {__('Cancel')}
                     </Button>
                     <Button
                         type="submit"
@@ -2035,7 +2064,7 @@ function ReportScrapModal({ workOrder, scrapReasons, onClose }) {
 
                 <div className={modalFooterCls}>
                     <Button variant="secondary" onClick={onClose} className="px-6 py-4 text-[15px] font-semibold">
-                        Cancel
+                        {__('Cancel')}
                     </Button>
                     <Button
                         type="submit"
@@ -2226,7 +2255,7 @@ function MaterialsTable({ lines = [], filter, onFilter }) {
 }
 
 export default function WorkOrderDetail() {
-    const { workOrder, issueTypes = [], scrapReasons = [], workstations = [], issueCustomFields = [], defaultWorkstationId, line, labelTemplates = [], processPhotos = [], stepPhotos = {}, stepMedia = {}, stepChecklists = {}, stepOutputs = {}, engineeringDocuments = [], materialShortages = [], materialLines = [], flowMode = 'whole_batch', selectedWorkstation = null, serialUnits = { total: 0, units: [] }, hooks = {}, batchableQty = null, syncLineId = null } = usePage().props;
+    const { workOrder, issueTypes = [], scrapReasons = [], workstations = [], issueCustomFields = [], defaultWorkstationId, line, labelTemplates = [], processPhotos = [], stepPhotos = {}, stepMedia = {}, stepChecklists = {}, stepOutputs = {}, engineeringDocuments = [], materialShortages = [], materialLines = [], flowMode = 'whole_batch', selectedWorkstation = null, serialUnits = { total: 0, units: [] }, hooks = {}, batchableQty = null, lotManualEntry = true, syncLineId = null } = usePage().props;
 
     const [engViewer, setEngViewer] = useState(null); // { url, title } for the sandboxed viewer
 
@@ -2304,7 +2333,7 @@ export default function WorkOrderDetail() {
 
     return (
         <>
-            <Head title={`Work Order ${workOrder.order_no}`} />
+            <Head title={__('Work Order :order', { order: workOrder.order_no })} />
 
             {/* Live-refresh when the work order changes on the line */}
             {(syncLineId || line) && <LineSync lineId={syncLineId ?? line.id} reloadOnly={['workOrder', 'batchableQty']} />}
@@ -2579,6 +2608,7 @@ export default function WorkOrderDetail() {
                     workstations={workstations}
                     defaultWorkstationId={defaultWorkstationId}
                     batchableQty={batchableQty}
+                    lotManualEntry={lotManualEntry}
                     onClose={() => setCreateBatchOpen(false)}
                 />
             )}
