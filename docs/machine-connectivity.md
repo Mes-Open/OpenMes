@@ -147,7 +147,9 @@ OPCUA_CONNECTION_ID=1 OPENMES_API_TOKEN=xxx \
 # MQTT listener for connection 1
 MQTT_CONNECTION_ID=1 docker compose --profile connectivity up -d mqtt-listener
 
-# Queue worker (needed in production for MQTT/queued jobs)
+# Extra queue worker for webhooks, imports and other queued jobs. MQTT
+# messages are always processed by the single worker in the backend container,
+# in the order they arrived.
 docker compose --profile workers up -d queue-worker
 ```
 

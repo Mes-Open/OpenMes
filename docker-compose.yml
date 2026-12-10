@@ -333,7 +333,9 @@ services:
       context: .
       dockerfile: backend/Dockerfile
     container_name: ${OPENMES_NAME_PREFIX:-openmmes}-queue-worker
-    command: ["php", "artisan", "queue:work", "--sleep=1", "--tries=5", "--timeout=120"]
+    # Only the `default` queue: machine messages (`mqtt`) stay with the single
+    # worker in the backend container so they are applied in arrival order.
+    command: ["php", "artisan", "queue:work", "--queue=default", "--sleep=1", "--tries=5", "--timeout=120"]
     environment:
       APP_ENV: ${APP_ENV:-production}
       # Plant timezone: every rendered timestamp, report boundary and scheduled job
