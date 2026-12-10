@@ -156,6 +156,22 @@ class Line extends Model
     /**
      * Scope to get only active lines.
      */
+    /**
+     * Active lines the user may pick on the operator line picker: an operator's
+     * assigned lines, every active line for an admin. An admin is rarely
+     * assigned to a line, and without this the operator screens (and the
+     * admin's operator view) ended on "No lines assigned". The operator screens
+     * already accept any line from an admin (OperatorWorkstationSelection).
+     */
+    public static function selectableBy(User $user): \Illuminate\Database\Eloquent\Builder
+    {
+        $query = static::query()->where('is_active', true);
+
+        return $user->hasRole('Admin')
+            ? $query->orderBy('name')
+            : $query->whereIn('lines.id', $user->lines()->select('lines.id'));
+    }
+
     public function scopeActive($query)
     {
         return $query->where('is_active', true);

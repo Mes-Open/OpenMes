@@ -43,11 +43,11 @@ export function RadioGroup({ options, value, onChange, horizontal = true, label,
                         aria-checked={active}
                         {...itemProps(i)}
                         onClick={() => onChange?.(option.value)}
-                        className="inline-flex items-center gap-[9px] cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-om-accent"
+                        className="inline-flex items-start gap-[9px] text-left cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-om-accent"
                     >
                         <span
                             aria-hidden
-                            className={`flex size-[18px] shrink-0 items-center justify-center rounded-full border-2 ${active ? 'border-om-accent' : 'border-om-faintest'}`}
+                            className={`mt-px flex size-[18px] shrink-0 items-center justify-center rounded-full border-2 ${active ? 'border-om-accent' : 'border-om-faintest'}`}
                         >
                             {active && <span className="size-2 rounded-full bg-om-accent" />}
                         </span>

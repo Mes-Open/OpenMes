@@ -19,7 +19,7 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 
-import { ALLOWED_IMPORTS, CONTRACT, CONTRACT_VERSION, PAGES_GLOBAL } from './contract.js';
+import { ALLOWED_IMPORTS, COMPONENTS_GLOBAL, CONTRACT, CONTRACT_VERSION, PAGES_GLOBAL } from './contract.js';
 
 const VIRTUAL_ENTRY = 'virtual:openmes-module-entry';
 const RESOLVED_ENTRY = `\0${VIRTUAL_ENTRY}`;
@@ -27,15 +27,18 @@ const RESOLVED_ENTRY = `\0${VIRTUAL_ENTRY}`;
 /**
  * The generated entry. Globs the module's pages and registers each one under
  * the name Laravel passes to `Inertia::render()` — the path under Pages/,
- * without the extension, which is exactly how core names its own.
+ * without the extension, which is exactly how core names its own. The same for
+ * the components it contributes to display hooks, under Components/.
  */
 function entrySource(pagesGlob) {
     return `
 const pages = import.meta.glob(${JSON.stringify(pagesGlob)}, { eager: true });
+const components = import.meta.glob('/resources/js/Components/**/*.jsx', { eager: true });
 
 // Created by core's runtime before any module script runs. The fallback keeps a
 // module loadable in isolation (a test harness, a preview), where core is absent.
 window.${PAGES_GLOBAL} = window.${PAGES_GLOBAL} ?? {};
+window.${COMPONENTS_GLOBAL} = window.${COMPONENTS_GLOBAL} ?? {};
 
 for (const [path, page] of Object.entries(pages)) {
     const name = path
@@ -43,6 +46,14 @@ for (const [path, page] of Object.entries(pages)) {
         .replace(/\\.jsx$/, '');
 
     window.${PAGES_GLOBAL}[name] = page;
+}
+
+for (const [path, component] of Object.entries(components)) {
+    const name = path
+        .replace(/^.*\\/resources\\/js\\/Components\\//, '')
+        .replace(/\\.jsx$/, '');
+
+    window.${COMPONENTS_GLOBAL}[name] = component;
 }
 `;
 }

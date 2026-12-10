@@ -334,12 +334,12 @@ export function LotPickModal({ step, materials, onClose }) {
                                                         onChange={(v) => setLineQty(m.material_id, idx, v)}
                                                         className="text-[12px] text-om-ink bg-om-bg border border-om-line rounded-om-sm px-2 py-1 outline-none w-20 text-right focus:border-om-accent transition-colors font-mono"
                                                     />
-                                                    <Tooltip label="Remove lot">
+                                                    <Tooltip label={__('Remove lot')}>
                                                         <button
                                                             type="button"
                                                             onClick={() => removeLine(m.material_id, idx)}
                                                             className="cursor-pointer p-1 text-om-faint hover:text-om-blocked"
-                                                            aria-label="Remove lot"
+                                                            aria-label={__('Remove lot')}
                                                         >
                                                             <Icon name="x" size={16} />
                                                         </button>
