@@ -229,9 +229,7 @@ class LotPickingService
 
                     if ($pick->lot) {
                         $pick->lot->increment('quantity_available', $take);
-                        if ($pick->lot->status === MaterialLot::STATUS_CONSUMED && (float) $pick->lot->fresh()->quantity_available > 0) {
-                            $pick->lot->update(['status' => MaterialLot::STATUS_RELEASED]);
-                        }
+                        $this->reopenIfUsedUp($pick->lot);
                         \App\Sync\CollectionBroadcaster::flush($pick->lot); // increment bypasses model events
                     }
 
@@ -287,9 +285,7 @@ class LotPickingService
 
                 if ($pick->lot) {
                     $pick->lot->increment('quantity_available', $share);
-                    if ($pick->lot->status === MaterialLot::STATUS_CONSUMED) {
-                        $pick->lot->update(['status' => MaterialLot::STATUS_RELEASED]);
-                    }
+                    $this->reopenIfUsedUp($pick->lot);
                     \App\Sync\CollectionBroadcaster::flush($pick->lot); // increment bypasses model events
 
                     $returned[] = ['material_lot_id' => $pick->material_lot_id, 'qty' => $share, 'strategy' => $pick->picking_strategy];
@@ -305,6 +301,19 @@ class LotPickingService
 
             return $returned;
         });
+    }
+
+    /**
+     * A used-up lot that has just got some back can be picked again. Decided on
+     * the row as it is now, not as it was loaded: a hold or a release may have
+     * changed its status since, and a hold must not be undone here.
+     */
+    private function reopenIfUsedUp(MaterialLot $lot): void
+    {
+        MaterialLot::query()->whereKey($lot->getKey())
+            ->where('status', MaterialLot::STATUS_CONSUMED)
+            ->where('quantity_available', '>', 0)
+            ->update(['status' => MaterialLot::STATUS_RELEASED]);
     }
 
     /**

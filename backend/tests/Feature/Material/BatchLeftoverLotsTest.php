@@ -237,6 +237,50 @@ class BatchLeftoverLotsTest extends TestCase
         $this->assertSame(MaterialLot::STATUS_RELEASED, $holds->release($left->fresh(), $user)->status);
     }
 
+    public function test_a_hold_placed_while_a_batch_gives_material_back_stays(): void
+    {
+        $this->allocations->recordConsumption($this->allocate(), 0);
+        $lot = MaterialLot::firstWhere('lot_number', 'A');
+        $this->assertSame(MaterialLot::STATUS_CONSUMED, $lot->status);
+        // The hold lands after the batch's return has read the used-up lot.
+        $this->onceTheLotIsRead($lot, fn () => app(MaterialHoldService::class)->hold($lot->fresh(), 'Contaminated', User::factory()->create()));
+
+        $this->finish();
+
+        $this->assertSame(['A' => 1.0, 'B' => 9.0], $this->lots());
+        $this->assertSame(MaterialLot::STATUS_QUARANTINE, $lot->fresh()->status);
+    }
+
+    public function test_a_lot_released_while_a_batch_gives_material_back_can_be_picked(): void
+    {
+        $this->allocations->recordConsumption($this->allocate(), 0);
+        $lot = MaterialLot::firstWhere('lot_number', 'A');
+        $holds = app(MaterialHoldService::class);
+        $user = User::factory()->create();
+        $holds->hold($lot, 'Check', $user);
+        // The release, which finds it empty, lands after the batch's return has read the held lot.
+        $this->onceTheLotIsRead($lot, fn () => $holds->release($lot->fresh(), $user));
+
+        $this->finish();
+
+        $this->assertSame(['A' => 1.0, 'B' => 9.0], $this->lots());
+        $this->assertSame(MaterialLot::STATUS_RELEASED, $lot->fresh()->status);
+    }
+
+    /** Run $change, as another request would, right after the batch's return to its lots has read $lot. */
+    private function onceTheLotIsRead(MaterialLot $lot, \Closure $change): void
+    {
+        $done = false;
+        MaterialLot::retrieved(function (MaterialLot $loaded) use ($lot, $change, &$done) {
+            $returning = collect(debug_backtrace(DEBUG_BACKTRACE_IGNORE_ARGS))
+                ->contains(fn ($frame) => ($frame['function'] ?? null) === 'returnUnusedForAllocation');
+            if (! $done && $returning && $loaded->is($lot)) {
+                $done = true;
+                $change();
+            }
+        });
+    }
+
     public function test_reclassifying_or_using_a_lot_keeps_what_a_batch_gave_back_meanwhile(): void
     {
         $this->allocations->recordConsumption($this->allocate(), 0);
