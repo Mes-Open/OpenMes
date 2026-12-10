@@ -62,7 +62,7 @@ class MenuRegistry
     /** @var list<array{label: string, url: string, order: int, prefix: string}> */
     private array $operatorItems = [];
 
-    /** @var array<string, list<array{label: string, url: string, order: int, icon: ?string}>> */
+    /** @var array<string, list<array{label: string, url: string, order: int, icon: ?string, badge: ?string}>> */
     private array $supervisorItems = [];
 
     // -------------------------------------------------------------------------
@@ -197,7 +197,7 @@ class MenuRegistry
     // -------------------------------------------------------------------------
 
     /** MenuRegistry group => supervisor sidebar group (supervisorNav.js). */
-    public const SUPERVISOR_GROUPS = ['orders', 'production', 'reports'];
+    public const SUPERVISOR_GROUPS = ['orders', 'production', 'materials', 'logistics', 'reports'];
 
     /**
      * Add a link to one of the supervisor sidebar's groups.
@@ -206,22 +206,26 @@ class MenuRegistry
      * an addItem() entry never reaches them. A module whose screen a supervisor
      * works with registers it here as well; its routes must let the Supervisor role in.
      *
-     * @param  string  $group  orders | production | reports
+     * @param  string  $group  orders | production | materials | logistics | reports
+     * @param  string  $label  Link text
+     * @param  string  $url  Resolved URL (call route() or url() in your ServiceProvider)
+     * @param  int  $order  Sort weight — built-in items use multiples of 10
      * @param  string|null  $icon  Lucide icon name
+     * @param  string|null  $badge  Short tag shown next to the label (see addItem)
      */
-    public function addSupervisorItem(string $group, string $label, string $url, int $order = 50, ?string $icon = null): void
+    public function addSupervisorItem(string $group, string $label, string $url, int $order = 50, ?string $icon = null, ?string $badge = null): void
     {
         if (! in_array($group, self::SUPERVISOR_GROUPS, true)) {
             throw new \InvalidArgumentException("Unknown supervisor menu group \"{$group}\"; use one of: ".implode(', ', self::SUPERVISOR_GROUPS).'.');
         }
 
-        $this->supervisorItems[$group][] = compact('label', 'url', 'order', 'icon');
+        $this->supervisorItems[$group][] = compact('label', 'url', 'order', 'icon', 'badge');
     }
 
     /**
      * Supervisor entries keyed by group, each sorted by order.
      *
-     * @return array<string, list<array{label: string, url: string, order: int, icon: ?string}>>
+     * @return array<string, list<array{label: string, url: string, order: int, icon: ?string, badge: ?string}>>
      */
     public function getSupervisorItems(): array
     {
