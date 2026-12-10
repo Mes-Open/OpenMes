@@ -30,7 +30,9 @@ function minutes(value) {
 /** One reason, worded for a planner: material shortages say what is missing. */
 function reasonText(reason) {
     if (reason.code === 'material' && Array.isArray(reason.shortages) && reason.shortages.length) {
-        return reason.shortages.map((s) => __(':material: :missing :unit missing (needs :required, :available in stock)', {
+        return reason.shortages.map((s) => __(s.claimed_qty > 0
+            ? ':material: :missing :unit missing (needs :required, :available left after other orders)'
+            : ':material: :missing :unit missing (needs :required, :available in stock)', {
             material: s.material_name ?? s.material_code,
             missing: formatNumber(s.missing_qty),
             required: formatNumber(s.required_qty),

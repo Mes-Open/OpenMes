@@ -8225,5 +8225,16 @@
     "Allow deleting batches": "Zezwalaj na usuwanie partii",
     "Operators may delete a batch nobody has started yet. It stays visible as deleted in the order and in traceability.": "Operator może usunąć partię, której nikt jeszcze nie zaczął. Zostaje widoczna jako usunięta w zleceniu i w identyfikowalności.",
     "Deleting batches is turned off in Settings → System → Production.": "Usuwanie partii jest wyłączone w Ustawienia → System → Produkcja.",
-    "Batch #:number is cancelled; its steps cannot be started.": "Partia #:number jest anulowana; nie można rozpocząć jej kroków."
+    "Batch #:number is cancelled; its steps cannot be started.": "Partia #:number jest anulowana; nie można rozpocząć jej kroków.",
+    "There is no longer enough material for :orders. Generate the schedule again.": "Materiału nie wystarczy już dla: :orders. Wygeneruj harmonogram ponownie.",
+    "The year the week belongs to: 1 January 2027 is in week 53 of 2026. Leave it empty for the week closest to today.": "Rok, do którego należy tydzień: 1 stycznia 2027 wypada w 53. tygodniu 2026 roku. Puste pole oznacza tydzień najbliższy dzisiejszej dacie.",
+    "There is no week :week in :year.": "W :year roku nie ma tygodnia :week.",
+    "There is no week :week around today. Enter its year.": "W pobliżu dzisiejszej daty nie ma tygodnia :week. Podaj jego rok.",
+    "Checking material…": "Sprawdzanie materiału…",
+    "Material could not be checked.": "Nie udało się sprawdzić materiału.",
+    "This product has no materials in its bill of materials, so material is not checked.": "Ten produkt nie ma materiałów w zestawieniu materiałowym, więc materiał nie jest sprawdzany.",
+    "No material: :material is not in the stock list.": "Brak materiału: :material nie ma w kartotece materiałów.",
+    "Material for up to :qty :unit after planned orders; :material runs out first (:available :left_unit left).": "Po zaplanowanych zleceniach materiału wystarczy na maksymalnie :qty :unit; najpierw skończy się :material (zostało :available :left_unit).",
+    "planned orders ahead take :qty": "wcześniejsze zlecenia z planu zużyją :qty",
+    ":material: :missing :unit missing (needs :required, :available left after other orders)": ":material: brakuje :missing :unit (potrzeba :required, po innych zleceniach zostaje :available)"
 }

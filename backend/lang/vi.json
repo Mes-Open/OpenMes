@@ -7111,6 +7111,7 @@
     "The operation could not be moved.": "Không thể di chuyển thao tác.",
     "Steps running on a workstation of another line than their work order: :count.": "Số bước chạy trên máy trạm thuộc dây chuyền khác với lệnh sản xuất: :count.",
     "The workstation is not available for the whole window (shift or maintenance).": "Máy trạm không sẵn sàng trong toàn bộ khoảng thời gian này (ca làm việc hoặc bảo trì).",
+    "There is no longer enough material for :orders. Generate the schedule again.": "Không còn đủ vật liệu cho :orders. Hãy tạo lại lịch.",
     "Planned work, shifts, maintenance or changeover rules changed after this schedule was generated. Generate it again.": "Công việc đã lên kế hoạch, ca làm việc, bảo trì hoặc quy tắc chuyển đổi đã thay đổi sau khi tạo lịch này. Hãy tạo lại.",
     ":m min": ":m phút",
     ":material: :missing :unit missing (needs :required, :available in stock)": ":material: thiếu :missing :unit (cần :required, tồn kho :available)",

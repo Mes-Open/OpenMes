@@ -3074,6 +3074,14 @@
             "Operator": "deny",
             "no-role": "deny"
         },
+        "GET admin/work-orders/producible": {
+            "payload": true,
+            "guest": "login",
+            "Admin": "allow",
+            "Supervisor": "allow",
+            "Operator": "deny",
+            "no-role": "deny"
+        },
         "GET admin/work-orders/{work_order}": {
             "guest": "login",
             "Admin": "allow",
@@ -5397,6 +5405,14 @@
             "no-role": "deny"
         },
         "GET supervisor/work-orders/create": {
+            "guest": "login",
+            "Admin": "allow",
+            "Supervisor": "allow",
+            "Operator": "deny",
+            "no-role": "deny"
+        },
+        "GET supervisor/work-orders/producible": {
+            "payload": true,
             "guest": "login",
             "Admin": "allow",
             "Supervisor": "allow",
