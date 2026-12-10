@@ -139,14 +139,6 @@ export const SUPERVISOR_GROUPS = [
     },
 ];
 
-/**
- * Admin tabs whose pages the supervisor tree already covers with its own
- * `/supervisor` routes (dashboard, orders and change requests, customers and
- * priority rules, import, reports, the shift screens). A grant of one of these
- * adds no link: the supervisor already has the screen.
- */
-const NATIVE_TABS = ['dashboard', 'orders', 'order_data', 'import', 'reports', 'shift_monitor'];
-
 const TAB_ICONS = {
     alerts: 'bell',
     schedule: 'calendar-range',
@@ -166,30 +158,57 @@ const TAB_ICONS = {
     packaging: 'package',
 };
 
-/** Tab keys some entry of the tree already links to (`tab: '<key>'`). */
-function linkedTabs(nodes, found = new Set()) {
+/** Tab keys and addresses the tree already links to. */
+function linkedIn(nodes, found = { tabs: new Set(), hrefs: new Set() }) {
     for (const node of nodes ?? []) {
-        if (node.tab) found.add(node.tab);
-        if (node.children) linkedTabs(node.children, found);
+        if (node.tab) found.tabs.add(node.tab);
+        if (node.href) found.hrefs.add(node.href);
+        if (node.children) linkedIn(node.children, found);
     }
 
     return found;
 }
 
 /**
+ * The pages of a granted tab worth a link: not hidden by a module
+ * (`nav.hidden`), and not an admin page the supervisor already has under
+ * /supervisor. Shared screens are the same page mounted under both prefixes
+ * (ServesBothSections), so `/admin/issues` is the supervisor's own
+ * `/supervisor/issues`, `/admin/work-orders` their `/supervisor/work-orders`.
+ */
+function pagesToLink(tab, hrefs, hidden) {
+    const pages = Array.isArray(tab.prefixes) && tab.prefixes.length > 0 ? tab.prefixes : [tab.url];
+
+    return pages.filter((page) => page
+        && ! hidden.includes(page)
+        && ! hrefs.has(page)
+        && ! hrefs.has(page.replace(/^\/admin\//, '/supervisor/')));
+}
+
+/**
  * Append an "Admin panel" group listing every admin tab granted to this
  * supervisor in Settings → Access (#349). The grant already lets the pages
  * through (TabAccessMiddleware), but without a link the supervisor had to know
- * the address. Tabs the tree covers natively, or already links to, are left
- * out; with nothing left the tree is returned as it was.
+ * the address.
+ *
+ * A tab links to its first page the supervisor does not already reach: one
+ * whose pages all have a /supervisor twin (orders, customers, import, reports,
+ * the shift screens) adds nothing, and the quality tab opens on scrap reasons
+ * rather than repeating Issues. Tabs the tree already links to (`tab` keys)
+ * and pages a module hides are left out; with nothing left the tree is
+ * returned as it was.
  *
  * `tabLinks` is the server's `auth.user.accessibleTabLinks` — already limited
- * to the tabs the user holds and the modules that are on.
+ * to the tabs the user holds and the modules that are on. `links` are the
+ * tree's flat entries (the dashboard and shift screens live there).
  */
-export function withGrantedAdminTabs(groups, tabLinks) {
-    const linked = linkedTabs(groups);
+export function withGrantedAdminTabs(groups, tabLinks, { links = [], hidden = [] } = {}) {
+    const linked = linkedIn([...(links ?? []), ...(groups ?? [])]);
+    const hiddenList = Array.isArray(hidden) ? hidden : [];
     const extra = (Array.isArray(tabLinks) ? tabLinks : [])
-        .filter((tab) => tab?.url && ! NATIVE_TABS.includes(tab.key) && ! linked.has(tab.key));
+        .filter((tab) => tab?.key && ! linked.tabs.has(tab.key))
+        .map((tab) => ({ tab, pages: pagesToLink(tab, linked.hrefs, hiddenList) }))
+        .filter(({ pages }) => pages.length > 0);
 
     if (extra.length === 0) {
         return groups;
@@ -201,12 +220,12 @@ export function withGrantedAdminTabs(groups, tabLinks) {
             key: 'supervisor-admin-panel',
             label: 'Admin panel',
             lucide: 'shield-check',
-            href: extra[0].url,
-            match: extra.map((tab) => tab.url),
-            children: extra.map((tab) => ({
+            href: extra[0].pages[0],
+            match: extra.flatMap(({ pages }) => pages),
+            children: extra.map(({ tab, pages }) => ({
                 label: tab.label,
-                href: tab.url,
-                match: [tab.url],
+                href: pages[0],
+                match: pages,
                 tab: tab.key,
                 lucide: TAB_ICONS[tab.key] ?? 'layout-grid',
             })),

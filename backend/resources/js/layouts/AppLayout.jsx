@@ -319,7 +319,14 @@ function useNavTree() {
         if ((! isAdmin && isSupervisor) || (isAdmin && viewAs === 'supervisor')) {
             return {
                 links: withoutHidden(withGrantedTabs(withEnabledModules(SUPERVISOR_LINKS, enabledModules), allowedTabs), moduleNav?.hidden),
-                groups: withoutHidden(withGrantedAdminTabs(withGrantedTabs(withEnabledModules(mergeSupervisorItems(SUPERVISOR_GROUPS, supervisorModuleItems(moduleNav)), enabledModules), allowedTabs), tabLinks), moduleNav?.hidden),
+                groups: withoutHidden(withGrantedAdminTabs(
+                    withGrantedTabs(withEnabledModules(mergeSupervisorItems(SUPERVISOR_GROUPS, supervisorModuleItems(moduleNav)), enabledModules), allowedTabs),
+                    tabLinks,
+                    // Hidden pages are dropped before the group is built, so its
+                    // own address never points at one (withoutHidden only drops
+                    // the children).
+                    { links: withEnabledModules(SUPERVISOR_LINKS, enabledModules), hidden: moduleNav?.hidden },
+                ), moduleNav?.hidden),
                 // The supervisor tree is gated by the route group's role
                 // middleware, not the admin access matrix. Only its entries that
                 // carry a `tab` key (an admin page granted in Settings → Access)
