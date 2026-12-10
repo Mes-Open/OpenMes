@@ -525,6 +525,36 @@ class CalledOffOrderMaterialTest extends TestCase
         $this->assertEqualsWithDelta(5, (float) BatchStepLotConsumption::where('material_lot_id', $lot->id)->sole()->quantity_consumed, 0.0001);
     }
 
+    public function test_more_than_was_picked_is_charged_where_a_lot_is_now_after_it_left_both_stores(): void
+    {
+        $this->setting('lot_tracking_enabled', true);
+        $this->setting('block_negative_stock', true);
+        $lot = $this->lot('A', 4, '2027-01-01');
+        $first = $this->storeWithLot('WH1', $lot);
+        $this->allocations->recordConsumption($this->allocate(), 1);
+        $this->send('cancel');
+        WarehouseStock::where('warehouse_id', $first->id)->update(['quantity' => 0]);
+        $second = $this->storeWithLot('WH2', $lot->fresh());
+        $this->send('reopen');
+        $this->allocations->recordConsumption($this->allocation(), 4); // 1 at WH1, 3 at WH2
+
+        // What is left of the lot moves on to a third store.
+        $third = $this->storeWithLot('WH3', $lot->fresh());
+        WarehouseStock::where('warehouse_id', $third->id)->update(['quantity' => 4]);
+        $left = fn () => WarehouseStock::where('material_lot_id', $lot->id)->orderBy('warehouse_id')->pluck('quantity')->map(fn ($q) => (float) $q)->all();
+        $this->assertSame([0.0, 0.0, 4.0], $left());
+
+        $this->allocations->recordConsumption($this->allocation(), 5);
+        $this->assertSame([0.0, 0.0, 3.0], $left());
+
+        // A correction gives it back there first, and then to the others.
+        $this->allocations->recordConsumption($this->allocation(), 4);
+        $this->assertSame([0.0, 0.0, 4.0], $left());
+        $this->allocations->recordConsumption($this->allocation(), 0);
+        $this->assertSame([1.0, 3.0, 4.0], $left());
+        $this->assertEquals([['lot_id' => $lot->id, 'lot_number' => 'A', 'picked_qty' => 4.0]], $this->allocation()->pickedLots()->all());
+    }
+
     public function test_what_an_order_has_taken_from_each_lot_follows_what_each_was_charged(): void
     {
         $this->setting('lot_tracking_enabled', true);
