@@ -131,6 +131,10 @@ class HandleInertiaRequests extends Middleware
                 'error' => fn () => $request->session()->get('error'),
                 'warning' => fn () => $request->session()->get('warning'),
                 'info' => fn () => $request->session()->get('info'),
+                // The accounts a just-installed example company created, with
+                // their one-time passwords, shown to the administrator once.
+                // Flashed by the onboarding / Settings → Data controllers.
+                'demoAccounts' => fn () => $request->session()->get('demoAccounts'),
             ],
         ];
     }

@@ -463,6 +463,7 @@ class SettingsController extends Controller
 
             // Each dataset names its own seeders; the registry is the only
             // place a class name comes from, so the request cannot pick one.
+            \App\Support\DemoAccountCredentials::reset();
             foreach (\App\Support\DemoDatasetRegistry::seedersFor($dataset) as $seeder) {
                 Artisan::call('db:seed', ['--class' => $seeder, '--force' => true]);
             }
@@ -478,10 +479,12 @@ class SettingsController extends Controller
             ['value' => json_encode($dataset), 'updated_at' => now()],
         );
 
-        return redirect()->route('settings.system', ['tab' => 'data'])->with('success', __(
-            'Sample data loaded successfully: :company. Lines, work orders, operators and product types have been created.',
-            ['company' => \App\Support\DemoDatasetRegistry::labelFor($dataset)],
-        ));
+        return redirect()->route('settings.system', ['tab' => 'data'])
+            ->with('demoAccounts', \App\Support\DemoAccountCredentials::all())
+            ->with('success', __(
+                'Sample data loaded successfully: :company. Lines, work orders, operators and product types have been created.',
+                ['company' => \App\Support\DemoDatasetRegistry::labelFor($dataset)],
+            ));
     }
 
     /**

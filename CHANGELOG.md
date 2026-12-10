@@ -7,6 +7,20 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+### Security
+
+- **Example-company accounts now get random one-time passwords.** Loading an example
+  company (first-run screen or Settings → Data) used to create its Supervisor and Operator
+  accounts with fixed passwords.
+  - The seeders now generate a random password per account and flag each one to change its
+    password at first sign-in.
+  - The administrator is shown the created accounts and their one-time passwords once, on
+    the screen after the install.
+  - A migration resets the password of any account still using the old fixed one
+    (existing installations) and flags the account for a password reset.
+
+  Reported by Jakub Żukowski.
+
 ### Changed
 
 - **Step times take fractions of a minute.** A process step's estimated duration, setup
