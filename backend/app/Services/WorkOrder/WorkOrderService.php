@@ -384,8 +384,17 @@ class WorkOrderService
      */
     public function buildProcessSnapshot(?int $productTypeId, array $templateIds = []): ?array
     {
-        $templates = $this->resolveBomTemplates($productTypeId, $templateIds);
+        return $this->snapshotOf($this->resolveBomTemplates($productTypeId, $templateIds));
+    }
 
+    /**
+     * {@see buildProcessSnapshot()} of templates already resolved.
+     *
+     * @param  EloquentCollection<int, ProcessTemplate>  $templates
+     * @return array<string, mixed>|null
+     */
+    private function snapshotOf(EloquentCollection $templates): ?array
+    {
         if ($templates->isEmpty()) {
             return null;
         }
@@ -454,7 +463,8 @@ class WorkOrderService
             return ['process' => true, 'bom' => null];
         }
 
-        return ['process' => true, 'bom' => $this->buildProcessSnapshot($productTypeId, $templateIds)['bom'] ?? []];
+        // From the templates just checked, so a material deleted meanwhile is not read.
+        return ['process' => true, 'bom' => $this->snapshotOf($templates)['bom'] ?? []];
     }
 
     /** A material line whose material has been deleted. Its BOM items load. */

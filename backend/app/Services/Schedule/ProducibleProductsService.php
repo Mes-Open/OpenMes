@@ -5,6 +5,7 @@ namespace App\Services\Schedule;
 use App\Models\ProductType;
 use App\Services\Material\MaterialAllocationService;
 use App\Services\WorkOrder\WorkOrderService;
+use App\Support\ConsistentRead;
 
 /**
  * How much of each product there is material for. The same figures as the new
@@ -44,7 +45,8 @@ class ProducibleProductsService
 
         // Without a figure before the planned orders take theirs, a low one
         // after them looks wrong next to a full shelf.
-        $figures = $this->materials->producibleEach(array_filter($boms, is_array(...)), $this->planned->claims(), $decimals);
+        // What the plan claims and the stock it is taken from, read together.
+        $figures = ConsistentRead::run(fn () => $this->materials->producibleEach(array_filter($boms, is_array(...)), $this->planned->claims(), $decimals));
 
         return $products->map(function (ProductType $product) use ($boms, $figures) {
             $figure = $figures[$product->id] ?? ['quantity' => null, 'from_stock' => null, 'limited_by' => null, 'unchecked' => []];

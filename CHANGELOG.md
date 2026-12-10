@@ -457,6 +457,10 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Fixed
 
+- **A packing material used in tiny amounts is no longer dropped.** A BOM line counted per
+  carton or per pallet was frozen into an order rounded to six decimals, so a gram of tape
+  per carton of 10 000 became nothing: the order took none of it, and it never limited how
+  much could be made. It is now kept exactly.
 - **Step outputs follow the order's instructions.** A typed output value is checked against
   the type and options the order was released with, not the template as edited since, so
   an edited select no longer blocks orders already running.
