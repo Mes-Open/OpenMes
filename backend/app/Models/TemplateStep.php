@@ -2,6 +2,9 @@
 
 namespace App\Models;
 
+use App\Models\Concerns\KeepsRecordedExecution;
+use App\Models\Concerns\PropagatesTemplateChanges;
+use App\Models\Concerns\RecordsTemplateHistory;
 use App\Models\Concerns\SoftDeletesWithAudit;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
@@ -68,6 +71,9 @@ class TemplateStep extends Model
     }
 
     use HasFactory;
+    use KeepsRecordedExecution;
+    use PropagatesTemplateChanges;
+    use RecordsTemplateHistory;
     use SoftDeletesWithAudit;
 
     public $timestamps = false;
@@ -251,5 +257,45 @@ class TemplateStep extends Model
             $this->processSegment?->parameters ?? [],
             $this->parameters ?? [],
         );
+    }
+
+    protected function recordedExecutionScope(): array
+    {
+        return [
+            'checklist' => TemplateStepChecklistItem::query()->where('template_step_id', $this->id),
+            'outputs' => TemplateStepOutput::query()->where('template_step_id', $this->id),
+        ];
+    }
+
+    public function historySubject(): string
+    {
+        return 'template_step';
+    }
+
+    /** The fields whose changes go into the template's change history. */
+    public function historyFields(): array
+    {
+        return [
+            'name',
+            'instruction',
+            'workstation_id',
+            'workstation_type_id',
+            'process_segment_id',
+            'estimated_duration_minutes',
+            'setup_time_minutes',
+            'run_time_per_unit_minutes',
+            'required_operators',
+            'min_duration_minutes',
+            'requires_confirmation',
+            'quantity_entry',
+            'is_optional',
+            'kind',
+        ];
+    }
+
+    /** A step is its own step context: number and name as they are now. */
+    public function historyStep(): ?array
+    {
+        return ['number' => (int) $this->step_number, 'name' => (string) $this->name];
     }
 }
