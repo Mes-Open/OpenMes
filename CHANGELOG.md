@@ -277,7 +277,9 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
 - **Clearer Polish labels for the production flow setting.** In Settings → System →
   Production, the section is now "Przekazywanie sztuk między krokami" and its options
   "Całą partią" and "Na bieżąco". The old title used the same word as one of the options,
-  which made that option look like the default. English is unchanged.
+  which made that option look like the default. Messages and hints that name the setting
+  or its options (e.g. step corrections, the process template hint, the configuration
+  import) use the new wording too. English is unchanged.
 
 - **Process template edits reach orders that have not started, and only those.** An
   order now freezes each step's checklist items, typed outputs and work-instruction media
