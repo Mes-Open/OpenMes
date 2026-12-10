@@ -131,6 +131,8 @@ class StockDocumentService
                 ]);
             }
 
+            $this->lockLotNumbers($document);
+
             foreach ($document->lines as $line) {
                 $this->applyLine($document, $line, reverse: false, user: $user);
             }
@@ -305,6 +307,10 @@ class StockDocumentService
 
         try {
             if ($isMaterial && $line->material_lot_id !== null) {
+                // The material total first, then the lot's row: the order the shop floor
+                // and guardLotIssue() lock them in, so two postings cannot deadlock.
+                $this->warehouseStock->lockOrCreate([...$keys, 'material_lot_id' => null], $line->unit_of_measure);
+
                 $this->warehouseStock->adjust(
                     [...$keys, 'material_lot_id' => $line->material_lot_id],
                     $signed,
@@ -342,7 +348,6 @@ class StockDocumentService
             return;
         }
 
-        $this->lockLotNumber($document, $number);
         $lot = $this->lotNumbered($document, $number);
         $isIssue = $document->direction() < 0;
 
@@ -369,22 +374,36 @@ class StockDocumentService
     }
 
     /**
-     * Serialise the postings that resolve one lot number, until the transaction ends.
+     * Serialise the postings that resolve the same lot numbers, until the transaction
+     * ends.
      *
      * The unique index on (lot_number, tenant_id) cannot stop two concurrent receipts
      * of a new number from both creating it on an install without tenants: PostgreSQL
-     * treats NULL tenant ids as distinct. With this lock the second posting waits, then
-     * finds the first one's lot. Elsewhere (SQLite in tests) the index alone decides.
+     * treats NULL tenant ids as distinct. With these locks the second posting waits,
+     * then finds the first one's lot. All of a document's numbers are locked before
+     * any line moves, in sorted order, so two documents naming the same numbers in a
+     * different order cannot deadlock. Elsewhere (SQLite in tests) the index alone
+     * decides.
      */
-    private function lockLotNumber(StockDocument $document, string $number): void
+    private function lockLotNumbers(StockDocument $document): void
     {
-        if (DB::getDriverName() !== 'pgsql') {
+        if (DB::getDriverName() !== 'pgsql' || ! $document->isMaterialDocument()) {
             return;
         }
 
-        DB::select('SELECT pg_advisory_xact_lock(hashtext(?))', [
-            'material-lot-number:'.($document->tenant_id ?? 0).':'.$number,
-        ]);
+        $numbers = $document->lines
+            ->filter(fn ($line) => $line->material_lot_id === null)
+            ->map(fn ($line) => trim((string) $line->lot_number))
+            ->filter(fn (string $number) => $number !== '')
+            ->unique()
+            ->sort()
+            ->values();
+
+        foreach ($numbers as $number) {
+            DB::select('SELECT pg_advisory_xact_lock(hashtext(?))', [
+                'material-lot-number:'.($document->tenant_id ?? 0).':'.$number,
+            ]);
+        }
     }
 
     /** The lot with this number; numbers are unique per tenant, across materials. */
@@ -460,21 +479,16 @@ class StockDocumentService
             ->lockForUpdate()
             ->first();
 
-        // A lot no warehouse balance has ever named predates per-warehouse lot stock;
-        // only the warehouse the lot records can tell where it is.
-        if ($here === null && ! WarehouseStock::where('material_lot_id', $lot->id)->exists()) {
-            if ($lot->warehouse_id !== null && (int) $lot->warehouse_id !== (int) $document->warehouse_id) {
-                throw ValidationException::withMessages([
-                    'lines' => __('Lot :lot is stored in another warehouse.', ['lot' => $lot->lot_number]),
-                ]);
-            }
+        // What the lot holds here, plus whatever of it no warehouse balance accounts
+        // for. A lot from before per-warehouse lot stock has no balance row, or only
+        // the negative one its first issue left, and that remainder can only be where
+        // the lot itself says it is (or anywhere, when it says nowhere).
+        $located = (float) WarehouseStock::where('material_lot_id', $lot->id)->sum('quantity');
+        $unlocated = max(0.0, (float) $lot->quantity_available - $located);
+        $belongsHere = $lot->warehouse_id === null || (int) $lot->warehouse_id === (int) $document->warehouse_id;
+        $heldHere = (float) ($here?->quantity ?? 0) + ($belongsHere ? $unlocated : 0.0);
 
-            return;
-        }
-
-        $heldHere = (float) ($here?->quantity ?? 0);
-
-        if ($heldHere <= 0) {
+        if ($heldHere <= 0.00005) {
             throw ValidationException::withMessages([
                 'lines' => __('Lot :lot is stored in another warehouse.', ['lot' => $lot->lot_number]),
             ]);
@@ -484,7 +498,7 @@ class StockDocumentService
             throw ValidationException::withMessages([
                 'lines' => __('Lot :lot holds only :available at :warehouse.', [
                     'lot' => $lot->lot_number,
-                    'available' => $heldHere,
+                    'available' => round($heldHere, 4),
                     'warehouse' => $document->warehouse?->code ?? $document->warehouse_id,
                 ]),
             ]);
@@ -507,8 +521,9 @@ class StockDocumentService
 
         // A lot never holds more than was received into it. A lot registered ahead of
         // its goods (by hand, an inspection, a semi-finished order) already counts the
-        // receipt that fills it; a second delivery under the same number does not, and
-        // must raise it, as an ERP lot import does.
+        // receipt that fills it, so the receipt is not added on top; stock beyond that
+        // figure raises it, as an ERP lot import does. Without a record of which
+        // posting raised it, a cancellation leaves it where it is.
         if ($signed > 0 && (float) $lot->quantity_available > (float) $lot->quantity_received) {
             $lot->quantity_received = $lot->quantity_available;
         }

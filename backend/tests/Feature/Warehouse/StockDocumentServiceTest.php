@@ -844,8 +844,12 @@ class StockDocumentServiceTest extends TestCase
         ]);
 
         $this->service->post($this->issueOf($material, 'OLD-1', 2, $warehouse));
+        // The first issue leaves a negative lot row behind; the rest of the lot is
+        // still unaccounted for by any warehouse, and still issuable here.
+        $this->service->post($this->issueOf($material, 'OLD-1', 3, $warehouse));
 
-        $this->assertEquals(3, (float) $lot->fresh()->quantity_available);
+        $this->assertEquals(0, (float) $lot->fresh()->quantity_available);
+        $this->assertSame(MaterialLot::STATUS_CONSUMED, $lot->fresh()->status);
     }
 
     public function test_a_failed_lot_creation_says_so(): void
@@ -875,10 +879,16 @@ class StockDocumentServiceTest extends TestCase
 
         $errors = $this->validateForm([
             'type' => StockDocument::TYPE_MATERIAL_RECEIPT,
-            'lines' => [['material_id' => $material->id, 'lot_number' => ['A', 'B'], 'quantity' => 1], 'not-a-line'],
+            'lines' => [
+                ['material_id' => $material->id, 'lot_number' => ['A', 'B'], 'quantity' => 1],
+                'not-a-line',
+                ['material_id' => [$material->id], 'material_lot_id' => [1], 'quantity' => 1],
+            ],
         ]);
 
         $this->assertArrayHasKey('lines.0.lot_number', $errors);
         $this->assertArrayHasKey('lines.1.quantity', $errors);
+        $this->assertArrayHasKey('lines.2.material_id', $errors);
+        $this->assertArrayHasKey('lines.2.material_lot_id', $errors);
     }
 }

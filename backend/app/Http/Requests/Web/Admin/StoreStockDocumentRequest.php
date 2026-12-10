@@ -65,7 +65,7 @@ class StoreStockDocumentRequest extends FormRequest
             $lines = (array) $this->input('lines', []);
 
             // One query for every lot referenced by the payload: lot id => material id.
-            $lotOwners = MaterialLot::whereIn('id', array_filter(array_column($lines, 'material_lot_id')))
+            $lotOwners = MaterialLot::whereIn('id', self::idsIn($lines, 'material_lot_id'))
                 ->pluck('material_id', 'id');
             // And for lots typed by number: lot number => material id.
             $numberOwners = MaterialLot::whereIn('lot_number', array_filter(array_map(
@@ -75,7 +75,7 @@ class StoreStockDocumentRequest extends FormRequest
             // Typed numbers mean lots only for lot-tracked materials in a plant that
             // tracks lots; anywhere else the number is a note and is not checked.
             $lotTracked = app(LotPickingService::class)->isLotTrackingEnabled()
-                ? Material::whereIn('id', array_filter(array_column($lines, 'material_id')))
+                ? Material::whereIn('id', self::idsIn($lines, 'material_id'))
                     ->where('tracking_type', 'batch')
                     ->pluck('id')
                     ->flip()
@@ -110,7 +110,7 @@ class StoreStockDocumentRequest extends FormRequest
                     );
                 }
 
-                $lotId = $line['material_lot_id'] ?? null;
+                $lotId = is_scalar($line['material_lot_id'] ?? null) ? $line['material_lot_id'] : null;
 
                 if (! $expectsMaterial && ! empty($lotId)) {
                     $validator->errors()->add(
@@ -130,7 +130,7 @@ class StoreStockDocumentRequest extends FormRequest
                 }
 
                 $number = self::lotNumberOf($line);
-                $materialId = (int) ($line['material_id'] ?? 0);
+                $materialId = is_scalar($line['material_id'] ?? null) ? (int) $line['material_id'] : 0;
 
                 if (! $expectsMaterial || ! empty($lotId) || $number === '' || ! isset($lotTracked[$materialId])) {
                     continue;
@@ -155,6 +155,21 @@ class StoreStockDocumentRequest extends FormRequest
                 }
             }
         });
+    }
+
+    /**
+     * The ids a column of the lines names. Values that are not scalars are the
+     * `integer` rule's to report; passed on, they would fail the query with a 500.
+     *
+     * @param  array<int|string, mixed>  $lines
+     * @return array<int, int|string>
+     */
+    private static function idsIn(array $lines, string $column): array
+    {
+        return array_values(array_filter(
+            array_column(array_filter($lines, 'is_array'), $column),
+            fn ($id) => is_scalar($id) && $id !== '' && $id !== false,
+        ));
     }
 
     /**
