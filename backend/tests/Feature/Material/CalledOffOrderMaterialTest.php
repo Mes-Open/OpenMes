@@ -555,6 +555,33 @@ class CalledOffOrderMaterialTest extends TestCase
         $this->assertEquals([['lot_id' => $lot->id, 'lot_number' => 'A', 'picked_qty' => 4.0]], $this->allocation()->pickedLots()->all());
     }
 
+    public function test_calling_off_books_every_location_before_it_moves_any_material(): void
+    {
+        $this->setting('lot_tracking_enabled', true);
+        $this->storeWithLot('WH1', $this->lot('A', 4, '2027-01-01'));
+        $this->storeWithLot('WH2', $this->lot('B', 4, '2027-06-01'));
+        $this->allocate();
+        $second = $this->secondBatch();
+        // Each batch has made two pieces, which nobody booked.
+        $this->step->update(['passed_qty' => 2]);
+        $second->steps()->update(['passed_qty' => 2]);
+
+        $writes = [];
+        DB::listen(function ($query) use (&$writes) {
+            if (preg_match('/^(update|insert into) "(warehouse_stocks|materials)"/', $query->sql, $match)) {
+                $writes[] = $match[2];
+            }
+        });
+        $this->send('cancel');
+
+        // A booking locks a balance before its material, so a call-off may not
+        // wait for a balance while it holds the material.
+        $firstMaterial = array_search('materials', $writes, true);
+        $this->assertNotFalse($firstMaterial);
+        $this->assertNotContains('warehouse_stocks', array_slice($writes, $firstMaterial));
+        $this->assertSame([2.0, 2.0], WarehouseStock::whereNotNull('material_lot_id')->orderBy('warehouse_id')->pluck('quantity')->map(fn ($q) => (float) $q)->all());
+    }
+
     public function test_what_an_order_has_taken_from_each_lot_follows_what_each_was_charged(): void
     {
         $this->setting('lot_tracking_enabled', true);
