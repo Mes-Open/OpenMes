@@ -110,7 +110,8 @@ class BomItem extends Model
     /** The line's quantity expressed per finished unit - what planning, allocation and backflush work with. */
     public function perUnitQuantity(): float
     {
-        return round((float) $this->quantity_per_unit / $this->basisDivisor(), 6);
+        // Not rounded: a gram per carton of 10 000 is less than a millionth.
+        return (float) $this->quantity_per_unit / $this->basisDivisor();
     }
 
     /**

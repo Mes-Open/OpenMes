@@ -1,13 +1,13 @@
 import { Head, usePage } from '@inertiajs/react';
 import AppDataTable from '../../../components/AppDataTable';
 import AppLayout from '../../../layouts/AppLayout';
-import { __ } from '../../../lib/i18n';
+import { __, formatNumber } from '../../../lib/i18n';
 
 const bomColumns = [
     { id: 'material_name', accessorKey: 'material_name', header: 'Material', cell: ({ row }) => <span className="font-medium">{row.original.material_name}</span> },
     { id: 'material_code', accessorKey: 'material_code', header: 'Code', cell: ({ row }) => <span className="font-mono text-om-muted">{row.original.material_code}</span> },
     { id: 'material_type', accessorKey: 'material_type', header: 'Type', cell: ({ row }) => <span className="text-om-muted">{row.original.material_type?.replace(/_/g, ' ')}</span> },
-    { id: 'quantity_per_unit', accessorKey: 'quantity_per_unit', header: 'Qty/Unit', meta: { align: 'right' }, cell: ({ row }) => <span className="font-mono">{row.original.quantity_per_unit}</span> },
+    { id: 'quantity_per_unit', accessorKey: 'quantity_per_unit', header: 'Qty/Unit', meta: { align: 'right' }, cell: ({ row }) => <span className="font-mono">{formatNumber(row.original.quantity_per_unit, { maximumFractionDigits: 8 })}</span> },
     {
         id: 'total_qty', accessorKey: 'total_qty', header: 'Total', meta: { align: 'right' },
         cell: ({ row }) => (

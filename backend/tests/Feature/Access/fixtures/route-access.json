@@ -2731,6 +2731,13 @@
             "Operator": "deny",
             "no-role": "deny"
         },
+        "GET admin/schedule/producible": {
+            "guest": "login",
+            "Admin": "allow",
+            "Supervisor": "deny",
+            "Operator": "deny",
+            "no-role": "deny"
+        },
         "GET admin/schedule/simulations/{simulation}/status": {
             "guest": "login",
             "Admin": "allow",
@@ -3061,6 +3068,14 @@
             "no-role": "deny"
         },
         "GET admin/work-orders/create": {
+            "guest": "login",
+            "Admin": "allow",
+            "Supervisor": "allow",
+            "Operator": "deny",
+            "no-role": "deny"
+        },
+        "GET admin/work-orders/producible": {
+            "payload": true,
             "guest": "login",
             "Admin": "allow",
             "Supervisor": "allow",
@@ -5390,6 +5405,14 @@
             "no-role": "deny"
         },
         "GET supervisor/work-orders/create": {
+            "guest": "login",
+            "Admin": "allow",
+            "Supervisor": "allow",
+            "Operator": "deny",
+            "no-role": "deny"
+        },
+        "GET supervisor/work-orders/producible": {
+            "payload": true,
             "guest": "login",
             "Admin": "allow",
             "Supervisor": "allow",

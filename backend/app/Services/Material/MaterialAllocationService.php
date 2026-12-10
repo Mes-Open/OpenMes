@@ -11,6 +11,7 @@ use App\Models\MaterialAllocation;
 use App\Models\StockMovement;
 use App\Models\User;
 use App\Models\WorkOrder;
+use App\Support\ConsistentRead;
 use App\Support\StockMovementReason;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
@@ -87,9 +88,10 @@ class MaterialAllocationService
      * so the planner and the order screen can flag a shortage rather than
      * letting it surface when an operator tries to start.
      *
-     * A subassembly is a BOM line like any other here: the snapshot is read as
-     * written, so "not enough pleat packs" is reported as such rather than
-     * being resolved into the media it would be made from.
+     * A subassembly kept as a material is a BOM line like any other here: the
+     * snapshot is read as written, so "not enough pleat packs" is reported as
+     * such rather than being resolved into the media it would be made from. A
+     * line for another product that is not kept as a material is left out.
      */
     public function previewForWorkOrder(WorkOrder $workOrder): array
     {
@@ -111,92 +113,272 @@ class MaterialAllocationService
      * order consumes the stock it needs before the next is measured — the
      * question a scheduler asks ("can all of these run, in this order?"). An
      * order that is short consumes nothing: it will not run, so it does not
-     * take stock from the orders behind it.
+     * take stock from the orders behind it. Unless it is in progress: that one
+     * runs, so it keeps what there is of everything it still needs.
+     *
+     * `$claimed` is stock spoken for before the first of these orders, as
+     * returned by {@see claimsOf()}. It is left out of what is available.
      *
      * @param  Collection<int, WorkOrder>  $workOrders
+     * @param  array<int, float>  $claimed  material id => quantity
      * @return array<int, list<array<string, mixed>>> short lines keyed by work
      *                                                order id; covered orders are absent
      */
-    public function shortagesForWorkOrders(Collection $workOrders, bool $netted = false): array
+    public function shortagesForWorkOrders(Collection $workOrders, bool $netted = false, array $claimed = []): array
     {
-        $consumed = []; // material id => quantity taken by earlier covered orders (netted mode)
-        $workOrders = $workOrders->reject(fn ($order) => in_array($order->status, ['DONE', 'CANCELLED', 'REJECTED'], true));
-        $boms = [];
-        $ids = [];
-        $codes = [];
+        return $this->measure($workOrders, $netted, $claimed)['short'];
+    }
 
-        foreach ($workOrders as $workOrder) {
-            $bom = $workOrder->process_snapshot['bom'] ?? [];
-            if (empty($bom)) {
+    /**
+     * What these orders, taken in the given sequence, still have to take from
+     * stock. Read together with the shortages it was worked out from, so the
+     * two can never disagree.
+     *
+     * @param  Collection<int, WorkOrder>  $workOrders  in the order they take stock
+     * @return array{short: array<int, list<array<string, mixed>>>, claimed: array<int, float>}
+     */
+    public function claimsOf(Collection $workOrders): array
+    {
+        return $this->measure($workOrders, true);
+    }
+
+    /**
+     * How much of a product this BOM can be made from the stock left after
+     * `$claimed`, and which component runs out first. Null when no line of the
+     * BOM uses anything, so nothing limits the quantity.
+     *
+     * @param  array<int, array<string, mixed>>  $bom
+     * @param  array<int, float>  $claimed  material id => quantity
+     * @return array{quantity: float, limited_by: array<string, mixed>}|null
+     */
+    public function producible(array $bom, array $claimed = [], int $decimals = 2): ?array
+    {
+        $result = $this->producibleEach([$bom], $claimed, [$decimals])[0];
+
+        return $result['quantity'] === null ? null : ['quantity' => $result['quantity'], 'limited_by' => $result['limited_by']];
+    }
+
+    /**
+     * {@see producible()} of many BOMs, each on its own: they can share
+     * materials, so the quantities don't add up. `from_stock` is the quantity
+     * without `$claimed`, from the same stock. `unchecked` are the lines for
+     * another product, which limit nothing: its name, or null when that product
+     * has been deleted.
+     *
+     * @param  array<int, array<int, array<string, mixed>>>  $boms
+     * @param  array<int, float>  $claimed  material id => quantity
+     * @param  array<int, int>  $decimals  by the key of the BOM
+     * @return array<int, array{quantity: float|null, from_stock: float|null, limited_by: array<string, mixed>|null, unchecked: list<string|null>}> by the key of the BOM
+     */
+    public function producibleEach(array $boms, array $claimed = [], array $decimals = []): array
+    {
+        [$byId, $byCode] = $this->materialsOf($boms);
+        $stock = $this->stockOf($byId, $byCode);
+        $result = [];
+        foreach ($boms as $key => $bom) {
+            $components = $this->components($bom, $byId, $byCode);
+            $limit = $this->limitOf($components, $stock, $claimed, $decimals[$key] ?? 2);
+            $unchecked = array_filter($bom, fn (array $item) => $this->isForAnotherProduct($item)
+                && $this->materialOf($item, $byId, $byCode) === null);
+            $result[$key] = [
+                'quantity' => $limit['quantity'] ?? null,
+                'from_stock' => $this->limitOf($components, $stock, [], $decimals[$key] ?? 2)['quantity'] ?? null,
+                'limited_by' => $limit['limited_by'] ?? null,
+                'unchecked' => array_values(array_map(fn (array $item) => $item['material_name'] ?? $item['material_code'] ?? null, $unchecked)),
+            ];
+        }
+
+        return $result;
+    }
+
+    /**
+     * @param  list<array{material: Material|null, material_id: int|null, item: array<string, mixed>, lines: list<array<string, mixed>>}>  $components
+     * @param  array<int, array{available: float, on_hand: float, reserved: float}>  $stock
+     * @param  array<int, float>  $claimed
+     * @return array{quantity: float, limited_by: array<string, mixed>}|null
+     */
+    private function limitOf(array $components, array $stock, array $claimed, int $decimals): ?array
+    {
+        $scale = 10 ** $decimals;
+        $lowest = null;
+
+        foreach ($components as $component) {
+            ['material' => $material, 'material_id' => $materialId, 'item' => $item] = $component;
+            $perUnit = 0.0;
+            foreach ($component['lines'] as $line) {
+                $perUnit += ($line['quantity_per_unit'] ?? 0) * (1 + ($line['scrap_percentage'] ?? 0) / 100);
+            }
+            if ($perUnit <= 0) {
                 continue;
             }
 
-            $boms[$workOrder->id] = $bom;
+            $available = $material ? max(0, $stock[$materialId]['available'] - ($claimed[$materialId] ?? 0)) : 0.0;
+            $possible = $available / $perUnit;
+            $steps = $this->largestCovered($component, $available, $perUnit, $scale);
 
-            foreach ($bom as $bomItem) {
-                if (! empty($bomItem['material_id'])) {
-                    $ids[] = $bomItem['material_id'];
-                } elseif (! empty($bomItem['material_code'])) {
-                    $codes[] = $bomItem['material_code'];
-                }
+            // Whole pieces hide which one runs out first, so a tie goes to the
+            // component with less to spare.
+            if ($lowest === null || [$steps, $possible] < [$lowest['steps'], $lowest['possible']]) {
+                $lowest = [
+                    'steps' => $steps,
+                    'possible' => $possible,
+                    'limited_by' => [
+                        'material_code' => $item['material_code'] ?? $material?->code,
+                        'material_name' => $item['material_name'] ?? $material?->name,
+                        'unit_of_measure' => $item['unit_of_measure'] ?? $material?->unit_of_measure,
+                        'available_qty' => round($available, 4),
+                        // As fine as it is measured: 10 g per carton of 500 is 0.00002 kg.
+                        'per_unit_qty' => round($perUnit, 8),
+                        'material_exists' => $material !== null,
+                    ],
+                ];
             }
         }
 
-        if ($boms === []) {
-            return [];
+        return $lowest === null ? null : [
+            'quantity' => $lowest['steps'] / $scale,
+            'limited_by' => $lowest['limited_by'],
+        ];
+    }
+
+    /**
+     * The most steps of 1 / `$scale` an order can ask for and still have this
+     * component covered, checked exactly as the order check does it: each BOM
+     * line rounded on its own, the stock compared to four decimals. Rounding
+     * moves that away from what the stock divided by `$perUnit` gives by a
+     * little, so the answer is looked for around it.
+     *
+     * @param  array{lines: list<array<string, mixed>>}  $component
+     */
+    private function largestCovered(array $component, float $available, float $perUnit, int $scale): int
+    {
+        $covers = fn (int $steps) => round($available - $this->requiredOf($component, $steps / $scale), 4) >= 0;
+        // Each line, and the comparison, is off by at most half a last decimal.
+        $slack = (count($component['lines']) + 1) * 0.0001 / $perUnit;
+        $low = max(0, (int) floor(($available / $perUnit - $slack) * $scale) - 1);
+        $high = (int) ceil(($available / $perUnit + $slack) * $scale) + 1;
+        if (! $covers($low)) {
+            $low = 0;
+        }
+        // The largest covered number of steps lies in [low, high).
+        while ($high - $low > 1) {
+            $middle = intdiv($low + $high, 2);
+            $covers($middle) ? $low = $middle : $high = $middle;
         }
 
-        $byId = $ids !== []
-            ? Material::whereIn('id', array_unique($ids))->get()->keyBy('id')
-            : collect();
-        $byCode = $codes !== []
-            ? Material::whereIn('code', array_unique($codes))->get()->keyBy('code')
-            : collect();
+        return $low;
+    }
 
-        $covered = MaterialAllocation::whereIn('work_order_id', $workOrders->pluck('id'))
+    /**
+     * @param  Collection<int, WorkOrder>  $workOrders
+     * @param  array<int, float>  $consumed  material id => quantity already spoken for
+     * @return array{short: array<int, list<array<string, mixed>>>, claimed: array<int, float>}
+     */
+    private function measure(Collection $workOrders, bool $netted, array $consumed = []): array
+    {
+        // Stock and what the orders have taken of it, as they were at one moment.
+        return ConsistentRead::run(fn () => $this->measureNow($workOrders, $netted, $consumed));
+    }
+
+    /**
+     * @param  Collection<int, WorkOrder>  $workOrders
+     * @param  array<int, float>  $consumed
+     * @return array{short: array<int, list<array<string, mixed>>>, claimed: array<int, float>}
+     */
+    private function measureNow(Collection $workOrders, bool $netted, array $consumed): array
+    {
+        $workOrders = $workOrders->reject(fn ($order) => in_array($order->status, ['DONE', 'CANCELLED', 'REJECTED'], true));
+
+        // A plan can hold thousands of orders, and those of one product mostly
+        // share their BOM. So each different BOM, and each material's stock, is
+        // read once and not for every order.
+        $boms = [];
+        $bomOf = [];
+        foreach ($workOrders as $workOrder) {
+            $snapshot = $workOrder->getAttributes()['process_snapshot'] ?? '';
+            $bomOf[$workOrder->id] = $snapshot;
+            $boms[$snapshot] ??= $workOrder->process_snapshot['bom'] ?? [];
+        }
+        $boms = array_filter($boms);
+
+        if ($boms === []) {
+            return ['short' => [], 'claimed' => $consumed];
+        }
+
+        [$byId, $byCode] = $this->materialsOf($boms);
+        $components = array_map(fn (array $bom) => $this->components($bom, $byId, $byCode), $boms);
+
+        $stock = $this->stockOf($byId, $byCode);
+
+        // What each batch of an order has already taken off stock, per material.
+        $byBatch = [];
+        MaterialAllocation::whereIntegerInRaw('work_order_id', $workOrders->pluck('id'))
             ->where('status', '!=', MaterialAllocation::STATUS_RETURNED)
             ->whereHas('batch', fn ($query) => $query->where('status', '!=', 'CANCELLED'))
-            ->get()->groupBy('work_order_id')->map(fn ($rows) => $rows->groupBy('material_id')
-            ->map(fn ($items) => $items->sum(fn ($item) => max(0, (float) $item->allocated_qty - (float) $item->returned_qty))));
+            ->groupBy('work_order_id', 'batch_id', 'material_id')
+            // What operators returned has already come off allocated_qty. A
+            // finished batch gave back what it did not use or scrap, so only
+            // that counts for it. Using more than it took came off no stock.
+            ->selectRaw(
+                'work_order_id, batch_id, material_id, sum(case when status = ? and coalesce(consumed_qty, 0) + coalesce(scrap_qty, 0) < allocated_qty then coalesce(consumed_qty, 0) + coalesce(scrap_qty, 0) else allocated_qty end) as covered_qty',
+                [MaterialAllocation::STATUS_CONSUMED],
+            )
+            ->toBase()
+            ->get()
+            ->each(function ($row) use (&$byBatch) {
+                $byBatch[$row->work_order_id][$row->material_id][$row->batch_id] = (float) $row->covered_qty;
+            });
+
+        // What packing on a pallet has booked (backflush) is off stock already.
+        // In a batch it replaces taking material to the batch, so there the
+        // larger of the two counts; across batches they add up. It stays
+        // booked when the pallet is deleted. A cancelled batch is made again,
+        // with material of its own.
+        DB::table('stock_movements')
+            ->join('pallets', 'pallets.id', '=', 'stock_movements.source_id')
+            ->leftJoin('batches', 'batches.id', '=', 'pallets.batch_id')
+            ->where(fn ($query) => $query->whereNull('batches.id')->orWhere('batches.status', '!=', 'CANCELLED'))
+            ->where('stock_movements.source_type', StockMovement::SOURCE_PALLET)
+            ->where('stock_movements.movement_type', StockMovement::TYPE_CONSUME)
+            ->whereIntegerInRaw('pallets.work_order_id', $workOrders->pluck('id'))
+            ->groupBy('pallets.work_order_id', 'batches.id', 'stock_movements.material_id')
+            ->selectRaw('pallets.work_order_id, batches.id as batch_id, stock_movements.material_id, -sum(stock_movements.quantity) as booked_qty')
+            ->get()
+            ->each(function ($row) use (&$byBatch) {
+                // A pallet without a batch shares none with an allocation.
+                $taken = &$byBatch[$row->work_order_id][$row->material_id][$row->batch_id ?? 'pallets'];
+                $taken = max($taken ?? 0, (float) $row->booked_qty);
+            });
+
+        $covered = [];
+        foreach ($byBatch as $orderId => $materials) {
+            foreach ($materials as $materialId => $batches) {
+                $covered[$orderId][$materialId] = array_sum($batches);
+            }
+        }
         $out = [];
 
         foreach ($workOrders as $workOrder) {
-            $bom = $boms[$workOrder->id] ?? null;
-            if (! $bom) {
-                continue;
-            }
-
             $short = [];
             $takes = [];
-            $remainingCovered = ($covered->get($workOrder->id) ?? collect())->all();
+            // Read before the loop: an attribute is slow next to what is done there.
+            $orderId = $workOrder->id;
+            $plannedQty = (float) $workOrder->planned_qty;
+            $orderCovered = $covered[$orderId] ?? [];
 
-            $requirements = [];
-            foreach ($bom as $bomItem) {
-                $material = ! empty($bomItem['material_id'])
-                    ? $byId->get($bomItem['material_id'])
-                    : null;
-                if (! $material && ! empty($bomItem['material_code'])) {
-                    $material = $byCode->get($bomItem['material_code']);
-                }
-
-                $key = $material ? 'id:'.$material->id : 'missing:'.($bomItem['material_id'] ?? $bomItem['material_code'] ?? json_encode($bomItem));
-                $requirements[$key] ??= ['material' => $material, 'item' => $bomItem, 'quantity' => 0.0];
-                $requirements[$key]['quantity'] += $this->calculateRequiredQty($bomItem, (float) $workOrder->planned_qty);
-            }
-
-            foreach ($requirements as $requirement) {
-                $material = $requirement['material'];
-                $bomItem = $requirement['item'];
-                $required = max(0, $requirement['quantity'] - ($remainingCovered[$material?->id] ?? 0));
+            foreach ($components[$bomOf[$orderId]] ?? [] as $component) {
+                ['material' => $material, 'material_id' => $materialId, 'item' => $bomItem] = $component;
+                $required = max(0, $this->requiredOf($component, $plannedQty) - ($orderCovered[$materialId] ?? 0));
                 if ($required <= 0) {
                     continue;
                 }
-                // Keep the signed accounting balance; operators need usable stock.
-                $available = max(0, (float) ($material?->available_quantity ?? 0) - ($material ? ($consumed[$material->id] ?? 0) : 0));
+                $available = $material ? max(0, $stock[$materialId]['available'] - ($consumed[$materialId] ?? 0)) : 0.0;
 
-                if ($material && $available >= $required) {
-                    $takes[$material->id] = ($takes[$material->id] ?? 0) + $required;
-
+                if ($material) {
+                    $takes[$materialId] = min($available, $required);
+                }
+                // To four decimals, as quantities are stored: 1.2 - 1 covers 0.2.
+                if ($material && round($available - $required, 4) >= 0) {
                     continue;
                 }
 
@@ -212,21 +394,129 @@ class MaterialAllocationService
                     // taken, so a full store can still read as zero available.
                     // Carry both halves: without them the shortage looks like the
                     // system losing stock rather than stock being spoken for.
-                    'on_hand_qty' => $material?->on_hand_quantity ?? 0.0,
-                    'reserved_qty' => round((float) ($material?->reserved_quantity ?? 0), 4),
+                    'on_hand_qty' => $stock[$materialId]['on_hand'] ?? 0.0,
+                    'reserved_qty' => $stock[$materialId]['reserved'] ?? 0.0,
+                    // Spoken for by orders ahead of this one. It is still on the
+                    // shelf, so it is in none of the figures above.
+                    'claimed_qty' => round($consumed[$materialId] ?? 0, 4),
                 ];
             }
 
             if ($short !== []) {
-                $out[$workOrder->id] = $short;
-            } elseif ($netted) {
+                $out[$orderId] = $short;
+            }
+            if ($netted && ($short === [] || $workOrder->isUnderway())) {
                 foreach ($takes as $materialId => $qty) {
                     $consumed[$materialId] = ($consumed[$materialId] ?? 0) + $qty;
                 }
             }
         }
 
-        return $out;
+        return ['short' => $out, 'claimed' => $consumed];
+    }
+
+    /**
+     * Every material the BOMs name, in one pass.
+     *
+     * @param  array<array-key, array<int, array<string, mixed>>>  $boms
+     * @return array{0: Collection<int, Material>, 1: Collection<string, Material>} by id, by code
+     */
+    private function materialsOf(array $boms): array
+    {
+        $ids = [];
+        $codes = [];
+        foreach ($boms as $bom) {
+            foreach ($bom as $item) {
+                if (! empty($item['material_id'])) {
+                    $ids[$item['material_id']] = true;
+                } elseif (! empty($item['material_code'])) {
+                    $codes[$item['material_code']] = true;
+                }
+            }
+        }
+
+        return [
+            $ids !== [] ? Material::whereIn('id', array_keys($ids))->get()->keyBy('id') : collect(),
+            $codes !== [] ? Material::whereIn('code', array_map(strval(...), array_keys($codes)))->get()->keyBy('code') : collect(),
+        ];
+    }
+
+    /**
+     * Each material's stock, read once: its decimal casts are slow next to
+     * what is done with them.
+     *
+     * @param  Collection<array-key, Material>  ...$materials
+     * @return array<int, array{available: float, on_hand: float, reserved: float}> by material id
+     */
+    private function stockOf(Collection ...$materials): array
+    {
+        $stock = [];
+        foreach ($materials as $group) {
+            foreach ($group as $material) {
+                $stock[$material->id] ??= [
+                    'available' => (float) $material->available_quantity,
+                    'on_hand' => $material->on_hand_quantity,
+                    'reserved' => round((float) $material->reserved_quantity, 4),
+                ];
+            }
+        }
+
+        return $stock;
+    }
+
+    /**
+     * The BOM's lines per material: the same component can be on several lines,
+     * and they share its stock. A line for another product is left out, unless
+     * it names a material by its code: starting a batch takes that one.
+     *
+     * @param  array<int, array<string, mixed>>  $bom
+     * @param  Collection<int, Material>  $byId
+     * @param  Collection<string, Material>  $byCode
+     * @return list<array{material: Material|null, material_id: int|null, item: array<string, mixed>, lines: list<array<string, mixed>>}>
+     */
+    private function components(array $bom, Collection $byId, Collection $byCode): array
+    {
+        $components = [];
+        foreach ($bom as $bomItem) {
+            $material = $this->materialOf($bomItem, $byId, $byCode);
+            if (! $material && $this->isForAnotherProduct($bomItem)) {
+                continue;
+            }
+
+            $key = $material ? 'id:'.$material->id : 'missing:'.($bomItem['material_id'] ?? $bomItem['material_code'] ?? json_encode($bomItem));
+            $components[$key] ??= ['material' => $material, 'material_id' => $material?->id, 'item' => $bomItem, 'lines' => []];
+            $components[$key]['lines'][] = $bomItem;
+        }
+
+        return array_values($components);
+    }
+
+    /**
+     * The material a BOM line takes: the one it names by id, or else by code.
+     *
+     * @param  array<string, mixed>  $bomItem
+     * @param  Collection<int, Material>  $byId
+     * @param  Collection<string, Material>  $byCode
+     */
+    private function materialOf(array $bomItem, Collection $byId, Collection $byCode): ?Material
+    {
+        $material = ! empty($bomItem['material_id']) ? $byId->get($bomItem['material_id']) : null;
+        if (! $material && ! empty($bomItem['material_code'])) {
+            $material = $byCode->get($bomItem['material_code']);
+        }
+
+        return $material;
+    }
+
+    /** @param  array{lines: list<array<string, mixed>>}  $component */
+    private function requiredOf(array $component, float $quantity): float
+    {
+        $required = 0.0;
+        foreach ($component['lines'] as $bomItem) {
+            $required += $this->calculateRequiredQty($bomItem, $quantity);
+        }
+
+        return $required;
     }
 
     /**
@@ -264,6 +554,10 @@ class MaterialAllocationService
             }
             if (! $material && ! empty($bomItem['material_code'])) {
                 $material = $materialsByCode->get($bomItem['material_code']);
+            }
+            // As in components().
+            if (! $material && $this->isForAnotherProduct($bomItem)) {
+                continue;
             }
             $requiredQty = $this->calculateRequiredQty($bomItem, $quantity);
             $available = $material?->available_quantity ?? 0;
@@ -774,6 +1068,11 @@ class MaterialAllocationService
         }
         $material->decrement('reserved_quantity', $qty);
         \App\Sync\CollectionBroadcaster::flush($material); // decrement bypasses model events
+    }
+
+    private function isForAnotherProduct(array $bomItem): bool
+    {
+        return ($bomItem['component_kind'] ?? 'material') === 'product_type';
     }
 
     private function isStartItem(array $bomItem): bool

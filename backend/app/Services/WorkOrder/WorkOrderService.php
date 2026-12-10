@@ -10,6 +10,7 @@ use App\Models\WorkOrder;
 use App\Support\ProductionFlow;
 use App\Support\ProductionRules;
 use Carbon\Carbon;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection as EloquentCollection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
@@ -383,8 +384,17 @@ class WorkOrderService
      */
     public function buildProcessSnapshot(?int $productTypeId, array $templateIds = []): ?array
     {
-        $templates = $this->resolveBomTemplates($productTypeId, $templateIds);
+        return $this->snapshotOf($this->resolveBomTemplates($productTypeId, $templateIds));
+    }
 
+    /**
+     * {@see buildProcessSnapshot()} of templates already resolved.
+     *
+     * @param  EloquentCollection<int, ProcessTemplate>  $templates
+     * @return array<string, mixed>|null
+     */
+    private function snapshotOf(EloquentCollection $templates): ?array
+    {
         if ($templates->isEmpty()) {
             return null;
         }
@@ -410,6 +420,63 @@ class WorkOrderService
         ])->values()->all();
 
         return $snapshot;
+    }
+
+    /**
+     * The BOM an order of each product gets when none is chosen, as
+     * {@see buildProcessSnapshot()} builds it, for many products at once.
+     *
+     * @param  list<int>  $productTypeIds
+     * @return array<int, list<array<string, mixed>>|null> by product type id. A
+     *                                                     product without a process is absent, and null means a component
+     *                                                     has been deleted, so no order can be created with that BOM.
+     */
+    public function defaultBoms(array $productTypeIds): array
+    {
+        $templates = $this->defaultTemplates()
+            ->whereIn('product_type_id', $productTypeIds)
+            ->get()
+            ->unique('product_type_id')
+            ->load(['bomItems.material.materialType', 'bomItems.productType', 'bomItems.templateStep']);
+
+        return $templates->mapWithKeys(fn (ProcessTemplate $template) => [
+            $template->product_type_id => $this->hasDeletedMaterial($template) ? null : $this->mergeBoms([$template->bomSnapshot()]),
+        ])->all();
+    }
+
+    /**
+     * The BOM an order of a product would be created with from this choice
+     * of BOMs, as {@see buildProcessSnapshot()} builds it. `process` is false
+     * when no process applies, and `bom` null when a material in it has been
+     * deleted, so no order can be created with it.
+     *
+     * @param  array<int, int|string>  $templateIds
+     * @return array{process: bool, bom: list<array<string, mixed>>|null}
+     */
+    public function chosenBom(?int $productTypeId, array $templateIds = []): array
+    {
+        $templates = $this->resolveBomTemplates($productTypeId, $templateIds)->load('bomItems.material');
+        if ($templates->isEmpty()) {
+            return ['process' => false, 'bom' => null];
+        }
+        if ($templates->contains(fn (ProcessTemplate $template) => $this->hasDeletedMaterial($template))) {
+            return ['process' => true, 'bom' => null];
+        }
+
+        // From the templates just checked, so a material deleted meanwhile is not read.
+        return ['process' => true, 'bom' => $this->snapshotOf($templates)['bom'] ?? []];
+    }
+
+    /** A material line whose material has been deleted. Its BOM items load. */
+    private function hasDeletedMaterial(ProcessTemplate $template): bool
+    {
+        return $template->bomItems->contains(fn ($item) => ! $item->product_type_id && $item->material === null);
+    }
+
+    /** Active templates, the one a product's orders use by default first. */
+    private function defaultTemplates(): Builder
+    {
+        return ProcessTemplate::query()->where('is_active', true)->orderByDesc('version');
     }
 
     /**
@@ -451,10 +518,7 @@ class WorkOrderService
             return new EloquentCollection;
         }
 
-        $active = ProcessTemplate::where('product_type_id', $productTypeId)
-            ->where('is_active', true)
-            ->orderBy('version', 'desc')
-            ->first();
+        $active = $this->defaultTemplates()->where('product_type_id', $productTypeId)->first();
 
         return new EloquentCollection($active ? [$active] : []);
     }
