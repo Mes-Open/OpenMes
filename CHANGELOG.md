@@ -403,6 +403,11 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Fixed
 
+- **Supervisors see the admin pages granted to them.** An admin tab granted to Supervisor in
+  *Settings → Access* (e.g. *Schedule*) worked only by typing its address. The supervisor menu
+  now has an *Admin panel* group with a link to each granted page. Tabs the supervisor already
+  has as their own screens (orders, dashboard, import, reports, shift screens) are not repeated (#349).
+
 - **A connectivity container could switch the web app into debug mode.** The backend and
   the optional `mqtt-listener`, `modbus-poller` and `queue-worker` containers share
   `bootstrap/cache`, and every one of them compiled its own configuration into it on start.

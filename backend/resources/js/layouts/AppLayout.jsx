@@ -1,7 +1,7 @@
 import { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, router, usePage } from '@inertiajs/react';
 import { ICONS, ICON_LUCIDE, ADMIN_LINKS, ADMIN_GROUPS } from './adminNav';
-import { SUPERVISOR_LINKS, SUPERVISOR_GROUPS } from './supervisorNav';
+import { SUPERVISOR_LINKS, SUPERVISOR_GROUPS, withGrantedAdminTabs } from './supervisorNav';
 import { byOrder, groupMatch, mergeChildren, mergeGroups, mergeSupervisorItems, withoutHidden } from '../lib/navMerge';
 import { filterNavItems, flattenNavItems, groupVisible, searchResultKeys } from '../lib/navSearch';
 import LiveAlertCount from '../components/LiveAlertCount';
@@ -310,6 +310,8 @@ function useNavTree() {
     // Which admin tabs this user may open (#144) — role grants and enabled
     // modules, resolved server-side.
     const allowedTabs = page.props.auth?.user?.accessibleTabs;
+    // The same grants as {key, label, url}, for the supervisor's "Admin panel" group.
+    const tabLinks = page.props.auth?.user?.accessibleTabLinks;
     // Optional feature modules this install has switched on.
     const enabledModules = page.props.enabledModules;
 
@@ -317,7 +319,14 @@ function useNavTree() {
         if ((! isAdmin && isSupervisor) || (isAdmin && viewAs === 'supervisor')) {
             return {
                 links: withoutHidden(withGrantedTabs(withEnabledModules(SUPERVISOR_LINKS, enabledModules), allowedTabs), moduleNav?.hidden),
-                groups: withoutHidden(withGrantedTabs(withEnabledModules(mergeSupervisorItems(SUPERVISOR_GROUPS, supervisorModuleItems(moduleNav)), enabledModules), allowedTabs), moduleNav?.hidden),
+                groups: withoutHidden(withGrantedAdminTabs(
+                    withGrantedTabs(withEnabledModules(mergeSupervisorItems(SUPERVISOR_GROUPS, supervisorModuleItems(moduleNav)), enabledModules), allowedTabs),
+                    tabLinks,
+                    // Hidden pages are dropped before the group is built, so its
+                    // own address never points at one (withoutHidden only drops
+                    // the children).
+                    { links: withEnabledModules(SUPERVISOR_LINKS, enabledModules), hidden: moduleNav?.hidden },
+                ), moduleNav?.hidden),
                 // The supervisor tree is gated by the route group's role
                 // middleware, not the admin access matrix. Only its entries that
                 // carry a `tab` key (an admin page granted in Settings → Access)
@@ -333,7 +342,7 @@ function useNavTree() {
             groups: withoutHidden(mergeModuleNav(moduleNav), moduleNav?.hidden),
             showTab: (key) => ! Array.isArray(allowedTabs) || ! key || allowedTabs.includes(key),
         };
-    }, [isAdmin, isSupervisor, viewAs, moduleNav, allowedTabs, enabledModules]);
+    }, [isAdmin, isSupervisor, viewAs, moduleNav, allowedTabs, tabLinks, enabledModules]);
 }
 
 export default function AppLayout({ children }) {
