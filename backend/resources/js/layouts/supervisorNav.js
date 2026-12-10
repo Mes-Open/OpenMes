@@ -138,3 +138,78 @@ export const SUPERVISOR_GROUPS = [
         ],
     },
 ];
+
+/**
+ * Admin tabs whose pages the supervisor tree already covers with its own
+ * `/supervisor` routes (dashboard, orders and change requests, customers and
+ * priority rules, import, reports, the shift screens). A grant of one of these
+ * adds no link: the supervisor already has the screen.
+ */
+const NATIVE_TABS = ['dashboard', 'orders', 'order_data', 'import', 'reports', 'shift_monitor'];
+
+const TAB_ICONS = {
+    alerts: 'bell',
+    schedule: 'calendar-range',
+    production: 'factory',
+    advanced_reports: 'chart-column',
+    product_engineering: 'drafting-compass',
+    warehouse: 'warehouse',
+    companies: 'building-2',
+    quality: 'circle-alert',
+    structure: 'network',
+    hr: 'users',
+    maintenance: 'wrench',
+    connectivity: 'radio',
+    webhooks: 'webhook',
+    admin: 'shield',
+    modules: 'puzzle',
+    packaging: 'package',
+};
+
+/** Tab keys some entry of the tree already links to (`tab: '<key>'`). */
+function linkedTabs(nodes, found = new Set()) {
+    for (const node of nodes ?? []) {
+        if (node.tab) found.add(node.tab);
+        if (node.children) linkedTabs(node.children, found);
+    }
+
+    return found;
+}
+
+/**
+ * Append an "Admin panel" group listing every admin tab granted to this
+ * supervisor in Settings → Access (#349). The grant already lets the pages
+ * through (TabAccessMiddleware), but without a link the supervisor had to know
+ * the address. Tabs the tree covers natively, or already links to, are left
+ * out; with nothing left the tree is returned as it was.
+ *
+ * `tabLinks` is the server's `auth.user.accessibleTabLinks` — already limited
+ * to the tabs the user holds and the modules that are on.
+ */
+export function withGrantedAdminTabs(groups, tabLinks) {
+    const linked = linkedTabs(groups);
+    const extra = (Array.isArray(tabLinks) ? tabLinks : [])
+        .filter((tab) => tab?.url && ! NATIVE_TABS.includes(tab.key) && ! linked.has(tab.key));
+
+    if (extra.length === 0) {
+        return groups;
+    }
+
+    return [
+        ...groups,
+        {
+            key: 'supervisor-admin-panel',
+            label: 'Admin panel',
+            lucide: 'shield-check',
+            href: extra[0].url,
+            match: extra.map((tab) => tab.url),
+            children: extra.map((tab) => ({
+                label: tab.label,
+                href: tab.url,
+                match: [tab.url],
+                tab: tab.key,
+                lucide: TAB_ICONS[tab.key] ?? 'layout-grid',
+            })),
+        },
+    ];
+}

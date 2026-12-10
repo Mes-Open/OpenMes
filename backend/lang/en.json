@@ -8214,5 +8214,6 @@
     "Media deleted.": "Media deleted.",
     ":count step|:count steps": ":count step|:count steps",
     ":count order in progress keeps the previous version|:count orders in progress keep the previous version": ":count order in progress keeps the previous version|:count orders in progress keep the previous version",
-    ":count not-started order will take this change.|:count not-started orders will take this change.": ":count not-started order will take this change.|:count not-started orders will take this change."
+    ":count not-started order will take this change.|:count not-started orders will take this change.": ":count not-started order will take this change.|:count not-started orders will take this change.",
+    "Admin panel": "Admin panel"
 }
