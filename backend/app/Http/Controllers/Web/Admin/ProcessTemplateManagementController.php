@@ -2,8 +2,11 @@
 
 namespace App\Http\Controllers\Web\Admin;
 
+use App\Extension\HookRegistry;
 use App\Http\Controllers\Concerns\StaysOnList;
 use App\Http\Controllers\Controller;
+use App\Http\Requests\DeleteTemplateStepRequest;
+use App\Http\Requests\Web\Admin\CreateTemplateVersionRequest;
 use App\Http\Requests\Web\Admin\StoreTemplateStepRequest;
 use App\Http\Requests\Web\Admin\UpdateTemplateStepRequest;
 use App\Models\AuditLog;
@@ -11,6 +14,12 @@ use App\Models\ProcessTemplate;
 use App\Models\ProductType;
 use App\Models\TemplateStep;
 use App\Models\Workstation;
+use App\Services\ProcessTemplate\ProcessTemplateChangePropagator;
+use App\Services\ProcessTemplate\ProcessTemplateVersioner;
+use App\Services\ProcessTemplate\StepBomItems;
+use App\Services\ProcessTemplate\TemplateHistory;
+use App\Services\ProcessTemplate\TemplateHistoryPresenter;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Inertia\Inertia;
@@ -25,18 +34,21 @@ class ProcessTemplateManagementController extends Controller
     public function index(ProductType $productType)
     {
         $templates = $productType->processTemplates()
+            ->with('copiedFrom:id,version')
             ->withCount('steps')
             ->orderBy('version', 'desc')
             ->get();
 
         return Inertia::render('admin/process-templates/Index', [
             'productType' => $productType->only('id', 'name'),
+            'nextVersion' => ProcessTemplateVersioner::nextVersion($productType->id),
             'templates' => $templates->map(fn ($t) => [
                 'id' => $t->id,
                 'name' => $t->name,
                 'version' => $t->version,
                 'is_active' => (bool) $t->is_active,
                 'steps_count' => $t->steps_count,
+                'copied_from_version' => $t->copiedFrom?->version,
                 'created_at' => $t->created_at->format('Y-m-d H:i'),
             ]),
         ]);
@@ -100,6 +112,9 @@ class ProcessTemplateManagementController extends Controller
             'outputs',
         ]);
         $workstations = Workstation::active()->with('line')->orderBy('name')->get();
+        $counts = app(ProcessTemplateChangePropagator::class)->orderCounts($processTemplate);
+        $bomByStep = $processTemplate->bomItems()->whereNotNull('template_step_id')
+            ->with(['material:id,name', 'productType:id,name'])->get()->groupBy('template_step_id');
         $processSegments = \App\Models\ProcessSegment::query()
             ->active()
             ->orderBy('segment_type')
@@ -113,14 +128,21 @@ class ProcessTemplateManagementController extends Controller
                 ->orderBy('type')->orderBy('name')->get(['id', 'name', 'type', 'size']),
             'productType' => $processTemplate->productType->only('id', 'name'),
             'semiFinished' => $processTemplate->productType->semiFinishedUse(),
+            'hooks' => app(HookRegistry::class)->renderMany(
+                ['display.admin.process_templates.graph'],
+                ['processTemplate' => $processTemplate],
+            ),
             'processTemplate' => [
                 'id' => $processTemplate->id,
                 'name' => $processTemplate->name,
                 'version' => $processTemplate->version,
                 'is_active' => (bool) $processTemplate->is_active,
-                // Warn the admin: editing steps here won't touch these running
-                // orders (they keep their frozen snapshot) and isn't versioned.
-                'active_work_order_count' => $processTemplate->activeWorkOrderCount(),
+                // Warn the admin who an edit reaches: orders in progress keep
+                // their snapshot, orders not started yet are moved onto the edit.
+                'in_progress_work_order_count' => $counts['in_progress'],
+                'not_started_work_order_count' => $counts['not_started'],
+                // Orders using this template only as an additional BOM: never updated.
+                'secondary_bom_work_order_count' => $counts['secondary_bom'],
                 'steps' => $processTemplate->steps->map(fn ($s) => [
                     'id' => $s->id,
                     'step_number' => $s->step_number,
@@ -140,6 +162,9 @@ class ProcessTemplateManagementController extends Controller
                     'is_default_variant' => (bool) $s->is_default_variant,
                     'kind' => $s->kind,
                     'config' => $s->config,
+                    // Materials consumed at this step: deleting it asks what happens to them.
+                    'bom_material_names' => $bomByStep->get($s->id, collect())
+                        ->map(fn ($b) => $b->material?->name ?? $b->productType?->name)->filter()->values(),
                     'workstation' => $s->workstation ? [
                         'id' => $s->workstation->id,
                         'name' => $s->workstation->name,
@@ -206,6 +231,51 @@ class ProcessTemplateManagementController extends Controller
     }
 
     /**
+     * "New version": the next version of the product's routing as a full,
+     * inactive copy of this one (ProcessTemplateVersioner).
+     */
+    public function newVersion(CreateTemplateVersionRequest $request, ProductType $productType, ProcessTemplate $processTemplate, ProcessTemplateVersioner $versioner)
+    {
+        if ($processTemplate->product_type_id !== $productType->id) {
+            abort(404);
+        }
+
+        $copy = $versioner->copy($processTemplate, $request->user());
+
+        return redirect()->route('admin.product-types.process-templates.show', [$productType, $copy])
+            ->with('success', __('Version :new created from version :old. It is inactive until you activate it.', [
+                'new' => $copy->version,
+                'old' => $processTemplate->version,
+            ]));
+    }
+
+    /**
+     * The template's change history for the template page, newest first,
+     * 50 entries per page (TemplateHistory, TemplateHistoryPresenter).
+     */
+    public function history(Request $request, ProductType $productType, ProcessTemplate $processTemplate, TemplateHistoryPresenter $presenter): JsonResponse
+    {
+        if ($processTemplate->product_type_id !== $productType->id) {
+            abort(404);
+        }
+
+        $pageSize = 50;
+        $page = max(1, $request->integer('page', 1));
+        $entries = AuditLog::with('user:id,name')
+            ->where('entity_type', ProcessTemplate::class)
+            ->where('entity_id', $processTemplate->id)
+            ->orderByDesc('id')
+            ->skip(($page - 1) * $pageSize)
+            ->take($pageSize + 1)
+            ->get();
+
+        return response()->json([
+            'data' => $entries->take($pageSize)->map(fn (AuditLog $entry) => $presenter->present($entry))->values(),
+            'next_page' => $entries->count() > $pageSize ? $page + 1 : null,
+        ]);
+    }
+
+    /**
      * Show the form for editing a process template
      */
     public function edit(ProductType $productType, ProcessTemplate $processTemplate)
@@ -267,13 +337,13 @@ class ProcessTemplateManagementController extends Controller
         // Check if template has steps
         if ($processTemplate->steps()->count() > 0) {
             return redirect()->route('admin.product-types.process-templates.index', $productType)
-                ->with('error', 'Cannot delete process template with existing steps. Deactivate it instead.');
+                ->with('error', __('Cannot delete process template with existing steps. Deactivate it instead.'));
         }
 
         $processTemplate->delete();
 
         return redirect()->route('admin.product-types.process-templates.index', $productType)
-            ->with('success', 'Process template deleted successfully.');
+            ->with('success', __('Process template deleted successfully.'));
     }
 
     /**
@@ -288,10 +358,10 @@ class ProcessTemplateManagementController extends Controller
 
         $processTemplate->update(['is_active' => ! $processTemplate->is_active]);
 
-        $status = $processTemplate->is_active ? 'activated' : 'deactivated';
-
         return redirect()->route('admin.product-types.process-templates.index', $productType)
-            ->with('success', "Process template {$status} successfully.");
+            ->with('success', $processTemplate->is_active
+                ? __('Process template activated successfully.')
+                : __('Process template deactivated successfully.'));
     }
 
     /**
@@ -313,10 +383,8 @@ class ProcessTemplateManagementController extends Controller
 
         $step = TemplateStep::create($validated);
 
-        $this->recordStepAudit($processTemplate, 'template_step.added', null, $this->stepAuditFields($step));
-
         return redirect()->route('admin.product-types.process-templates.show', [$productType, $processTemplate])
-            ->with('success', 'Step added successfully.');
+            ->with('success', __('Step added successfully.'));
     }
 
     /**
@@ -329,12 +397,11 @@ class ProcessTemplateManagementController extends Controller
             abort(404);
         }
 
-        $before = $this->stepAuditFields($step);
+        // Recorded in the template's change history by the model (RecordsTemplateHistory).
         $step->update($this->stepPayload($request));
-        $this->recordStepAudit($processTemplate, 'template_step.updated', $before, $this->stepAuditFields($step->fresh()));
 
         return redirect()->route('admin.product-types.process-templates.show', [$productType, $processTemplate])
-            ->with('success', 'Step updated successfully.');
+            ->with('success', __('Step updated successfully.'));
     }
 
     /**
@@ -361,57 +428,9 @@ class ProcessTemplateManagementController extends Controller
     }
 
     /**
-     * The step fields worth keeping in the audit trail (the shape that gets
-     * silently overwritten today).
-     *
-     * @return array<string, mixed>
-     */
-    private function stepAuditFields(TemplateStep $step): array
-    {
-        return $step->only([
-            'id', 'step_number', 'name', 'instruction', 'workstation_id',
-            'workstation_type_id', 'process_segment_id', 'estimated_duration_minutes',
-            'setup_time_minutes', 'run_time_per_unit_minutes', 'parameters',
-            'is_optional', 'variant_group', 'is_default_variant', 'kind', 'config',
-        ]);
-    }
-
-    /**
-     * The template's current step order — `[step_number => name]` — for
-     * before/after reorder snapshots.
-     *
-     * @return array<int, string>
-     */
-    private function stepOrderSnapshot(ProcessTemplate $template): array
-    {
-        return $template->steps()->orderBy('step_number')->pluck('name', 'step_number')->all();
-    }
-
-    /**
-     * Record a template-step change to the immutable audit log, so the previous
-     * shape is never lost even though the edit mutates the row in place.
-     *
-     * @param  array<string, mixed>|null  $before
-     * @param  array<string, mixed>|null  $after
-     */
-    private function recordStepAudit(ProcessTemplate $template, string $action, ?array $before, ?array $after): void
-    {
-        AuditLog::create([
-            'user_id' => auth()->id(),
-            'entity_type' => ProcessTemplate::class,
-            'entity_id' => $template->id,
-            'action' => $action,
-            'before_state' => $before,
-            'after_state' => $after,
-            'ip_address' => request()->ip(),
-            'user_agent' => request()->userAgent(),
-        ]);
-    }
-
-    /**
      * Delete a step from the process template
      */
-    public function deleteStep(ProductType $productType, ProcessTemplate $processTemplate, TemplateStep $step)
+    public function deleteStep(DeleteTemplateStepRequest $request, ProductType $productType, ProcessTemplate $processTemplate, TemplateStep $step, StepBomItems $bomItems)
     {
         // Ensure template belongs to this product type and step belongs to template
         if ($processTemplate->product_type_id !== $productType->id || $step->process_template_id !== $processTemplate->id) {
@@ -419,19 +438,31 @@ class ProcessTemplateManagementController extends Controller
         }
 
         $stepNumber = $step->step_number;
-        $before = $this->stepAuditFields($step);
-        $step->delete();
 
-        // Renumber remaining steps
-        DB::table('template_steps')
-            ->where('process_template_id', $processTemplate->id)
-            ->where('step_number', '>', $stepNumber)
-            ->decrement('step_number');
+        // One transaction: the not-started orders are refreshed once it commits,
+        // from the renumbered shape, not from the half-way state in between.
+        DB::transaction(function () use ($step, $stepNumber, $processTemplate, $request, $bomItems) {
+            // The step's BOM lines go first, as the admin chose (removed or moved).
+            $bomItems->settle($step, $request->validated('bom_items'), $request->integer('move_to_step_id') ?: null);
+            $step->delete();
 
-        $this->recordStepAudit($processTemplate, 'template_step.deleted', $before, null);
+            // Renumber the live steps after it in two phases: a single
+            // `step_number - 1` update can hit the unique (template, step_number)
+            // index row by row, depending on the order the database visits them.
+            $after = DB::table('template_steps')
+                ->where('process_template_id', $processTemplate->id)
+                ->whereNull('deleted_at')
+                ->where('step_number', '>', $stepNumber);
+            (clone $after)->update(['step_number' => DB::raw('-step_number')]);
+            DB::table('template_steps')
+                ->where('process_template_id', $processTemplate->id)
+                ->whereNull('deleted_at')
+                ->where('step_number', '<', 0)
+                ->update(['step_number' => DB::raw('-step_number - 1')]);
+        });
 
         return redirect()->route('admin.product-types.process-templates.show', [$productType, $processTemplate])
-            ->with('success', 'Step deleted successfully.');
+            ->with('success', __('Step deleted successfully.'));
     }
 
     /**
@@ -460,7 +491,7 @@ class ProcessTemplateManagementController extends Controller
             return response()->json(['error' => 'Invalid step IDs'], 422);
         }
 
-        $before = $this->stepOrderSnapshot($processTemplate);
+        $before = TemplateHistory::stepOrder($processTemplate);
 
         // Use large offset first to avoid unique(process_template_id, step_number) violations
         DB::transaction(function () use ($stepIds) {
@@ -473,7 +504,9 @@ class ProcessTemplateManagementController extends Controller
             }
         });
 
-        $this->recordStepAudit($processTemplate, 'template_steps.reordered', $before, $this->stepOrderSnapshot($processTemplate->fresh()));
+        TemplateHistory::recordReorder($processTemplate, $before, TemplateHistory::stepOrder($processTemplate->fresh()));
+        // Raw renumbering fires no model events: tell the not-started orders here.
+        app(ProcessTemplateChangePropagator::class)->markDirty($processTemplate->id);
 
         return response()->json(['success' => true]);
     }
@@ -490,7 +523,7 @@ class ProcessTemplateManagementController extends Controller
 
         if ($step->step_number <= 1) {
             return redirect()->route('admin.product-types.process-templates.show', [$productType, $processTemplate])
-                ->with('error', 'Step is already first.');
+                ->with('error', __('Step is already first.'));
         }
 
         // Swap with previous step
@@ -499,17 +532,19 @@ class ProcessTemplateManagementController extends Controller
             ->first();
 
         if ($previousStep) {
-            $before = $this->stepOrderSnapshot($processTemplate);
+            $before = TemplateHistory::stepOrder($processTemplate);
             $origStep = $step->step_number;
             $origPrevious = $previousStep->step_number;
             DB::table('template_steps')->where('id', $step->id)->update(['step_number' => -1]);
             DB::table('template_steps')->where('id', $previousStep->id)->update(['step_number' => $origStep]);
             DB::table('template_steps')->where('id', $step->id)->update(['step_number' => $origPrevious]);
-            $this->recordStepAudit($processTemplate, 'template_steps.reordered', $before, $this->stepOrderSnapshot($processTemplate->fresh()));
+            TemplateHistory::recordReorder($processTemplate, $before, TemplateHistory::stepOrder($processTemplate->fresh()));
+            // Raw renumbering fires no model events: tell the not-started orders here.
+            app(ProcessTemplateChangePropagator::class)->markDirty($processTemplate->id);
         }
 
         return redirect()->route('admin.product-types.process-templates.show', [$productType, $processTemplate])
-            ->with('success', 'Step moved up successfully.');
+            ->with('success', __('Step moved up successfully.'));
     }
 
     /**
@@ -525,7 +560,7 @@ class ProcessTemplateManagementController extends Controller
         $maxStepNumber = $processTemplate->steps()->max('step_number');
         if ($step->step_number >= $maxStepNumber) {
             return redirect()->route('admin.product-types.process-templates.show', [$productType, $processTemplate])
-                ->with('error', 'Step is already last.');
+                ->with('error', __('Step is already last.'));
         }
 
         // Swap with next step
@@ -534,16 +569,18 @@ class ProcessTemplateManagementController extends Controller
             ->first();
 
         if ($nextStep) {
-            $before = $this->stepOrderSnapshot($processTemplate);
+            $before = TemplateHistory::stepOrder($processTemplate);
             $origStep = $step->step_number;
             $origNext = $nextStep->step_number;
             DB::table('template_steps')->where('id', $step->id)->update(['step_number' => -1]);
             DB::table('template_steps')->where('id', $nextStep->id)->update(['step_number' => $origStep]);
             DB::table('template_steps')->where('id', $step->id)->update(['step_number' => $origNext]);
-            $this->recordStepAudit($processTemplate, 'template_steps.reordered', $before, $this->stepOrderSnapshot($processTemplate->fresh()));
+            TemplateHistory::recordReorder($processTemplate, $before, TemplateHistory::stepOrder($processTemplate->fresh()));
+            // Raw renumbering fires no model events: tell the not-started orders here.
+            app(ProcessTemplateChangePropagator::class)->markDirty($processTemplate->id);
         }
 
         return redirect()->route('admin.product-types.process-templates.show', [$productType, $processTemplate])
-            ->with('success', 'Step moved down successfully.');
+            ->with('success', __('Step moved down successfully.'));
     }
 }

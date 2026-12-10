@@ -11,6 +11,7 @@ use App\Models\ScheduledOperation;
 use App\Models\WorkOrder;
 use App\Models\WorkstationType;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\TestCase;
 
 /**
@@ -323,6 +324,37 @@ class FiniteSchedulerTest extends TestCase
         $statuses = array_column($this->opsFor($this->schedule(['workOrderIds' => [$short->id]]), $short), 'status');
 
         $this->assertSame([ScheduledOperationStatus::Scheduled, ScheduledOperationStatus::InfeasibleMaterial], $statuses);
+    }
+
+    /** @return array<string, bool> */
+    public static function shortOrNot(): array
+    {
+        return ['covered' => [false], 'short of material' => [true]];
+    }
+
+    #[DataProvider('shortOrNot')]
+    public function test_a_running_step_holds_its_station_before_waiting_work_of_a_higher_priority(bool $short): void
+    {
+        $line = $this->line();
+        $station = $this->station($line);
+        $running = $this->order($line, [['estimated_duration_minutes' => 120, 'workstation_id' => $station->id]], ['status' => WorkOrder::STATUS_IN_PROGRESS, 'priority' => 1]);
+        $waiting = $this->order($line, [['estimated_duration_minutes' => 60, 'workstation_id' => $station->id]], ['priority' => 9]);
+        if ($short) {
+            $material = Material::factory()->create(['stock_quantity' => 0, 'reserved_quantity' => 0]);
+            $running->update(['process_snapshot' => array_merge($running->process_snapshot, [
+                'bom' => [['material_id' => $material->id, 'material_code' => $material->code, 'quantity_per_unit' => 1, 'scrap_percentage' => 0]],
+            ])]);
+        }
+        $batch = Batch::create(['work_order_id' => $running->id, 'batch_number' => 1, 'target_qty' => 10, 'status' => Batch::STATUS_IN_PROGRESS]);
+        BatchStep::create(['batch_id' => $batch->id, 'step_number' => 10, 'name' => 'Step 1', 'status' => BatchStep::STATUS_IN_PROGRESS, 'started_at' => $this->at('2026-10-12 05:00'), 'workstation_id' => $station->id]);
+
+        $result = $this->schedule();
+
+        // 120 minutes, 60 of them gone: the running step holds the station until 07:00.
+        $held = $this->opsFor($result, $running)[0];
+        $this->assertSame(ScheduledOperationStatus::Scheduled, $held['status']);
+        $this->assertEquals($this->at('2026-10-12 07:00'), $held['planned_end_at']);
+        $this->assertEquals($this->at('2026-10-12 07:00'), $this->opsFor($result, $waiting)[0]['planned_start_at']);
     }
 
     public function test_a_draft_is_stale_once_what_it_placed_is_short(): void

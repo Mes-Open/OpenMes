@@ -482,9 +482,11 @@ export default function Planner() {
         return () => runner.stop();
     }, []);
     const onWorkOrdersChanged = useCallback(() => spacedRefresh.current?.run(), []);
+    // After a save, what came in meanwhile shows at once. It replaces the try
+    // queued for after the gap, and the next changes wait for the gap again.
     useEffect(() => {
-        if (!saving && pendingRefresh.current) { pendingRefresh.current = false; refreshContent().then(fetchInsights); }
-    }, [saving, refreshContent, fetchInsights]);
+        if (!saving && pendingRefresh.current) spacedRefresh.current?.flush();
+    }, [saving]);
 
     // ── Insight actions ────────────────────────────────────────────────────────
     const postInsight = useCallback(async (url, body = {}, { reloadBoard = false } = {}) => {

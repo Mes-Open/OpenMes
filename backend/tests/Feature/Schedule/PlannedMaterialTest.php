@@ -328,7 +328,8 @@ class PlannedMaterialTest extends TestCase
     public function test_material_booked_by_packing_on_a_pallet_is_not_needed_again(): void
     {
         $running = $this->order(100, ['status' => WorkOrder::STATUS_IN_PROGRESS]);
-        $pallet = Pallet::factory()->create(['work_order_id' => $running->id]);
+        $batch = Batch::factory()->create(['work_order_id' => $running->id, 'target_qty' => 90, 'status' => Batch::STATUS_IN_PROGRESS]);
+        $pallet = Pallet::factory()->create(['work_order_id' => $running->id, 'batch_id' => $batch->id]);
         app(PalletBackflushService::class)->backflush($pallet, 90);
         $this->steel->refresh()->update(['stock_quantity' => 60]);
         $next = $this->order(50, ['due_date' => '2026-03-03']);
@@ -336,16 +337,55 @@ class PlannedMaterialTest extends TestCase
         $this->assertSame([], $this->shortages());
         $this->assertEquals([$this->steel->id => 60], app(PlannedMaterialService::class)->claims());
 
-        // It stays booked without the pallet, and with a batch that also took
-        // material, only the larger of the two counts.
+        // It stays booked without the pallet, and when the same batch also
+        // took material, only the larger of the two counts.
         $pallet->delete();
-        $batch = Batch::factory()->create(['work_order_id' => $running->id, 'target_qty' => 80, 'status' => Batch::STATUS_IN_PROGRESS]);
-        MaterialAllocation::create([
-            'work_order_id' => $running->id, 'batch_id' => $batch->id, 'material_id' => $this->steel->id,
-            'allocated_qty' => 80, 'status' => MaterialAllocation::STATUS_ALLOCATED, 'allocated_at' => now(),
-        ]);
+        $this->allocate($running, $batch, 80);
         $this->assertSame([], $this->shortages($next));
         $this->assertEquals([$this->steel->id => 60], app(PlannedMaterialService::class)->claims());
+
+        // What another batch took adds up with it.
+        $other = Batch::factory()->create(['work_order_id' => $running->id, 'target_qty' => 6, 'status' => Batch::STATUS_IN_PROGRESS]);
+        $this->allocate($running, $other, 6);
+        $this->assertEquals([$this->steel->id => 54], app(PlannedMaterialService::class)->claims());
+    }
+
+    public function test_a_pallet_without_a_batch_adds_up_with_what_batches_took(): void
+    {
+        $running = $this->order(20, ['status' => WorkOrder::STATUS_IN_PROGRESS]);
+        app(PalletBackflushService::class)->backflush(Pallet::factory()->create(['work_order_id' => $running->id]), 4);
+        $this->allocate($running, Batch::factory()->create(['work_order_id' => $running->id, 'target_qty' => 6, 'status' => Batch::STATUS_IN_PROGRESS]), 6);
+
+        $this->assertEquals([$this->steel->id => 10], app(PlannedMaterialService::class)->claims());
+    }
+
+    public function test_a_finished_batch_counts_what_it_used_and_scrapped_not_what_it_took(): void
+    {
+        $order = $this->order(20, ['status' => WorkOrder::STATUS_IN_PROGRESS]);
+        $batch = Batch::factory()->create(['work_order_id' => $order->id, 'target_qty' => 10, 'status' => Batch::STATUS_IN_PROGRESS]);
+        $materials = app(MaterialAllocationService::class);
+        $allocation = $materials->allocateForBatch($batch, User::factory()->create())->sole();
+        $this->assertEquals([$this->steel->id => 10], app(PlannedMaterialService::class)->claims());
+
+        // 10 taken, 6 used and 1 scrapped: 3 go back to stock and are needed again.
+        $allocation->update(['consumed_qty' => 6, 'scrap_qty' => 1, 'consumption_recorded' => true]);
+        $materials->consumeForBatch($batch);
+        $batch->update(['status' => Batch::STATUS_DONE]);
+
+        $this->assertEquals(93, $this->steel->fresh()->available_quantity);
+        $this->assertEquals([$this->steel->id => 13], app(PlannedMaterialService::class)->claims());
+
+        // Using more than it took came off no stock, so it covers no more than that.
+        $allocation->update(['consumed_qty' => 12]);
+        $this->assertEquals([$this->steel->id => 10], app(PlannedMaterialService::class)->claims());
+    }
+
+    private function allocate(WorkOrder $order, Batch $batch, float $qty): void
+    {
+        MaterialAllocation::create([
+            'work_order_id' => $order->id, 'batch_id' => $batch->id, 'material_id' => $this->steel->id,
+            'allocated_qty' => $qty, 'status' => MaterialAllocation::STATUS_ALLOCATED, 'allocated_at' => now(),
+        ]);
     }
 
     public function test_what_a_cancelled_batch_packed_is_needed_again(): void
@@ -469,6 +509,32 @@ class PlannedMaterialTest extends TestCase
         $tooMany = $this->order($quantity + 1, ['process_snapshot' => $snapshot]);
 
         $this->assertSame([$tooMany->id], array_keys($this->shortages($fits, $tooMany)));
+    }
+
+    public static function roundedLines(): array
+    {
+        return [
+            // stock, lines [per unit, scrap %], decimals, answer
+            'rounding lets one more piece fit' => [0.001, [[0.0005, 4]], 0, 2],
+            'three lines that each round up' => [0.0002, [[0.0001, 0], [0.0001, 0], [0.0001, 0]], 2, 0.49],
+            'a tiny amount with scrap' => [1, [[0.000001, 0.4]], 0, 996065],
+        ];
+    }
+
+    #[DataProvider('roundedLines')]
+    public function test_the_answer_is_what_the_order_check_accepts_line_by_line(float $stock, array $lines, int $decimals, float $answer): void
+    {
+        $this->steel->update(['stock_quantity' => $stock]);
+        $bom = array_map(fn (array $line) => ['scrap_percentage' => $line[1]] + $this->bomLine($this->steel, $line[0]), $lines);
+
+        $quantity = app(MaterialAllocationService::class)->producible($bom, [], $decimals)['quantity'];
+
+        $this->assertEqualsWithDelta($answer, $quantity, 1e-9);
+        $fits = $this->order($quantity, ['process_snapshot' => ['bom' => $bom]]);
+        $tooMany = $this->order($quantity + 10 ** -$decimals, ['process_snapshot' => ['bom' => $bom]]);
+        $materials = app(MaterialAllocationService::class);
+        $this->assertSame([], $materials->shortagesForWorkOrders(collect([$fits])));
+        $this->assertSame([$tooMany->id], array_keys($materials->shortagesForWorkOrders(collect([$tooMany]))));
     }
 
     public function test_only_products_not_counted_in_pieces_get_a_fraction_and_exact_divisions_stay_exact(): void

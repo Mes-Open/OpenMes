@@ -3,11 +3,12 @@
 namespace App\Import\Importers;
 
 use App\Import\AbstractEntityImporter;
+use App\Import\Contracts\ResolvesRunOptions;
 use App\Rules\ExistingIsoWeek;
 use App\Services\CsvImport\WorkOrderImportService;
 use Illuminate\Support\Facades\DB;
 
-class WorkOrderImporter extends AbstractEntityImporter
+class WorkOrderImporter extends AbstractEntityImporter implements ResolvesRunOptions
 {
     public function __construct(private WorkOrderImportService $service) {}
 
@@ -106,6 +107,16 @@ class WorkOrderImporter extends AbstractEntityImporter
     public function import(array $rows, array $options): array
     {
         return $this->service->importFromFile($rows, $options);
+    }
+
+    /**
+     * A week or month without a year gets its year when the upload is
+     * accepted. Worked out again when the queued run starts, the year could
+     * be another one, or none, if the ISO year has turned in between.
+     */
+    public function resolveOptions(array $options): array
+    {
+        return WorkOrderImportService::resolvePeriodYear($options);
     }
 
     /** The plant's planning split: none | weekly | monthly (system_settings.production_period). */

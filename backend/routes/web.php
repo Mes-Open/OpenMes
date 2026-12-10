@@ -207,6 +207,11 @@ Route::middleware('auth')->group(function () {
     // Rich work-instruction media (image/PDF/video) — same authenticated stream
     // model as photos; Range-enabled so operators can seek videos on a tablet.
     Route::get('/process-templates/{process_template}/media/{media}', [\App\Http\Controllers\Web\Admin\TemplateStepMediaController::class, 'show'])
+        // With trashed: an order in progress keeps showing the media it was
+        // released with after the template drops it (the file stays on disk
+        // until a permanent delete). The controller lets a deleted row through
+        // only to users who can open such an order.
+        ->withTrashed()
         ->name('process-templates.media.show');
 
     // Settings
@@ -324,9 +329,9 @@ Route::middleware('auth')->group(function () {
         // Stream a step document's uploaded file (operators read it before validating).
         Route::get('/batch-step-document/{batchStepDocument}/file', [OperatorBatchController::class, 'showDocumentFile'])->name('batch-step-document.file');
         // Work-instruction checklist: tick / un-tick a step checklist item.
-        Route::post('/batch-step/{batchStep}/checklist/{checklistItem}/toggle', [OperatorBatchController::class, 'toggleChecklistItem'])->name('batch-step.checklist.toggle');
+        Route::post('/batch-step/{batchStep}/checklist/{checklistItem}/toggle', [OperatorBatchController::class, 'toggleChecklistItem'])->withTrashed()->name('batch-step.checklist.toggle');
         // Typed step outputs — operator records a value (incl. picture upload).
-        Route::post('/batch-step/{batchStep}/outputs/{output}', [OperatorBatchController::class, 'recordOutput'])->name('batch-step.outputs.record');
+        Route::post('/batch-step/{batchStep}/outputs/{output}', [OperatorBatchController::class, 'recordOutput'])->withTrashed()->name('batch-step.outputs.record');
         Route::get('/batch-step-output/{batchStepOutputValue}/file', [OperatorBatchController::class, 'showOutputFile'])->name('batch-step-output.file');
 
         Route::post('/issue', [OperatorIssueController::class, 'store'])->name('issue.store');
@@ -754,6 +759,8 @@ Route::middleware('auth')->group(function () {
             Route::put('/{process_template}', [\App\Http\Controllers\Web\Admin\ProcessTemplateManagementController::class, 'update'])->name('update');
             Route::delete('/{process_template}', [\App\Http\Controllers\Web\Admin\ProcessTemplateManagementController::class, 'destroy'])->name('destroy');
             Route::post('/{process_template}/toggle-active', [\App\Http\Controllers\Web\Admin\ProcessTemplateManagementController::class, 'toggleActive'])->name('toggle-active');
+            Route::get('/{process_template}/history', [\App\Http\Controllers\Web\Admin\ProcessTemplateManagementController::class, 'history'])->name('history');
+            Route::post('/{process_template}/new-version', [\App\Http\Controllers\Web\Admin\ProcessTemplateManagementController::class, 'newVersion'])->name('new-version');
 
             // Template steps management
             Route::post('/{process_template}/steps', [\App\Http\Controllers\Web\Admin\ProcessTemplateManagementController::class, 'addStep'])->name('add-step');

@@ -32,7 +32,7 @@ class TemplateStepChecklistController extends Controller
             'sort_order' => ($processTemplate->checklistItems()->where('template_step_id', $stepId)->max('sort_order') ?? 0) + 1,
         ]);
 
-        return back()->with('success', 'Checklist item added.');
+        return back()->with('success', __('Checklist item added.'));
     }
 
     public function destroy(
@@ -45,7 +45,7 @@ class TemplateStepChecklistController extends Controller
 
         $checklistItem->delete();
 
-        return back()->with('success', 'Checklist item removed.');
+        return back()->with('success', __('Checklist item removed.'));
     }
 
     private function ensureBelongs(ProductType $productType, ProcessTemplate $processTemplate): void
