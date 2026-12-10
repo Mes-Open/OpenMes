@@ -413,6 +413,19 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
   remembers which columns existed, so a field the orders start carrying later is shown
   instead of counting as switched off.
 
+- **A connectivity container could switch the web app into debug mode.** The backend and
+  the optional `mqtt-listener`, `modbus-poller` and `queue-worker` containers share
+  `bootstrap/cache`, and every one of them compiled its own configuration into it on start.
+  The last to start won, so a sidecar without `APP_DEBUG` in its environment could turn on
+  debug mode (detailed error pages) for the whole application, and a restarting sidecar
+  deleted the backend's caches while it was serving. Sidecars now compile into a directory
+  private to their container; only the backend writes the shared cache.
+- **Machine messages were sometimes applied out of order.** With the `workers` profile on,
+  two queue workers took MQTT messages at the same time, so a later reading could be applied
+  before an earlier one. Machine messages now go on their own `mqtt` queue, consumed only by
+  the single worker inside the backend container; the standalone `queue-worker` handles the
+  `default` queue.
+
 - **Step outputs follow the order's instructions.** A typed output value is checked against
   the type and options the order was released with, not the template as edited since, so
   an edited select no longer blocks orders already running.
