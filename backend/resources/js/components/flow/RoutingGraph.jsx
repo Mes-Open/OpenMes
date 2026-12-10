@@ -7,6 +7,7 @@ import { __ } from '../../lib/i18n';
 import { csrf } from '../../lib/machineState';
 import Tooltip from '../Tooltip';
 import LinkEdge from './LinkEdge';
+import { layoutKey } from './layoutKey';
 
 /**
  * Routing graph editor for a process template. Steps are nodes; links are the
@@ -153,9 +154,12 @@ export default function RoutingGraph({ steps, links: initialLinks, baseUrl, comp
 
     const stepsKey = `${steps.map((s) => s.id).join(',')}|${pairs.map((p) => p.join('-')).join(',')}`;
     const positions = useMemo(() => layoutWithExtra(steps, pairs, extra), [stepsKey, extra]); // eslint-disable-line react-hooks/exhaustive-deps
-    // `extra` can also move the steps.
-    const stepsAt = useMemo(() => JSON.stringify(steps.map((s) => positions[s.id])), [positions]); // eslint-disable-line react-hooks/exhaustive-deps
-    const structureKey = `${stepsKey}|${stepsAt}`;
+    // `extra` can also move the steps, and it places its own nodes around them.
+    // A layout where anything lands somewhere new re-flows the whole graph, so
+    // a dragged step never stays behind while the module's nodes move to the
+    // new layout. A refresh that lays everything out the same keeps the drag.
+    const placedAt = useMemo(() => layoutKey(positions), [positions]);
+    const structureKey = `${stepsKey}|${placedAt}`;
     const lastKeyRef = useRef(structureKey);
     const nodeTypes = useMemo(() => ({ ...extra.nodeTypes, ...NODE_TYPES }), [extra.nodeTypes]);
     const edgeTypes = useMemo(() => ({ ...extra.edgeTypes, ...EDGE_TYPES }), [extra.edgeTypes]);
@@ -170,13 +174,17 @@ export default function RoutingGraph({ steps, links: initialLinks, baseUrl, comp
     const framedAt = useMemo(() => JSON.stringify(positions), [extra]); // eslint-disable-line react-hooks/exhaustive-deps
     const frameRef = useRef(null);
     frameRef.current = extra.frame ? (ids) => extra.frame(ids, String(selectedId), positions) : null;
+    // A module that adds or drops its framing rule re-frames the view even when
+    // nothing moved. Only its presence counts: a module that rebuilds the same
+    // rule on every data refresh must not re-pan the view each time.
+    const hasFrame = Boolean(extra.frame);
     const fitOptions = useMemo(() => {
         const focus = focusSelected ? focusNodeIds(steps, selectedId) : null;
         if (!focus) return { padding: 0.2, maxZoom: 1.1 };
         if (!frameRef.current) return { nodes: focus, padding: 0.15, maxZoom: 1.5 };
         const ids = frameRef.current(focus.map((n) => n.id));
         return { nodes: ids.map((id) => ({ id })), padding: 0.15, maxZoom: 1.1 };
-    }, [focusSelected, steps, selectedId, framedAt]);
+    }, [focusSelected, steps, selectedId, framedAt, hasFrame]);
     const firstFitRef = useRef(true);
     useEffect(() => {
         if (!focusSelected) return;

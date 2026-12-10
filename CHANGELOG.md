@@ -9,6 +9,12 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Added
 
+- **How much can we make?** When creating an order, the form now shows under *Planned Qty*
+  how much of the product there is material for, after the planned orders have taken
+  theirs, and which component runs out first. It uses the BOMs chosen in the form, and turns
+  amber when the order asks for more. It never blocks saving. Products counted in pieces
+  get a whole number.
+
 - **Change history on a process template.** *Change history* on the template page
   lists every change to the template, newest first. Each entry is a plain sentence
   with who made the change and when, e.g. *Step 3 "Mixing" deleted*, *Checklist item
@@ -274,6 +280,46 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Changed
 
+- **The planner checks material in the order the plan runs.** Each order was checked on its
+  own, so the same stock could cover several of them. Planned orders now take material one
+  after another: orders in progress first, also while paused, blocked or on hold, then by
+  start. Orders in other weeks and on other lines count too. An order that is short takes
+  nothing, so it doesn't hold up the ones behind it, unless it is in progress: that one
+  keeps what there is. The order on the board decides, so a changed shift counts, and
+  segments on inactive lines don't. Material an operator returned is no longer counted
+  twice, what a finished batch gave back is needed again, material booked by packing on a pallet no longer counts as still needed, and BOM
+  lines for another product no longer count as missing material. The shortage tooltip shows
+  what orders ahead take. Backlog orders now show shortages as well, each checked against
+  what the plan leaves. Starting a batch is still checked against current stock only. With
+  5,000 open orders, working this out adds about a second to the board. When orders keep
+  changing, the board now waits 5 seconds after a refresh before it shows the next changes
+  together. The first change, and your own, still show at once.
+- **Automatic scheduling leaves planned orders their material.** A run now also leaves out
+  the material of orders it doesn't schedule that are in progress or have a planned start.
+  It used to count only the orders in the run, so new orders could be planned with material
+  that was already spoken for. Orders in progress, in the run or outside it, take theirs
+  first. A step that is already running stays in the schedule when its order is short, and keeps
+  its workstation ahead of waiting work of a higher priority. A
+  draft can't be applied once there is no longer enough material for an order it placed.
+- **An order planned for a week keeps the year that week belongs to.** The import filled in
+  the calendar year, so at New Year a week could count as the one a year earlier or later: 1
+  January 2027, for example, is in week 53 of 2026. *Year* now starts empty in a weekly
+  import, which saves the year in which the week is closest to today. A year that is entered
+  is the one the week belongs to, and week 53 is refused in a year without one. If the week
+  is changed through the planner API, its year changes with it (`production_year` can be
+  sent too), and undo restores both. A month and year in an import leave an order planned
+  for a week in that week, with its year and without a month, so it stays on the board. A week or month
+  imported without a year gets it when the file is uploaded, also when the import waits in
+  the queue past New Year, and a week the year doesn't have is never saved. The planner, the material check and line load all
+  use the saved year. The planner board used to show an order in that week of every year,
+  and the month view left out its last week when that was only partly in view. A migration
+  fills in a missing year, and moves a week 53 saved with a year that has none to the year
+  next to it that has one (an import on 1 January 2027 saved week 53 of 2027). A saved week
+  and year that exist are never changed, as a year that was typed in can't be told from one
+  the import filled in: an order imported around New Year can still have the calendar year.
+  Import it again with its week, or move it on the planner, to fix it. An order in a week
+  that doesn't exist is now in the backlog: it used to be on no board.
+
 - **Process template edits reach orders that have not started, and only those.** An
   order now freezes each step's checklist items, typed outputs and work-instruction media
   together with its steps. Editing a template (steps, checklist, outputs, media — from the
@@ -402,6 +448,13 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
   packing step opens on its EAN tab.
 
 ### Fixed
+
+- **A module's routing graph keeps its nodes together.** When a module extending the
+  process template graph laid out its own nodes somewhere new, a step the user had dragged
+  stayed where it was and the module's nodes drifted away from it. The graph now re-flows
+  (dragged steps return to the layout) whenever any node lands somewhere new, and keeps
+  the drag when a refresh lays everything out the same. A module that adds or drops its
+  `frame` callback also re-frames the view.
 
 - **A connectivity container could switch the web app into debug mode.** The backend and
   the optional `mqtt-listener`, `modbus-poller` and `queue-worker` containers share
