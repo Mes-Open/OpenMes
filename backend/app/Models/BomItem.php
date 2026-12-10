@@ -2,6 +2,8 @@
 
 namespace App\Models;
 
+use App\Models\Concerns\PropagatesTemplateChanges;
+use App\Models\Concerns\RecordsTemplateHistory;
 use App\Models\Concerns\SoftDeletesWithAudit;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
@@ -10,6 +12,10 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 class BomItem extends Model
 {
     use HasFactory;
+
+    // A BOM edit reaches the orders not started yet, like a step edit.
+    use PropagatesTemplateChanges;
+    use RecordsTemplateHistory;
     use SoftDeletesWithAudit;
 
     /** What `quantity_per_unit` is counted per: a finished unit, or a carton / pallet of a packing step. */
@@ -108,6 +114,24 @@ class BomItem extends Model
     }
 
     /**
+     * The step this line is consumed at, as frozen into a work order snapshot:
+     * the template step's id (its identity, so a reorder can re-point the line)
+     * next to its current number and name. All null when the line has no step.
+     *
+     * @return array{template_step_id: ?int, step_number: ?int, step_name: ?string}
+     */
+    public function snapshotStep(): array
+    {
+        $step = $this->templateStep;
+
+        return [
+            'template_step_id' => $step?->id,
+            'step_number' => $step?->step_number,
+            'step_name' => $step?->name,
+        ];
+    }
+
+    /**
      * Calculate required quantity including scrap for given production quantity.
      */
     public function calculateRequiredQuantity(float $productionQty): float
@@ -116,5 +140,34 @@ class BomItem extends Model
         $scrap = $base * ($this->scrap_percentage / 100);
 
         return round($base + $scrap, 4);
+    }
+
+    public function historySubject(): string
+    {
+        return 'bom_item';
+    }
+
+    /** The fields whose changes go into the template's change history. */
+    public function historyFields(): array
+    {
+        return [
+            'material_id',
+            'product_type_id',
+            'quantity_per_unit',
+            'per',
+            'scrap_percentage',
+            'template_step_id',
+        ];
+    }
+
+    /** A BOM line is called by what it consumes. */
+    public function historyLabel(bool $original = false): string
+    {
+        $materialId = $original ? $this->getOriginal('material_id') : $this->material_id;
+        $productTypeId = $original ? $this->getOriginal('product_type_id') : $this->product_type_id;
+
+        return (string) ($materialId
+            ? Material::withTrashed()->find($materialId)?->name
+            : ProductType::withTrashed()->find($productTypeId)?->name);
     }
 }
