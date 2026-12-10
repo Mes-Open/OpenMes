@@ -328,7 +328,8 @@ class PlannedMaterialTest extends TestCase
     public function test_material_booked_by_packing_on_a_pallet_is_not_needed_again(): void
     {
         $running = $this->order(100, ['status' => WorkOrder::STATUS_IN_PROGRESS]);
-        $pallet = Pallet::factory()->create(['work_order_id' => $running->id]);
+        $batch = Batch::factory()->create(['work_order_id' => $running->id, 'target_qty' => 90, 'status' => Batch::STATUS_IN_PROGRESS]);
+        $pallet = Pallet::factory()->create(['work_order_id' => $running->id, 'batch_id' => $batch->id]);
         app(PalletBackflushService::class)->backflush($pallet, 90);
         $this->steel->refresh()->update(['stock_quantity' => 60]);
         $next = $this->order(50, ['due_date' => '2026-03-03']);
@@ -336,16 +337,51 @@ class PlannedMaterialTest extends TestCase
         $this->assertSame([], $this->shortages());
         $this->assertEquals([$this->steel->id => 60], app(PlannedMaterialService::class)->claims());
 
-        // It stays booked without the pallet, and with a batch that also took
-        // material, only the larger of the two counts.
+        // It stays booked without the pallet, and when the same batch also
+        // took material, only the larger of the two counts.
         $pallet->delete();
-        $batch = Batch::factory()->create(['work_order_id' => $running->id, 'target_qty' => 80, 'status' => Batch::STATUS_IN_PROGRESS]);
-        MaterialAllocation::create([
-            'work_order_id' => $running->id, 'batch_id' => $batch->id, 'material_id' => $this->steel->id,
-            'allocated_qty' => 80, 'status' => MaterialAllocation::STATUS_ALLOCATED, 'allocated_at' => now(),
-        ]);
+        $this->allocate($running, $batch, 80);
         $this->assertSame([], $this->shortages($next));
         $this->assertEquals([$this->steel->id => 60], app(PlannedMaterialService::class)->claims());
+
+        // What another batch took adds up with it.
+        $other = Batch::factory()->create(['work_order_id' => $running->id, 'target_qty' => 6, 'status' => Batch::STATUS_IN_PROGRESS]);
+        $this->allocate($running, $other, 6);
+        $this->assertEquals([$this->steel->id => 54], app(PlannedMaterialService::class)->claims());
+    }
+
+    public function test_a_pallet_without_a_batch_adds_up_with_what_batches_took(): void
+    {
+        $running = $this->order(20, ['status' => WorkOrder::STATUS_IN_PROGRESS]);
+        app(PalletBackflushService::class)->backflush(Pallet::factory()->create(['work_order_id' => $running->id]), 4);
+        $this->allocate($running, Batch::factory()->create(['work_order_id' => $running->id, 'target_qty' => 6, 'status' => Batch::STATUS_IN_PROGRESS]), 6);
+
+        $this->assertEquals([$this->steel->id => 10], app(PlannedMaterialService::class)->claims());
+    }
+
+    public function test_a_finished_batch_counts_what_it_used_and_scrapped_not_what_it_took(): void
+    {
+        $order = $this->order(20, ['status' => WorkOrder::STATUS_IN_PROGRESS]);
+        $batch = Batch::factory()->create(['work_order_id' => $order->id, 'target_qty' => 10, 'status' => Batch::STATUS_IN_PROGRESS]);
+        $materials = app(MaterialAllocationService::class);
+        $allocation = $materials->allocateForBatch($batch, User::factory()->create())->sole();
+        $this->assertEquals([$this->steel->id => 10], app(PlannedMaterialService::class)->claims());
+
+        // 10 taken, 6 used and 1 scrapped: 3 go back to stock and are needed again.
+        $allocation->update(['consumed_qty' => 6, 'scrap_qty' => 1, 'consumption_recorded' => true]);
+        $materials->consumeForBatch($batch);
+        $batch->update(['status' => Batch::STATUS_DONE]);
+
+        $this->assertEquals(93, $this->steel->fresh()->available_quantity);
+        $this->assertEquals([$this->steel->id => 13], app(PlannedMaterialService::class)->claims());
+    }
+
+    private function allocate(WorkOrder $order, Batch $batch, float $qty): void
+    {
+        MaterialAllocation::create([
+            'work_order_id' => $order->id, 'batch_id' => $batch->id, 'material_id' => $this->steel->id,
+            'allocated_qty' => $qty, 'status' => MaterialAllocation::STATUS_ALLOCATED, 'allocated_at' => now(),
+        ]);
     }
 
     public function test_what_a_cancelled_batch_packed_is_needed_again(): void

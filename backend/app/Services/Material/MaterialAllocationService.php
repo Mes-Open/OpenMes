@@ -230,23 +230,30 @@ class MaterialAllocationService
             }
         }
 
-        $covered = [];
+        // What each batch of an order has already taken off stock, per material.
+        $byBatch = [];
         MaterialAllocation::whereIntegerInRaw('work_order_id', $workOrders->pluck('id'))
             ->where('status', '!=', MaterialAllocation::STATUS_RETURNED)
             ->whereHas('batch', fn ($query) => $query->where('status', '!=', 'CANCELLED'))
-            ->groupBy('work_order_id', 'material_id')
-            // What operators returned has already come off allocated_qty.
-            ->selectRaw('work_order_id, material_id, sum(allocated_qty) as covered_qty')
+            ->groupBy('work_order_id', 'batch_id', 'material_id')
+            // What operators returned has already come off allocated_qty. A
+            // finished batch gave back what it did not use or scrap, so only
+            // that counts for it.
+            ->selectRaw(
+                'work_order_id, batch_id, material_id, sum(case when status = ? then coalesce(consumed_qty, 0) + coalesce(scrap_qty, 0) else allocated_qty end) as covered_qty',
+                [MaterialAllocation::STATUS_CONSUMED],
+            )
             ->toBase()
             ->get()
-            ->each(function ($row) use (&$covered) {
-                $covered[$row->work_order_id][$row->material_id] = (float) $row->covered_qty;
+            ->each(function ($row) use (&$byBatch) {
+                $byBatch[$row->work_order_id][$row->material_id][$row->batch_id] = (float) $row->covered_qty;
             });
 
         // What packing on a pallet has booked (backflush) is off stock already.
-        // That replaces taking material to batches, so the two never add up.
-        // It stays booked when the pallet is deleted. A cancelled batch is made
-        // again, with material of its own.
+        // In a batch it replaces taking material to the batch, so there the
+        // larger of the two counts; across batches they add up. It stays
+        // booked when the pallet is deleted. A cancelled batch is made again,
+        // with material of its own.
         DB::table('stock_movements')
             ->join('pallets', 'pallets.id', '=', 'stock_movements.source_id')
             ->leftJoin('batches', 'batches.id', '=', 'pallets.batch_id')
@@ -254,13 +261,21 @@ class MaterialAllocationService
             ->where('stock_movements.source_type', StockMovement::SOURCE_PALLET)
             ->where('stock_movements.movement_type', StockMovement::TYPE_CONSUME)
             ->whereIntegerInRaw('pallets.work_order_id', $workOrders->pluck('id'))
-            ->groupBy('pallets.work_order_id', 'stock_movements.material_id')
-            ->selectRaw('pallets.work_order_id, stock_movements.material_id, -sum(stock_movements.quantity) as booked_qty')
+            ->groupBy('pallets.work_order_id', 'batches.id', 'stock_movements.material_id')
+            ->selectRaw('pallets.work_order_id, batches.id as batch_id, stock_movements.material_id, -sum(stock_movements.quantity) as booked_qty')
             ->get()
-            ->each(function ($row) use (&$covered) {
-                $taken = &$covered[$row->work_order_id][$row->material_id];
+            ->each(function ($row) use (&$byBatch) {
+                // A pallet without a batch shares none with an allocation.
+                $taken = &$byBatch[$row->work_order_id][$row->material_id][$row->batch_id ?? 'pallets'];
                 $taken = max($taken ?? 0, (float) $row->booked_qty);
             });
+
+        $covered = [];
+        foreach ($byBatch as $orderId => $materials) {
+            foreach ($materials as $materialId => $batches) {
+                $covered[$orderId][$materialId] = array_sum($batches);
+            }
+        }
         $out = [];
 
         foreach ($workOrders as $workOrder) {
