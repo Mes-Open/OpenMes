@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api\V1;
 
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Api\V1\ReleaseBatchRequest;
+use App\Http\Requests\Api\V1\StoreBatchRequest;
 use App\Models\Batch;
 use App\Models\WorkOrder;
 use App\Services\Lot\BatchReleaseService;
@@ -60,15 +61,9 @@ class BatchController extends Controller
     /**
      * Create a new batch for a work order.
      */
-    public function store(Request $request, WorkOrder $workOrder): JsonResponse
+    public function store(StoreBatchRequest $request, WorkOrder $workOrder): JsonResponse
     {
-        $this->authorize('create', WorkOrder::class);
-
-        $validated = $request->validate([
-            'target_qty' => 'required|numeric|min:0.01',
-            'workstation_id' => 'nullable|exists:workstations,id',
-            'lot_number' => 'nullable|string|max:50',
-        ]);
+        $validated = $request->validated();
 
         // Check workstation conflicts (soft warning in response)
         $conflicts = [];
