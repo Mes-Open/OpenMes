@@ -265,7 +265,11 @@ class LineManagementController extends Controller
     public function edit(Line $line)
     {
         return Inertia::render('admin/lines/Edit', [
-            'line' => $line->only('id', 'code', 'name', 'description', 'warehouse_id', 'is_active', 'custom_fields'),
+            'line' => [
+                ...$line->only('id', 'code', 'name', 'description', 'warehouse_id', 'is_active', 'custom_fields', 'planning_efficiency_pct', 'max_parallel_orders'),
+                // Shown next to the parallel-orders field as a starting point.
+                'workstations_count' => $line->workstations()->count(),
+            ],
             'warehouses' => $this->warehouseOptions(),
             'customFields' => app(CustomFieldService::class)->clientConfig('line'),
             'hooks' => $this->moduleFields($line),

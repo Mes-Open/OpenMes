@@ -8214,5 +8214,10 @@
     "Media deleted.": "Media deleted.",
     ":count step|:count steps": ":count step|:count steps",
     ":count order in progress keeps the previous version|:count orders in progress keep the previous version": ":count order in progress keeps the previous version|:count orders in progress keep the previous version",
-    ":count not-started order will take this change.|:count not-started orders will take this change.": ":count not-started order will take this change.|:count not-started orders will take this change."
+    ":count not-started order will take this change.|:count not-started orders will take this change.": ":count not-started order will take this change.|:count not-started orders will take this change.",
+    "Parallel work orders": "Parallel work orders",
+    "How many work orders the line can run at the same time. The planner flags an overlap only when more orders than this share a moment. 1 = one order at a time.": "How many work orders the line can run at the same time. The planner flags an overlap only when more orders than this share a moment. 1 = one order at a time.",
+    "This line has :count workstation.|This line has :count workstations.": "This line has :count workstation.|This line has :count workstations.",
+    "This time slot would put more than :count work orders on this line at the same time.": "This time slot would put more than :count work orders on this line at the same time.",
+    "Schedule it anyway, or pick a different slot.": "Schedule it anyway, or pick a different slot."
 }
