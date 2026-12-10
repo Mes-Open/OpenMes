@@ -7,7 +7,23 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+## [0.30.2] - 2026-12-10
+
 ### Security
+
+- **The live-sync WebSocket secret is now unique per installation.** Previously
+  installations could share the fixed fallback Reverb secret from `docker-compose.yml`.
+  - `install.sh` now generates a random `REVERB_APP_KEY`, `REVERB_APP_SECRET` and
+    `REVERB_APP_ID` per installation, writes them to `.env` and reuses them on re-run.
+  - The fixed secret fallback is removed from `docker-compose.yml`.
+  - In production the container now refuses to start when the Reverb secret is unset or the
+    known default, with instructions to run `install.sh` or set `REVERB_APP_SECRET`.
+
+  Upgrade note: an existing Docker installation that still uses the default secret must set
+  a private `REVERB_APP_SECRET` (shared by every service) before it will start on this
+  version. Re-running `install.sh` does this automatically.
+
+  Reported by soovwv.
 
 - **Example-company accounts now get random one-time passwords.** Loading an example
   company (first-run screen or Settings → Data) used to create its Supervisor and Operator

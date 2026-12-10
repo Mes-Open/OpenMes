@@ -63,6 +63,34 @@ if [ -z "$APP_KEY" ]; then
     export APP_KEY
 fi
 
+# ── Live-sync WebSocket secret must be unique per installation ──────────────
+# Reverb authorizes a private-channel subscription with an HMAC of the socket id
+# and channel name under REVERB_APP_SECRET. A shipped or otherwise known secret
+# lets a client sign its own subscription and receive any tenant's row deltas
+# with no account, bypassing routes/channels.php. So in production every service
+# (the app that broadcasts, Reverb that serves, the sidecars that write rows)
+# refuses to start with the burned default or an empty secret. install.sh
+# generates a private one and writes it to the .env next to docker-compose.yml;
+# a hand-made compose must set REVERB_APP_SECRET to a random value shared by all
+# services. The check reads the value the app will actually use: the compose
+# environment, or the .env when compose passed nothing.
+EFFECTIVE_REVERB_SECRET="${REVERB_APP_SECRET:-}"
+if [ -z "$EFFECTIVE_REVERB_SECRET" ]; then
+    EFFECTIVE_REVERB_SECRET="$(grep -E '^REVERB_APP_SECRET=' .env 2>/dev/null | head -n1 | cut -d= -f2-)"
+fi
+if [ "${APP_ENV:-production}" = "production" ]; then
+    case "$EFFECTIVE_REVERB_SECRET" in
+        "" | openmessecret)
+            echo "[OpenMES] FATAL: REVERB_APP_SECRET is unset or the known default 'openmessecret'."
+            echo "[OpenMES] The live-sync WebSocket secret signs private-channel subscriptions; a known"
+            echo "[OpenMES] value lets anyone subscribe to live data without an account. It must be unique"
+            echo "[OpenMES] and private per installation."
+            echo "[OpenMES] Fix: run ./install.sh (it generates one), or set REVERB_APP_SECRET to a random"
+            echo "[OpenMES] value in the .env next to docker-compose.yml, shared by every service."
+            exit 1 ;;
+    esac
+fi
+
 # ── Clear stale bootstrap cache ─────────────────────────────────────────────
 # bootstrap/cache is a persisted volume, so on an upgrade (git pull + rebuild)
 # the OLD compiled config/route caches survive into the NEW image. Wipe them by
