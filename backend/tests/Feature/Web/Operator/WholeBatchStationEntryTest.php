@@ -79,7 +79,8 @@ class WholeBatchStationEntryTest extends TestCase
         $statusBefore = $order->status;
 
         $this->asOperator()->post("/operator/workstation/{$order->id}/complete", ['produced_qty' => 3])
-            ->assertSessionHasErrors(['produced_qty' => 'Record production on the work order steps.']);
+            ->assertSessionHasErrors(['produced_qty' => 'Record production on the work order steps.'])
+            ->assertSessionHas('error', 'Record production on the work order steps.');
 
         $order->refresh();
         $this->assertEquals(0, (float) $order->produced_qty);

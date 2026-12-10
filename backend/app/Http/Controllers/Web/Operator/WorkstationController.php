@@ -361,7 +361,11 @@ class WorkstationController extends Controller
         $workOrder->assertProductionAvailable();
 
         if ($workOrder->recordsOutputOnSteps()) {
-            return back()->withErrors(['produced_qty' => __('Record production on the work order steps.')]);
+            // Also flashed: the quantity dialog closes before it posts, so the
+            // validation error alone would never be seen (see shiftEntryLocked).
+            $message = __('Record production on the work order steps.');
+
+            return back()->withErrors(['produced_qty' => $message])->with('error', $message);
         }
 
         $lineId = $request->session()->get('selected_line_id');
