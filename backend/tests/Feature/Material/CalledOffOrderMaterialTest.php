@@ -525,6 +525,94 @@ class CalledOffOrderMaterialTest extends TestCase
         $this->assertEqualsWithDelta(5, (float) BatchStepLotConsumption::where('material_lot_id', $lot->id)->sole()->quantity_consumed, 0.0001);
     }
 
+    public function test_more_than_was_picked_is_charged_where_a_lot_is_now_after_it_left_both_stores(): void
+    {
+        $this->setting('lot_tracking_enabled', true);
+        $this->setting('block_negative_stock', true);
+        $lot = $this->lot('A', 4, '2027-01-01');
+        $first = $this->storeWithLot('WH1', $lot);
+        $this->allocations->recordConsumption($this->allocate(), 1);
+        $this->send('cancel');
+        WarehouseStock::where('warehouse_id', $first->id)->update(['quantity' => 0]);
+        $second = $this->storeWithLot('WH2', $lot->fresh());
+        $this->send('reopen');
+        $this->allocations->recordConsumption($this->allocation(), 4); // 1 at WH1, 3 at WH2
+
+        // What is left of the lot moves on to a third store.
+        $third = $this->storeWithLot('WH3', $lot->fresh());
+        WarehouseStock::where('warehouse_id', $third->id)->update(['quantity' => 4]);
+        $left = fn () => WarehouseStock::where('material_lot_id', $lot->id)->orderBy('warehouse_id')->pluck('quantity')->map(fn ($q) => (float) $q)->all();
+        $this->assertSame([0.0, 0.0, 4.0], $left());
+
+        $this->allocations->recordConsumption($this->allocation(), 5);
+        $this->assertSame([0.0, 0.0, 3.0], $left());
+
+        // A correction gives it back there first, and then to the others.
+        $this->allocations->recordConsumption($this->allocation(), 4);
+        $this->assertSame([0.0, 0.0, 4.0], $left());
+        $this->allocations->recordConsumption($this->allocation(), 0);
+        $this->assertSame([1.0, 3.0, 4.0], $left());
+        $this->assertEquals([['lot_id' => $lot->id, 'lot_number' => 'A', 'picked_qty' => 4.0]], $this->allocation()->pickedLots()->all());
+    }
+
+    public function test_calling_off_books_every_location_before_it_moves_any_material(): void
+    {
+        $this->setting('lot_tracking_enabled', true);
+        $this->storeWithLot('WH1', $this->lot('A', 4, '2027-01-01'));
+        $this->storeWithLot('WH2', $this->lot('B', 4, '2027-06-01'));
+        $this->allocate();
+        $second = $this->secondBatch();
+        // Each batch has made two pieces, which nobody booked.
+        $this->step->update(['passed_qty' => 2]);
+        $second->steps()->update(['passed_qty' => 2]);
+
+        $writes = [];
+        DB::listen(function ($query) use (&$writes) {
+            if (preg_match('/^(update|insert into) "(warehouse_stocks|materials)"/', $query->sql, $match)) {
+                $writes[] = $match[2];
+            }
+        });
+        $this->send('cancel');
+
+        // A booking locks a balance before its material, so a call-off may not
+        // wait for a balance while it holds the material.
+        $firstMaterial = array_search('materials', $writes, true);
+        $this->assertNotFalse($firstMaterial);
+        $this->assertNotContains('warehouse_stocks', array_slice($writes, $firstMaterial));
+        $this->assertSame([2.0, 2.0], WarehouseStock::whereNotNull('material_lot_id')->orderBy('warehouse_id')->pluck('quantity')->map(fn ($q) => (float) $q)->all());
+    }
+
+    public function test_what_an_order_has_taken_from_each_lot_follows_what_each_was_charged(): void
+    {
+        $this->setting('lot_tracking_enabled', true);
+        $first = $this->lot('A', 2, '2027-01-01');
+        $second = $this->lot('B', 2, '2027-06-01');
+        $allocation = $this->allocate();
+        // Used 4: 3 booked off A, which has 1 left picked, and 1 off B, none left picked.
+        $allocation->update(['consumed_qty' => 4, 'consumption_recorded' => true]);
+        AllocationLotPick::where('material_lot_id', $first->id)->update(['picked_qty' => 1, 'location_deducted_qty' => 3]);
+        AllocationLotPick::where('material_lot_id', $second->id)->update(['picked_qty' => 0, 'location_deducted_qty' => 1]);
+        $usage = app(OpenOrderUsage::class);
+
+        $this->assertEqualsWithDelta(3, $usage->takenFromLot($first->id), 0.0001);
+        $this->assertEqualsWithDelta(1, $usage->takenFromLot($second->id), 0.0001);
+
+        // Charged less than it took: the rest comes from what is picked and not charged.
+        AllocationLotPick::where('material_lot_id', $first->id)->update(['picked_qty' => 3, 'location_deducted_qty' => 1]);
+        AllocationLotPick::where('material_lot_id', $second->id)->update(['picked_qty' => 1, 'location_deducted_qty' => 1]);
+        $this->assertEqualsWithDelta(3, $usage->takenFromLot($first->id), 0.0001);
+        $this->assertEqualsWithDelta(1, $usage->takenFromLot($second->id), 0.0001);
+
+        // Charged more than it took, after a correction down that booked nothing.
+        $allocation->update(['consumed_qty' => 2]);
+        AllocationLotPick::query()->update(['picked_qty' => 2, 'location_deducted_qty' => 0]);
+        AllocationLotPick::where('material_lot_id', $first->id)->update(['location_deducted_qty' => 3]);
+        AllocationLotPick::where('material_lot_id', $second->id)->update(['location_deducted_qty' => 1]);
+        $allocation->update(['allocated_qty' => 0]);
+        $this->assertEqualsWithDelta(1.5, $usage->takenFromLot($first->id), 0.0001);
+        $this->assertEqualsWithDelta(0.5, $usage->takenFromLot($second->id), 0.0001);
+    }
+
     public function test_undoing_the_migration_puts_the_picks_of_a_lot_together(): void
     {
         $migration = require database_path('migrations/2026_12_01_100000_allow_several_picks_of_a_lot_per_allocation.php');
@@ -540,6 +628,37 @@ class CalledOffOrderMaterialTest extends TestCase
         $this->assertEqualsWithDelta(1, (float) $pick->fresh()->location_deducted_qty, 0.0001);
         $migration->up();
         $this->assertSame($lot->id, AllocationLotPick::sole()->material_lot_id);
+    }
+
+    public function test_undoing_the_migration_keeps_the_warehouse_a_lot_was_charged_in(): void
+    {
+        $migration = require database_path('migrations/2026_12_01_100000_allow_several_picks_of_a_lot_per_allocation.php');
+        $this->setting('lot_tracking_enabled', true);
+        $lot = $this->lot('A', 4, '2027-01-01');
+        $old = $this->storeWithLot('WH1', $lot);
+        $new = $this->storeWithLot('WH2', $lot);
+        $pick = AllocationLotPick::where('material_allocation_id', $this->allocate()->id)->sole();
+        $pick->update(['picked_qty' => 1, 'consumption_warehouse_id' => $old->id]);
+        $second = AllocationLotPick::create([...$pick->only('material_allocation_id', 'material_lot_id', 'picking_strategy'), 'picked_qty' => 3, 'consumption_warehouse_id' => $new->id]);
+
+        // Charged only in the second warehouse: one pick can still say so.
+        $second->update(['location_deducted_qty' => 3]);
+        $migration->down();
+        $this->assertSame(['A' => 4.0], $this->picks());
+        $this->assertSame([$new->id, 3.0], [AllocationLotPick::sole()->consumption_warehouse_id, (float) AllocationLotPick::sole()->location_deducted_qty]);
+        $migration->up();
+
+        // Charged in both, it cannot: nothing is changed.
+        AllocationLotPick::sole()->update(['picked_qty' => 1, 'location_deducted_qty' => 1, 'consumption_warehouse_id' => $old->id]);
+        AllocationLotPick::create([...$pick->only('material_allocation_id', 'material_lot_id', 'picking_strategy'), 'picked_qty' => 3, 'location_deducted_qty' => 3, 'consumption_warehouse_id' => $new->id]);
+        try {
+            $migration->down();
+            $this->fail('Undoing the migration merged what two warehouses were charged.');
+        } catch (\RuntimeException $e) {
+            $this->assertStringContainsString('No rows or schema were changed', $e->getMessage());
+        }
+        $this->assertSame([[$old->id, 1.0], [$new->id, 3.0]], AllocationLotPick::orderBy('id')->get()
+            ->map(fn ($pick) => [$pick->consumption_warehouse_id, (float) $pick->location_deducted_qty])->all());
     }
 
     public function test_returning_part_of_an_allocation_keeps_the_lots_that_were_used(): void
@@ -869,6 +988,32 @@ class CalledOffOrderMaterialTest extends TestCase
         app(LegacyMachineCounting::class)->countStep(new TopicMapping, ['line_id' => $this->order->line_id, 'step_number' => 2], [], null);
 
         $this->assertEquals(4, (float) $second->fresh()->passed_qty);
+
+        // Also once the step before has caught up: finishing passed nothing on.
+        $this->step->update(['passed_qty' => 4]);
+        app(LegacyMachineCounting::class)->countStep(new TopicMapping, ['line_id' => $this->order->line_id, 'step_number' => 2], [], null);
+
+        $this->assertEquals(5, (float) $second->fresh()->passed_qty);
+    }
+
+    public function test_pulses_after_a_step_was_finished_count_once_those_it_passed_on_are_in(): void
+    {
+        $this->step->update(['passed_qty' => 4]);
+        $second = BatchStep::factory()->create(['batch_id' => $this->batch->id, 'step_number' => 2, 'status' => BatchStep::STATUS_IN_PROGRESS, 'workstation_id' => null, 'passed_qty' => 1, 'scrap_qty' => 0]);
+        $this->order->update(['line_id' => Line::factory()->create()->id]);
+        $this->machineFinishes($second); // passes on the other 3
+        $this->assertEquals(4, (float) $second->fresh()->passed_qty);
+        $pulse = fn () => app(LegacyMachineCounting::class)->countStep(new TopicMapping, ['line_id' => $this->order->line_id, 'step_number' => 2], [], null);
+
+        // One more piece reaches it after that.
+        $this->step->update(['passed_qty' => 5]);
+        foreach ([1, 2, 3] as $piece) {
+            $pulse();
+        }
+        $this->assertEquals(4, (float) $second->fresh()->passed_qty);
+
+        $pulse();
+        $this->assertEquals(5, (float) $second->fresh()->passed_qty);
     }
 
     public function test_pieces_reported_on_the_order_have_used_their_material(): void

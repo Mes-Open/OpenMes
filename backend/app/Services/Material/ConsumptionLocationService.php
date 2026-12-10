@@ -260,7 +260,14 @@ class ConsumptionLocationService
         if ($delta > 0) {
             $room = $picks->map(fn ($pick) => max(0.0, round((float) $pick->picked_qty - (float) $pick->location_deducted_qty, 4)))->all();
             $shares = Proportion::split($delta, $room, $room, 4);
-            $over = Proportion::split(round($delta - array_sum($shares), 4), $this->whereLotsAreNow($picks, $picked), decimals: 4);
+            $beyond = round($delta - array_sum($shares), 4);
+            if ($beyond > 0) {
+                foreach ($this->picksWhereLotsAreNow($allocation, $picks) as $id => $pick) {
+                    $picks[$id] = $pick;
+                    $charged[$id] = $picked[$id] = $shares[$id] = 0.0;
+                }
+            }
+            $over = Proportion::split($beyond, $this->whereLotsAreNow($picks, $picked), decimals: 4);
         } else {
             $beyond = $picks->map(fn ($pick) => max(0.0, round((float) $pick->location_deducted_qty - (float) $pick->picked_qty, 4)))->all();
             $first = Proportion::split(-$delta, $beyond, $beyond, 4);
@@ -298,6 +305,36 @@ class ConsumptionLocationService
         ksort($split); // Deterministic lock order, as for the lots.
 
         return $split;
+    }
+
+    /**
+     * A pick charged to nothing yet for each lot whose picks are all charged to
+     * warehouses it has left, so what is used beyond them is booked where the lot
+     * is now. Those picks keep their charges, for a correction to give back.
+     *
+     * @param  Collection<int, AllocationLotPick>  $picks
+     * @return array<int, AllocationLotPick> by id
+     */
+    private function picksWhereLotsAreNow(MaterialAllocation $allocation, Collection $picks): array
+    {
+        $created = [];
+
+        foreach ($picks->groupBy('material_lot_id') as $ofLot) {
+            $lot = $ofLot->first()->lot;
+            if (! $lot?->warehouse_id || $ofLot->contains(fn ($pick) => $pick->consumption_warehouse_id === null
+                || $pick->consumption_warehouse_id == $lot->warehouse_id)) {
+                continue;
+            }
+
+            $pick = $allocation->lotPicks()->create([
+                'material_lot_id' => $lot->id,
+                'picked_qty' => 0,
+                'picking_strategy' => $ofLot->first()->picking_strategy,
+            ])->setRelation('lot', $lot);
+            $created[$pick->id] = $pick;
+        }
+
+        return $created;
     }
 
     /**

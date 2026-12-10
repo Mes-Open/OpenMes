@@ -137,10 +137,12 @@ class ActionExecutor
 
             app(BatchService::class)->guardCalledOff($step);
 
+            $remainder = $step->availableQty();
             $step->update([
                 'status' => $newStatus,
                 // Whatever was not scrapped goes on, as when an operator finishes it.
-                'passed_qty' => (float) $step->passed_qty + $step->availableQty(),
+                'passed_qty' => (float) $step->passed_qty + $remainder,
+                'finish_credit_qty' => $remainder,
                 'completed_at' => now(),
             ]);
 

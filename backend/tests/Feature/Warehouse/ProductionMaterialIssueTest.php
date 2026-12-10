@@ -205,6 +205,18 @@ class ProductionMaterialIssueTest extends TestCase
         $this->assertSame([[100.0, $lot->id, true], [10.0, $lot->id, true], [20.0, null, true]], $this->linesOf($this->release($order)));
     }
 
+    public function test_an_order_whose_only_batch_was_cancelled_releases_only_what_that_batch_used(): void
+    {
+        $steel = $this->materialWithStock(500);
+        $order = $this->workOrderUsing($steel);
+        $order->update(['produced_qty' => 0]);
+        $lot = MaterialLot::factory()->create(['material_id' => $steel->id, 'warehouse_id' => $this->raw->id, 'quantity_available' => 460]);
+        $this->cancelledBatch($order, $steel, 20, $lot);
+
+        // The plan of 100 stands in for an order that never counted, not for this one.
+        $this->assertSame([[20.0, $lot->id, true]], $this->linesOf($this->release($order)));
+    }
+
     private function documentMovements(StockDocument $document): int
     {
         return StockMovement::where('source_type', StockMovement::SOURCE_STOCK_DOCUMENT)

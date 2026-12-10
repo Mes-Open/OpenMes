@@ -242,6 +242,7 @@ class BatchService
             $step->update([
                 'status' => BatchStep::STATUS_DONE,
                 'passed_qty' => (float) $step->passed_qty + $remainder,
+                'finish_credit_qty' => $remainder,
                 'completed_at' => now(),
                 'completed_by_id' => $user->id,
                 'duration_minutes' => $durationMinutes,

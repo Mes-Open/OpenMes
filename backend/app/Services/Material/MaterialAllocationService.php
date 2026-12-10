@@ -379,13 +379,16 @@ class MaterialAllocationService
                 ->where('status', MaterialAllocation::STATUS_ALLOCATED)
                 ->get();
 
+            // Use the operator-declared quantity when consumption was recorded —
+            // including an explicit zero (nothing used, return everything). Only
+            // fall back to the planned quantity when nothing was ever declared.
+            $consumed = $allocations->mapWithKeys(fn (MaterialAllocation $allocation) => [$allocation->id => $allocation->consumption_recorded
+                ? (float) $allocation->consumed_qty
+                : (float) $allocation->allocated_qty]);
+            $this->bookLocations($allocations, $consumed->all());
+
             foreach ($allocations as $allocation) {
-                // Use the operator-declared quantity when consumption was recorded —
-                // including an explicit zero (nothing used, return everything). Only
-                // fall back to the planned quantity when nothing was ever declared.
-                $actualConsumed = $allocation->consumption_recorded
-                    ? (float) $allocation->consumed_qty
-                    : (float) $allocation->allocated_qty;
+                $actualConsumed = $consumed[$allocation->id];
 
                 $this->settle($allocation, $actualConsumed, 'Batch #:batch completed — leftover returned to stock');
                 // The leftover goes back to its lots as well, not only to stock.
@@ -425,9 +428,11 @@ class MaterialAllocationService
             $allocations = $this->inUnfinishedBatches($workOrder)
                 ->where('status', MaterialAllocation::STATUS_ALLOCATED)
                 ->get();
+            $consumed = $allocations->mapWithKeys(fn (MaterialAllocation $allocation) => [$allocation->id => $this->consumedSoFar($allocation)])->all();
+            $this->bookLocations($allocations, $consumed);
 
             foreach ($allocations as $allocation) {
-                $released = $this->returnUnused($allocation, 'Batch #:batch — order called off, unused material returned to stock');
+                $released = $this->returnUnused($allocation, 'Batch #:batch — order called off, unused material returned to stock', $consumed[$allocation->id]);
 
                 $allocation->update(['released_qty' => $released['qty'], 'released_lots' => $released['lots'] ?: null]);
             }
@@ -513,9 +518,11 @@ class MaterialAllocationService
                 ->where('batch_id', $batch->id)
                 ->where('status', MaterialAllocation::STATUS_ALLOCATED)
                 ->get();
+            $consumed = $allocations->mapWithKeys(fn (MaterialAllocation $allocation) => [$allocation->id => $this->consumedSoFar($allocation)])->all();
+            $this->bookLocations($allocations, $consumed);
 
             foreach ($allocations as $allocation) {
-                $this->returnUnused($allocation, 'Batch #:batch cancelled — return to stock');
+                $this->returnUnused($allocation, 'Batch #:batch cancelled — return to stock', $consumed[$allocation->id]);
             }
         });
     }
@@ -877,9 +884,8 @@ class MaterialAllocationService
      *
      * @return array{qty: float, lots: list<array{material_lot_id: int, qty: float, strategy: string}>} what went back
      */
-    private function returnUnused(MaterialAllocation $allocation, string $reason): array
+    private function returnUnused(MaterialAllocation $allocation, string $reason, float $consumed): array
     {
-        $consumed = $this->consumedSoFar($allocation);
         $used = $consumed + (float) $allocation->scrap_qty;
         $returned = $this->settle($allocation, $consumed, $reason);
         $lots = $this->lotPicking->returnUnusedForAllocation($allocation, $used);
@@ -1022,6 +1028,23 @@ class MaterialAllocationService
                 ? (int) $item['material_id'] === (int) $allocation->material_id
                 : ($item['material_code'] ?? null) === $allocation->material?->code)
         );
+    }
+
+    /**
+     * Bring the location balances of all these allocations in line before any
+     * of their materials is touched. Recording consumption and posting documents
+     * lock a balance before its material. Settling one allocation after another
+     * would hold the material of the first while it waits for the balance of the
+     * next one, which such a booking may hold while it waits for that material.
+     *
+     * @param  Collection<int, MaterialAllocation>  $allocations
+     * @param  array<int, float>  $consumed  by allocation id
+     */
+    private function bookLocations(Collection $allocations, array $consumed): void
+    {
+        foreach ($allocations as $allocation) {
+            $this->consumptionLocation->deduct($allocation, $consumed[$allocation->id] + (float) $allocation->scrap_qty);
+        }
     }
 
     /**
