@@ -610,6 +610,25 @@ class CalledOffOrderMaterialTest extends TestCase
         app(LegacyMachineCounting::class)->countStep(new TopicMapping, ['line_id' => $this->order->line_id, 'step_number' => 1], [], null);
 
         $this->assertEquals(4, (float) $this->step->fresh()->passed_qty);
+
+        // Also when the machine reports it finished again.
+        $this->machineFinishes($this->step);
+        app(LegacyMachineCounting::class)->countStep(new TopicMapping, ['line_id' => $this->order->line_id, 'step_number' => 1], [], null);
+        $this->assertEquals(4, (float) $this->step->fresh()->passed_qty);
+    }
+
+    public function test_a_step_reported_finished_again_keeps_what_is_left_to_count(): void
+    {
+        $this->order->update(['line_id' => Line::factory()->create()->id]);
+        $this->step->update(['passed_qty' => 1]);
+        $this->machineFinishes($this->step); // passes on the other 3
+        $this->machineFinishes($this->step);
+
+        foreach ([1, 2, 3] as $piece) {
+            app(LegacyMachineCounting::class)->countStep(new TopicMapping, ['line_id' => $this->order->line_id, 'step_number' => 1], [], null);
+        }
+
+        $this->assertEquals(4, (float) $this->step->fresh()->passed_qty);
     }
 
     public function test_what_an_order_has_taken_from_each_lot_follows_what_each_was_charged(): void
