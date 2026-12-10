@@ -11,6 +11,7 @@ use App\Models\User;
 use App\Models\WorkOrder;
 use App\Services\Material\MaterialAllocationService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Inertia\Testing\AssertableInertia;
 use Tests\TestCase;
 
 /**
@@ -61,6 +62,41 @@ class WorkOrderMaterialReconciliationTest extends TestCase
     private function base(): string
     {
         return "/admin/work-orders/{$this->workOrder->id}";
+    }
+
+    public function test_the_page_lists_the_allocations_pulled_for_the_order(): void
+    {
+        // The panel reads a top-level `allocations` prop, next to `stops` and
+        // `changeRequests`. Nested under `workOrder` it rendered empty.
+        $this->actingAs($this->admin())
+            ->get($this->base())
+            ->assertOk()
+            ->assertInertia(fn (AssertableInertia $page) => $page
+                ->component('admin/work-orders/Show')
+                ->has('allocations', 1)
+                ->where('allocations.0.id', $this->allocation->id)
+                ->where('allocations.0.material_code', 'M1')
+            );
+    }
+
+    public function test_a_partial_reload_after_a_step_action_returns_the_allocations(): void
+    {
+        // Starting or completing a step reloads only some props. Allocations is a
+        // top-level prop, so it must be listed there, or the panel goes stale.
+        // The first visit sets the asset version a partial reload has to match.
+        $this->actingAs($this->admin())->get($this->base())->assertOk();
+
+        $this->get($this->base(), [
+            'X-Inertia' => 'true',
+            'X-Inertia-Version' => \Inertia\Inertia::getVersion(),
+            'X-Inertia-Partial-Component' => 'admin/work-orders/Show',
+            'X-Inertia-Partial-Data' => 'workOrder,allocations',
+        ])
+            ->assertOk()
+            ->assertJsonPath('props.workOrder.id', $this->workOrder->id)
+            ->assertJsonCount(1, 'props.allocations')
+            ->assertJsonPath('props.allocations.0.id', $this->allocation->id)
+            ->assertJsonMissingPath('props.stops');
     }
 
     public function test_admin_records_consumption(): void

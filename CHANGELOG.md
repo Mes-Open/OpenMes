@@ -503,6 +503,9 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
   counters*, which a supervisor without that tab does not see. Both views now use the
   tabs the role grants. Only the display changes; the administrator's permissions stay
   the same.
+- **A work order's materials reconciliation lists its materials again.** The panel always
+  said there was nothing to reconcile, even on an order that had used up its materials, so
+  consumption could not be recorded and leftovers could not be returned from that page.
 - **The planner no longer cuts off a line's name.** In a row with one lane of orders the
   name under the line code lost the bottom of its letters, or disappeared completely.
 - **User administration no longer gives more rights than the editor has.** Someone who is
