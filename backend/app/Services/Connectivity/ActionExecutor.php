@@ -138,11 +138,16 @@ class ActionExecutor
             app(BatchService::class)->guardCalledOff($step);
 
             $remainder = $step->availableQty();
+            // A machine may report a finished step again: what finishing it the
+            // first time passed on stays to be counted. Unknown stays unknown.
+            $credit = $step->status === BatchStep::STATUS_DONE
+                ? ($step->finish_credit_qty === null ? null : round((float) $step->finish_credit_qty + $remainder, 2))
+                : $remainder;
             $step->update([
                 'status' => $newStatus,
                 // Whatever was not scrapped goes on, as when an operator finishes it.
                 'passed_qty' => (float) $step->passed_qty + $remainder,
-                'finish_credit_qty' => $remainder,
+                'finish_credit_qty' => $credit,
                 'completed_at' => now(),
             ]);
 
