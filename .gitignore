@@ -10,6 +10,8 @@ docker-compose.override.yml
 backend/vendor/
 backend/node_modules/
 backend/.env
+# Written while the Docker image is built (backend/scripts/write-build-info.php).
+backend/build-info.json
 backend/.env.backup
 backend/storage/*.key
 backend/storage/framework/cache/*
