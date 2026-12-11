@@ -8225,5 +8225,7 @@
     "No material: :material is not in the stock list.": "Brak materiału: :material nie ma w kartotece materiałów.",
     "Material for up to :qty :unit after planned orders; :material runs out first (:available :left_unit left).": "Po zaplanowanych zleceniach materiału wystarczy na maksymalnie :qty :unit; najpierw skończy się :material (zostało :available :left_unit).",
     "planned orders ahead take :qty": "wcześniejsze zlecenia z planu zużyją :qty",
-    ":material: :missing :unit missing (needs :required, :available left after other orders)": ":material: brakuje :missing :unit (potrzeba :required, po innych zleceniach zostaje :available)"
+    ":material: :missing :unit missing (needs :required, :available left after other orders)": ":material: brakuje :missing :unit (potrzeba :required, po innych zleceniach zostaje :available)",
+    "commit :sha": "rewizja :sha",
+    "built :date": "zbudowano :date"
 }

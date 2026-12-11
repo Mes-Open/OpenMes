@@ -1,9 +1,14 @@
 .git
+# …except what names the commit being built (backend/scripts/write-build-info.php).
+!.git/HEAD
+!.git/refs
+!.git/packed-refs
 .github
 *.md
 backend/node_modules
 backend/vendor
 backend/.env
+backend/build-info.json
 backend/storage/logs/*
 backend/storage/framework/cache/*
 backend/storage/framework/sessions/*

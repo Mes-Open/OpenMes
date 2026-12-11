@@ -321,6 +321,11 @@ class UpdateApplier
         // 6. Cleanup temp
         $this->deleteDirectory($tempDir);
 
+        // The code is now the release's, not what the Docker image was built
+        // from: its commit and build date (#248) no longer describe it. Only
+        // here, after success — a rolled-back update still runs that build.
+        \App\Support\BuildInfo::forget();
+
         // 7. Clear caches
         $this->setStatus([
             'state'    => 'migrating',

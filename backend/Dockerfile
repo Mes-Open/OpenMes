@@ -112,6 +112,14 @@ RUN npm ci && npm run build
 # Clean up node_modules + the build-only workspace sources to reduce image size
 RUN rm -rf node_modules /var/www/packages
 
+# Which build this is (#248): the commit and the build date, shown next to the
+# version. The commit comes from the build context's .git — only HEAD and the
+# refs are let through .dockerignore — and is simply left out when there is no
+# .git (a downloaded archive). The context is mounted rather than copied, so a
+# missing .git does not fail the build and nothing of it stays in the image.
+RUN --mount=type=bind,source=.,target=/tmp/build-context \
+    php scripts/write-build-info.php /tmp/build-context/.git build-info.json
+
 # Copy entrypoint script
 COPY backend/docker-entrypoint.sh /usr/local/bin/
 RUN chmod +x /usr/local/bin/docker-entrypoint.sh

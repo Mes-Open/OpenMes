@@ -41,6 +41,9 @@ class KeyIntrospectionController extends Controller
                     'warehouse' => ModuleRegistry::isModuleEnabled('warehouse'),
                 ],
                 'app_version' => config('version.current'),
+                // Which build exactly (#248); null when the image was built without git.
+                'app_commit' => \App\Support\BuildInfo::get()['commit'],
+                'app_built_at' => \App\Support\BuildInfo::get()['built_at'],
             ],
         ]);
     }
