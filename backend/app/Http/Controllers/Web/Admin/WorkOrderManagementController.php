@@ -252,7 +252,7 @@ class WorkOrderManagementController extends Controller
                     'price_currency' => $workOrder->effectivePriceCurrency(),
                 ],
                 'custom_fields' => $workOrder->custom_fields,
-                'process_snapshot' => $workOrder->process_snapshot,
+                'process_snapshot' => \App\Support\RecipeVisibility::snapshotForViewer($workOrder->process_snapshot),
                 'estimated_standard_production_minutes' => $workOrder->estimatedStandardProductionMinutes(),
                 'created_at' => $workOrder->created_at->toISOString(),
                 'completed_at' => $workOrder->completed_at?->toISOString(),
@@ -261,7 +261,7 @@ class WorkOrderManagementController extends Controller
                 'batches' => $batches,
                 'issues' => $issues,
                 'activity' => $this->activityFeed($workOrder),
-                'allocations' => $allocations,
+                'allocations' => \App\Support\RecipeVisibility::allocationRows($allocations->all()),
             ],
             'canReclassify' => $canReclassify,
             'materials' => $canReclassify

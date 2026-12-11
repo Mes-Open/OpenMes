@@ -134,10 +134,12 @@ class BatchService
         if ($short === []) {
             return;
         }
-        $items = collect($short)->map(fn ($line) => trim(($line['material_code'] ?? $line['material_name'] ?? '?').' ('.__('missing :qty :unit', [
+        // How much is missing restates the recipe: only the materials for a user kept from it (#344).
+        $withQty = \App\Support\RecipeVisibility::canSee();
+        $items = collect($short)->map(fn ($line) => trim(($line['material_code'] ?? $line['material_name'] ?? '?').($withQty ? ' ('.__('missing :qty :unit', [
             'qty' => rtrim(rtrim(number_format((float) $line['missing_qty'], 3, '.', ''), '0'), '.'),
             'unit' => $line['unit_of_measure'] ?? '',
-        ]).')'))->implode(', ');
+        ]).')' : '')))->implode(', ');
 
         throw new \DomainException(__('Production hold: stock does not cover order :order. Missing: :items.', ['order' => $workOrder->order_no, 'items' => $items]));
     }

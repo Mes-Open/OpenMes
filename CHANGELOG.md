@@ -9,6 +9,16 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Added
 
+- **The recipe can be hidden from a role.** A new permission in *Settings → Access → Recipe*,
+  *See recipe quantities*, held by every existing role after the upgrade. Taken from a role, its users
+  no longer get the quantities and proportions of materials: on the operator's order screen (bill of
+  materials, need / have / missing, "can build"), in the order queue, on the supervisor's and admin's
+  order pages, in the "how much can we make" hint, in the lot pick before a step and on the packing
+  station, and the BOM, material and allocation-preview API endpoints refuse or leave them out. They
+  are removed on the server, so they are not in the page data either, and stock messages name the
+  material without the quantity. The order still says which material, at which step and from which
+  lot; lots are chosen without quantities and the server fills them, in the order chosen (#344).
+
 - **How much can we make?** When creating an order, the form now shows under *Planned Qty*
   how much of the product there is material for, after the planned orders have taken
   theirs, and which component runs out first. It uses the BOMs chosen in the form, and turns

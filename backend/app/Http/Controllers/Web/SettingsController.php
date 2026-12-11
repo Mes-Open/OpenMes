@@ -902,9 +902,11 @@ class SettingsController extends Controller
                 ->all();
         }
 
-        // The same matrix for the quality permissions (inspector / disposition).
+        // The same matrix for the grantable permissions: quality (inspector /
+        // disposition) and reading recipe quantities (#344).
+        $grantable = [...InspectionPermissions::ALL, \App\Support\RecipeVisibility::PERMISSION];
         $grantMatrix = $roles->mapWithKeys(fn ($role) => [
-            $role->name => $role->permissions->pluck('name')->intersect(InspectionPermissions::ALL)->values()->all(),
+            $role->name => $role->permissions->pluck('name')->intersect($grantable)->values()->all(),
         ]);
 
         return Inertia::render('settings/Access', [
@@ -913,7 +915,10 @@ class SettingsController extends Controller
                 ->values(),
             'roles' => $roles->pluck('name')->values(),
             'matrix' => $matrix,
-            'grants' => InspectionPermissions::options(),
+            'grants' => [
+                ...array_map(fn ($o) => $o + ['group' => 'quality'], InspectionPermissions::options()),
+                ...\App\Support\RecipeVisibility::options(),
+            ],
             'grantMatrix' => $grantMatrix,
             // Work-order abilities per role, shown read-only next to the tab
             // matrix: the Orders tab opens the list, these decide who may
@@ -932,6 +937,26 @@ class SettingsController extends Controller
      * its tab:* permissions with the submitted set, preserving non-tab perms.
      * The quality grants work the same way, for the roles the form sent them for.
      */
+    /**
+     * Create a grantable permission on first use. The recipe permission (#344)
+     * means "may read recipes" for everyone until it exists, so when it is
+     * created here every role gets it first — ticking it for one role must not
+     * take it from all the others.
+     */
+    private function ensureGrantablePermission(string $name): void
+    {
+        if (\Spatie\Permission\Models\Permission::where('name', $name)->where('guard_name', 'web')->exists()) {
+            return;
+        }
+
+        \Spatie\Permission\Models\Permission::findOrCreate($name, 'web');
+
+        if ($name === \App\Support\RecipeVisibility::PERMISSION) {
+            \Spatie\Permission\Models\Role::where('guard_name', 'web')->get()->each->givePermissionTo($name);
+            app()[\Spatie\Permission\PermissionRegistrar::class]->forgetCachedPermissions();
+        }
+    }
+
     public function updateAccess(UpdateRoleTabAccessRequest $request)
     {
         $validated = $request->validated();
@@ -961,9 +986,10 @@ class SettingsController extends Controller
 
             if (array_key_exists($roleName, $grants)) {
                 foreach ($grants[$roleName] as $name) {
-                    \Spatie\Permission\Models\Permission::findOrCreate($name, 'web');
+                    $this->ensureGrantablePermission($name);
                 }
-                $names = $names->reject(fn ($p) => in_array($p, InspectionPermissions::ALL, true))
+                $grantable = [...InspectionPermissions::ALL, \App\Support\RecipeVisibility::PERMISSION];
+                $names = $names->reject(fn ($p) => in_array($p, $grantable, true))
                     ->merge($grants[$roleName]);
             }
 

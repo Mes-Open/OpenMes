@@ -34,6 +34,12 @@ class ProducibleQuantityController extends Controller
             $product->isCountedInPieces() ? 0 : 2,
         ));
 
+        // How much can be made, beside the stock it is made from, is the recipe's
+        // ratio: not for a role kept from the recipe (#344).
+        if (! \App\Support\RecipeVisibility::canSee()) {
+            return response()->json(['data' => ['recipe_hidden' => true]]);
+        }
+
         return response()->json(['data' => [
             // Null without a BOM that names materials: none limits it.
             'quantity' => $producible['quantity'] ?? null,

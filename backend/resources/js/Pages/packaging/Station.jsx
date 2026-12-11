@@ -163,7 +163,8 @@ export default function Station() {
         for (const c of pickStep.candidates) {
             const lotId = pickStep.picks[c.material_id];
             if (!lotId) { setPickStep((p) => ({ ...p, error: __('Choose a lot for every material.') })); return; }
-            picks[c.material_id] = [{ material_lot_id: Number(lotId), picked_qty: c.required_qty }];
+            // Without the recipe permission (#344) the quantity is the server's to fill.
+            picks[c.material_id] = [c.recipe_hidden ? { material_lot_id: Number(lotId) } : { material_lot_id: Number(lotId), picked_qty: c.required_qty }];
         }
         setPickStep((p) => ({ ...p, loading: true, error: null }));
         try {
@@ -1028,7 +1029,7 @@ export default function Station() {
                             <div key={c.material_id}>
                                 <div className="mb-[7px] flex items-baseline justify-between gap-3">
                                     <span id={`pick-${c.material_id}`} className="text-[13px] font-semibold text-om-ink">{c.material_name}</span>
-                                    <span className="whitespace-nowrap font-mono text-[11px] text-om-muted">{c.required_qty} {c.unit_of_measure}</span>
+                                    {!c.recipe_hidden && <span className="whitespace-nowrap font-mono text-[11px] text-om-muted">{c.required_qty} {c.unit_of_measure}</span>}
                                 </div>
                                 <div role="radiogroup" aria-labelledby={`pick-${c.material_id}`} className="flex flex-col gap-[5px]">
                                     {(c.candidates ?? []).map((l) => {
@@ -1201,13 +1202,14 @@ function PackingStepRow({ step, open, onToggle, onPick }) {
                                                     <div className="truncate text-[13px] text-om-ink">{m.name}</div>
                                                     {m.lots?.length > 0 && <div className="truncate font-mono text-[10px] text-om-faint">{__('LOT')} {m.lots.map((l) => l.lot_number).join(', ')}</div>}
                                                 </div>
-                                                <span className="font-mono text-[11.5px] text-om-muted">{m.quantity_per_basis} {m.unit_of_measure}</span>
+                                                {/* No quantities for a role kept from the recipe (#344). */}
+                                                <span className="font-mono text-[11.5px] text-om-muted">{m.quantity_per_basis !== undefined ? `${m.quantity_per_basis} ${m.unit_of_measure ?? ''}` : ''}</span>
                                                 {m.status === 'pending' ? (
                                                     <span className="text-[11.5px] font-medium text-om-downtime">{m.needs_pick ? __('To pick') : __('Pending')}</span>
                                                 ) : (
                                                     <div className="flex items-center gap-2">
                                                         <ProgressBar value={used} className="h-1 flex-1" color={used >= 100 ? 'var(--color-om-running)' : undefined} />
-                                                        <span className="whitespace-nowrap font-mono text-[11px] text-om-ink">{m.consumed_qty} / {m.allocated_qty}</span>
+                                                        {m.allocated_qty !== undefined && <span className="whitespace-nowrap font-mono text-[11px] text-om-ink">{m.consumed_qty} / {m.allocated_qty}</span>}
                                                     </div>
                                                 )}
                                             </div>

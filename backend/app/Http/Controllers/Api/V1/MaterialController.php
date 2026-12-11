@@ -86,7 +86,10 @@ class MaterialController extends Controller
         $data['reserved_quantity'] = $material->reserved_quantity ?? 0;
         $data['lots'] = $lots;
         $data['recent_movements'] = $recentMovements;
-        $data['bom_usage'] = $bomUsage;
+        // The BOM lines this material is on are the recipe (#344).
+        $data['bom_usage'] = \App\Support\RecipeVisibility::canSee()
+            ? $bomUsage
+            : $bomUsage->map(fn ($row) => array_diff_key($row, array_flip(\App\Support\RecipeVisibility::BOM_QUANTITY_KEYS)))->values();
 
         return response()->json(['data' => $data]);
     }

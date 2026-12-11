@@ -137,7 +137,7 @@ class WorkOrderController extends Controller
                 'priority' => $workOrder->priority,
                 'due_date' => $workOrder->due_date?->toDateString(),
                 'description' => $workOrder->description,
-                'process_snapshot' => $workOrder->process_snapshot,
+                'process_snapshot' => \App\Support\RecipeVisibility::snapshotForViewer($workOrder->process_snapshot),
                 'created_at' => $workOrder->created_at->toISOString(),
                 'line_name' => $workOrder->line?->name,
                 'product_type_name' => $workOrder->productType?->name,

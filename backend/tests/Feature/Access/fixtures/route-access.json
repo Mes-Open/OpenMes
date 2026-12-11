@@ -3989,7 +3989,7 @@
             "Admin": "allow",
             "Supervisor": "allow",
             "Operator": "allow",
-            "no-role": "allow"
+            "no-role": "deny"
         },
         "GET api/v1/process-templates/{processTemplate}/bom-items/requirements": {
             "payload": true,
@@ -3997,7 +3997,7 @@
             "Admin": "allow",
             "Supervisor": "allow",
             "Operator": "allow",
-            "no-role": "allow"
+            "no-role": "deny"
         },
         "GET api/v1/process-templates/{processTemplate}/qc-templates": {
             "unresolved": [

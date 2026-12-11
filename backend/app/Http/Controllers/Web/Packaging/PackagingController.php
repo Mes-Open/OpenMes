@@ -481,8 +481,8 @@ class PackagingController extends Controller
         abort_unless($batchStep->kind === TemplateStep::KIND_PACKING, 404);
 
         return response()->json([
-            'materials' => $packing->packingMaterials($batchStep),
-            'candidates' => $batchStep->status === BatchStep::STATUS_READY ? $allocations->pickPreviewForStep($batchStep) : [],
+            'materials' => \App\Support\RecipeVisibility::allocationRows($packing->packingMaterials($batchStep)),
+            'candidates' => $batchStep->status === BatchStep::STATUS_READY ? \App\Support\RecipeVisibility::pickPreview($allocations->pickPreviewForStep($batchStep)) : [],
         ]);
     }
 
@@ -497,7 +497,7 @@ class PackagingController extends Controller
         }
 
         return response()->json([
-            'materials' => $packing->packingMaterials($step),
+            'materials' => \App\Support\RecipeVisibility::allocationRows($packing->packingMaterials($step)),
             'message' => __('Packing step :name started - packaging reserved.', ['name' => $step->name]),
         ]);
     }
