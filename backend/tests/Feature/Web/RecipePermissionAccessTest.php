@@ -89,6 +89,30 @@ class RecipePermissionAccessTest extends TestCase
         $this->assertTrue(Role::findByName('Operator', 'web')->hasPermissionTo(RecipeVisibility::PERMISSION));
     }
 
+    public function test_before_it_exists_the_matrix_shows_it_held_and_an_empty_list_takes_it_away(): void
+    {
+        $this->reseed();
+        \Spatie\Permission\Models\Permission::where('name', RecipeVisibility::PERMISSION)->delete();
+        app(PermissionRegistrar::class)->forgetCachedPermissions();
+        $admin = User::factory()->create();
+        $admin->assignRole('Admin');
+
+        // Every role reads recipes until the permission exists, and the page says so.
+        $this->actingAs($admin)->get('/settings/access')
+            ->assertInertia(fn (Assert $page) => $page
+                ->where('grantMatrix.Operator', fn ($granted) => collect($granted)->contains(RecipeVisibility::PERMISSION))
+                ->where('grantMatrix.Supervisor', fn ($granted) => collect($granted)->contains(RecipeVisibility::PERMISSION)));
+
+        $this->actingAs($admin)->post('/settings/access', [
+            'access' => ['Operator' => []],
+            'grants' => ['Operator' => []],
+        ])->assertSessionHasNoErrors();
+        app(PermissionRegistrar::class)->forgetCachedPermissions();
+
+        $this->assertFalse(Role::findByName('Operator', 'web')->hasPermissionTo(RecipeVisibility::PERMISSION));
+        $this->assertTrue(Role::findByName('Supervisor', 'web')->hasPermissionTo(RecipeVisibility::PERMISSION));
+    }
+
     public function test_an_unknown_grant_is_refused(): void
     {
         $this->reseed();

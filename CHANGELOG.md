@@ -14,7 +14,8 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
   no longer get the quantities and proportions of materials: on the operator's order screen (bill of
   materials, need / have / missing, "can build"), in the order queue, on the supervisor's and admin's
   order pages, in the "how much can we make" hint, in the lot pick before a step and on the packing
-  station, and the BOM, material and allocation-preview API endpoints refuse or leave them out. They
+  station, and the BOM, material and allocation-preview API endpoints refuse or leave them out (the
+  material's stock history keeps receipts and adjustments, not what production took). They
   are removed on the server, so they are not in the page data either, and stock messages name the
   material without the quantity. The order still says which material, at which step and from which
   lot; lots are chosen without quantities and the server fills them, in the order chosen (#344).

@@ -68,7 +68,9 @@ class MaterialController extends Controller
                 'source_id' => $mv->source_id,
                 'reason' => $mv->reason,
                 'performed_by' => $mv->performedBy ? ['name' => $mv->performedBy->name] : null,
-            ]);
+            ])
+            ->all();
+        $recentMovements = \App\Support\RecipeVisibility::movementRows($recentMovements);
 
         $bomUsage = $material->bomItems->map(fn ($item) => [
             'id' => $item->id,

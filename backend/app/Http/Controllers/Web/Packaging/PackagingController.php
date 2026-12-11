@@ -76,7 +76,7 @@ class PackagingController extends Controller
             ? $selection->resolve($request, (int) $lineId, allowOtherLines: true)?->only(['id', 'code', 'name'])
             : null;
 
-        $packingSteps = $this->packing()->openPackingSteps($selectedWorkstation['id'] ?? null);
+        $packingSteps = \App\Support\RecipeVisibility::packingSteps($this->packing()->openPackingSteps($selectedWorkstation['id'] ?? null));
 
         return Inertia::render('packaging/Station', compact('scannerMode', 'labelTemplates', 'currentShift', 'line', 'selectedWorkstation', 'packingSteps'));
     }
@@ -96,7 +96,7 @@ class PackagingController extends Controller
     {
         $workstationId = $request->session()->get('selected_workstation_id') ?: null;
 
-        return response()->json(['steps' => $packing->openPackingSteps($workstationId)]);
+        return response()->json(['steps' => \App\Support\RecipeVisibility::packingSteps($packing->openPackingSteps($workstationId))]);
     }
 
     public function items()

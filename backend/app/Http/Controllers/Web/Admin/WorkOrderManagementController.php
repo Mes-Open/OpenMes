@@ -159,7 +159,7 @@ class WorkOrderManagementController extends Controller
                 'lot_id' => $p->material_lot_id,
                 'lot_number' => $p->lot?->lot_number,
                 'picked_qty' => (float) $p->picked_qty,
-            ])->values(),
+            ])->values()->all(),
         ])->values();
 
         // Change control (#182): the stop history with durations, and every change

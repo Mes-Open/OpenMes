@@ -6,12 +6,23 @@ use App\Support\InspectionPermissions;
 use App\Support\RecipeVisibility;
 use App\Support\TabRegistry;
 use Illuminate\Database\Seeder;
+use Illuminate\Support\Facades\DB;
 use Spatie\Permission\Models\Permission;
 use Spatie\Permission\Models\Role;
 
 class RolesAndPermissionsSeeder extends Seeder
 {
     public function run(): void
+    {
+        // One unit of work: the first-seed grants (inspection, recipe) are decided
+        // by whether their permissions exist yet, so a start killed between
+        // creating a permission and granting it must leave neither behind.
+        DB::transaction(fn () => $this->seedRolesAndPermissions());
+
+        app()[\Spatie\Permission\PermissionRegistrar::class]->forgetCachedPermissions();
+    }
+
+    private function seedRolesAndPermissions(): void
     {
         app()[\Spatie\Permission\PermissionRegistrar::class]->forgetCachedPermissions();
 

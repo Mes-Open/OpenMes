@@ -305,9 +305,11 @@ class RecipeVisibilityTest extends TestCase
         $rows = RecipeVisibility::allocationRows([[
             'name' => 'Carton', 'quantity_per_basis' => 1, 'per' => 'carton', 'required_qty' => 10, 'allocated_qty' => 10, 'consumed_qty' => 4,
             'lots' => [['lot_number' => 'C-1', 'qty' => 10]],
+            'picks' => collect([['lot_number' => 'C-2', 'picked_qty' => 3]]),
         ]]);
 
-        $this->assertSame([['name' => 'Carton', 'lots' => [['lot_number' => 'C-1']]]], $rows);
+        // The basis (per carton) is how the material is used, not how much: it stays.
+        $this->assertSame([['name' => 'Carton', 'per' => 'carton', 'lots' => [['lot_number' => 'C-1']], 'picks' => [['lot_number' => 'C-2']]]], $rows);
     }
 
     public function test_without_the_permission_defined_the_recipe_stays_visible(): void
@@ -316,5 +318,88 @@ class RecipeVisibilityTest extends TestCase
         app(PermissionRegistrar::class)->forgetCachedPermissions();
 
         $this->assertTrue(RecipeVisibility::canSee($this->operator->fresh()));
+    }
+
+    /** Start step 1 as the operator, choosing one lot without a quantity: an allocation with a lot pick. */
+    private function startWithLot(MaterialLot $lot): void
+    {
+        $this->asOperator()->post(route('operator.batch-step.start', $this->step), [
+            'picks' => [['material_id' => $this->material->id, 'lots' => [['material_lot_id' => $lot->id]]]],
+        ])->assertSessionHasNoErrors();
+    }
+
+    private function supervisor(bool $seesRecipe): User
+    {
+        Role::findOrCreate('Supervisor', 'web');
+        Permission::findOrCreate('tab:orders', 'web');
+        $supervisor = User::factory()->create();
+        $supervisor->assignRole('Supervisor');
+        $supervisor->givePermissionTo($seesRecipe ? ['tab:orders', RecipeVisibility::PERMISSION] : ['tab:orders']);
+        app(PermissionRegistrar::class)->forgetCachedPermissions();
+
+        return $supervisor;
+    }
+
+    public function test_the_admin_order_page_names_the_picked_lots_but_not_their_quantities(): void
+    {
+        $this->lotTracking();
+        $this->seeRecipe(false);
+        $this->startWithLot($this->lot('LOT-PICK', 100));
+
+        $this->actingAs($this->supervisor(false))->get("/admin/work-orders/{$this->workOrder->id}")->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->where('workOrder.allocations.0.lots.0.lot_number', 'LOT-PICK')
+                ->has('workOrder.allocations.0.lots.0.lot_id')
+                ->missing('workOrder.allocations.0.lots.0.picked_qty')
+                ->missing('workOrder.allocations.0.allocated_qty'));
+
+        $this->actingAs($this->supervisor(true))->get("/admin/work-orders/{$this->workOrder->id}")->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->where('workOrder.allocations.0.lots.0.lot_number', 'LOT-PICK')
+                ->where('workOrder.allocations.0.lots.0.picked_qty', fn ($qty) => (float) $qty === 26.0));
+    }
+
+    public function test_a_need_as_small_as_a_ten_thousandth_is_still_filled(): void
+    {
+        $this->lotTracking();
+        $this->workOrder->update(['process_snapshot' => [
+            ...$this->workOrder->process_snapshot,
+            'bom' => [[...$this->workOrder->process_snapshot['bom'][0], 'quantity_per_unit' => 0.0001, 'scrap_percentage' => 0.0]],
+        ]]);
+        $this->batch->steps()->delete();
+        $this->batch->delete();
+        $this->batch = app(WorkOrderService::class)->createBatch($this->workOrder->fresh(), 1);
+        $this->step = $this->batch->steps()->where('step_number', 1)->first();
+        $this->seeRecipe(false);
+
+        $this->startWithLot($lot = $this->lot('LOT-TINY', 5));
+
+        $this->assertEqualsWithDelta(0.0001, (float) AllocationLotPick::where('material_lot_id', $lot->id)->value('picked_qty'), 0.00001);
+    }
+
+    public function test_the_materials_api_leaves_out_what_production_took_but_not_receipts(): void
+    {
+        $this->lotTracking();
+        $this->seeRecipe(false);
+        $this->startWithLot($this->lot('LOT-MV', 100));
+        \App\Models\StockMovement::create([
+            'material_id' => $this->material->id, 'movement_type' => 'receipt', 'quantity' => 40, 'balance_after' => 1040,
+            'source_type' => \App\Models\StockMovement::SOURCE_RECEIPT, 'performed_at' => now()->addMinute(),
+        ]);
+
+        $movements = collect($this->actingAs($this->operator)->getJson("/api/v1/materials/{$this->material->id}")->assertOk()->json('data.recent_movements'));
+
+        $production = $movements->whereIn('source_type', RecipeVisibility::PRODUCTION_MOVEMENT_SOURCES);
+        $this->assertNotEmpty($production);
+        $production->each(function ($row) {
+            $this->assertArrayNotHasKey('quantity', $row);
+            $this->assertArrayNotHasKey('balance_after', $row);
+        });
+        $receipt = $movements->firstWhere('source_type', \App\Models\StockMovement::SOURCE_RECEIPT);
+        $this->assertEquals(40, $receipt['quantity']);
+
+        $this->seeRecipe(true);
+        $this->actingAs($this->operator)->getJson("/api/v1/materials/{$this->material->id}")
+            ->assertJsonStructure(['data' => ['recent_movements' => [['quantity', 'balance_after']]]]);
     }
 }

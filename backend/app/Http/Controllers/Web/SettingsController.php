@@ -905,8 +905,15 @@ class SettingsController extends Controller
         // The same matrix for the grantable permissions: quality (inspector /
         // disposition) and reading recipe quantities (#344).
         $grantable = [...InspectionPermissions::ALL, \App\Support\RecipeVisibility::PERMISSION];
+        // Until the recipe permission exists every role reads recipes
+        // (RecipeVisibility::canSee), so the matrix shows it ticked for all of
+        // them; saving creates it (updateAccess).
+        $recipeDefined = \Spatie\Permission\Models\Permission::where('name', \App\Support\RecipeVisibility::PERMISSION)
+            ->where('guard_name', 'web')->exists();
         $grantMatrix = $roles->mapWithKeys(fn ($role) => [
-            $role->name => $role->permissions->pluck('name')->intersect($grantable)->values()->all(),
+            $role->name => $role->permissions->pluck('name')
+                ->when(! $recipeDefined, fn ($names) => $names->push(\App\Support\RecipeVisibility::PERMISSION))
+                ->intersect($grantable)->values()->all(),
         ]);
 
         return Inertia::render('settings/Access', [
@@ -962,6 +969,13 @@ class SettingsController extends Controller
         $validated = $request->validated();
         $access = $validated['access'] ?? [];
         $grants = $validated['grants'] ?? [];
+
+        // The recipe permission must exist before any role's grants apply: an
+        // empty list for a role has to take it away, not leave everyone reading
+        // recipes because the permission was never created.
+        if ($grants !== []) {
+            $this->ensureGrantablePermission(\App\Support\RecipeVisibility::PERMISSION);
+        }
 
         foreach (array_unique([...array_keys($access), ...array_keys($grants)]) as $roleName) {
             if ($roleName === 'Admin') {

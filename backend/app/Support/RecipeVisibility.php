@@ -2,7 +2,9 @@
 
 namespace App\Support;
 
+use App\Models\StockMovement;
 use App\Models\User;
+use Illuminate\Contracts\Support\Arrayable;
 use Illuminate\Support\Facades\Auth;
 use Spatie\Permission\Models\Permission;
 
@@ -24,8 +26,12 @@ final class RecipeVisibility
 {
     public const PERMISSION = 'recipe.view';
 
-    /** Quantity fields of a BOM line — the recipe arithmetic. */
-    public const BOM_QUANTITY_KEYS = ['quantity_per_unit', 'quantity_per_basis', 'per', 'scrap_percentage'];
+    /**
+     * Quantity fields of a BOM line — the recipe arithmetic. The basis a line
+     * counts per (`per`: unit, carton, pallet) stays: it says how the material is
+     * used, not how much of it.
+     */
+    public const BOM_QUANTITY_KEYS = ['quantity_per_unit', 'quantity_per_basis', 'scrap_percentage'];
 
     /** Quantities of material allocated to, picked for or consumed by an order. */
     public const ALLOCATION_KEYS = ['allocated_qty', 'consumed_qty', 'scrap_qty', 'returned_qty', 'picked_qty', 'qty', 'required_qty', 'per_unit_qty'];
@@ -97,6 +103,9 @@ final class RecipeVisibility
             }
             $row = array_diff_key($row, array_flip([...self::ALLOCATION_KEYS, ...self::BOM_QUANTITY_KEYS]));
             foreach ($row as $key => $value) {
+                if ($value instanceof Arrayable) {
+                    $value = $row[$key] = $value->toArray();
+                }
                 if (is_array($value) && array_is_list($value)) {
                     $row[$key] = array_map($strip, $value);
                 }
@@ -106,6 +115,49 @@ final class RecipeVisibility
         };
 
         return array_map($strip, $rows);
+    }
+
+    /**
+     * Steps of the packing station, each with its materials stripped as
+     * allocationRows() strips them; the step itself (order, batch, progress) stays.
+     *
+     * @param  list<array<string, mixed>>  $steps
+     * @return list<array<string, mixed>>
+     */
+    public static function packingSteps(array $steps): array
+    {
+        if (self::canSee()) {
+            return $steps;
+        }
+
+        return array_map(fn ($step) => ['materials' => self::allocationRows($step['materials'] ?? [])] + $step, $steps);
+    }
+
+    /** Stock movements production writes: the amount is the recipe times the quantity made. */
+    public const PRODUCTION_MOVEMENT_SOURCES = [StockMovement::SOURCE_BATCH, StockMovement::SOURCE_BATCH_STEP, StockMovement::SOURCE_PALLET];
+
+    /**
+     * Stock movement rows without the amount and the running balance of the
+     * movements production wrote, when the signed-in user may not read the
+     * recipe: allocating 25 kg to a batch of 10 says 2.5 kg a piece, and two
+     * balances in a row say the same. Receipts, adjustments and documents keep
+     * their numbers.
+     *
+     * @param  list<array<string, mixed>>  $rows
+     * @return list<array<string, mixed>>
+     */
+    public static function movementRows(array $rows): array
+    {
+        if (self::canSee()) {
+            return $rows;
+        }
+
+        return array_map(
+            fn ($row) => in_array($row['source_type'] ?? null, self::PRODUCTION_MOVEMENT_SOURCES, true)
+                ? array_diff_key($row, array_flip(['quantity', 'balance_after']))
+                : $row,
+            $rows,
+        );
     }
 
     /**

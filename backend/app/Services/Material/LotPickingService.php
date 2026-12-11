@@ -180,7 +180,7 @@ class LotPickingService
         $remaining = $requiredQty;
         $filled = [];
         foreach ($ids as $id) {
-            if ($remaining <= self::EPSILON) {
+            if ($remaining <= 0) { // not EPSILON: a need of 0.0001 is a real need
                 break;
             }
             $available = (float) ($lots->get($id)?->quantity_available ?? 0);
