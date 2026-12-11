@@ -50,9 +50,24 @@ export default function Access() {
                 {__('Settings')}
             </Link>
             <h1 className="mb-1 text-[26px] font-semibold tracking-[-0.02em] text-om-ink">{__('Tab Access')}</h1>
-            <p className="mb-6 text-sm text-om-muted">
+            <p className="mb-2 text-sm text-om-muted">
                 {__('Grant each role access to individual admin-panel tabs. The Admin role always has full access.')}
             </p>
+            {/* What the matrix does not do (#352): the boundaries admins otherwise assume. */}
+            <ul className="mb-6 list-disc space-y-1 pl-5 text-[13px] text-om-muted">
+                <li>
+                    {__('The tab table covers only the admin panel. The Supervisor and Operator screens come with the role and the tabs do not change them — a supervisor keeps their own customers, import and shift screens even without those tabs here.')}
+                </li>
+                <li>
+                    {__('A tab is not read-only. Whoever has it can do on that page everything their role allows, not only look.')}
+                </li>
+                <li>
+                    {__('Creating and editing orders needs its own permission on top of the Orders tab (listed below the table).')}
+                </li>
+                <li>
+                    {__('The quality permissions in the Quality table work without any tab: they give the operator screen its Inspections view, and with the disposition permission a person decides on lots there. Removing tabs does not restrict them.')}
+                </li>
+            </ul>
 
             <form onSubmit={submit} className="overflow-x-auto rounded-om border border-om-line bg-om-card p-5">
                 <table className="w-full text-sm">

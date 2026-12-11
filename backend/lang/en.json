@@ -8225,5 +8225,9 @@
     "No material: :material is not in the stock list.": "No material: :material is not in the stock list.",
     "Material for up to :qty :unit after planned orders; :material runs out first (:available :left_unit left).": "Material for up to :qty :unit after planned orders; :material runs out first (:available :left_unit left).",
     "planned orders ahead take :qty": "planned orders ahead take :qty",
-    ":material: :missing :unit missing (needs :required, :available left after other orders)": ":material: :missing :unit missing (needs :required, :available left after other orders)"
+    ":material: :missing :unit missing (needs :required, :available left after other orders)": ":material: :missing :unit missing (needs :required, :available left after other orders)",
+    "A tab is not read-only. Whoever has it can do on that page everything their role allows, not only look.": "A tab is not read-only. Whoever has it can do on that page everything their role allows, not only look.",
+    "The tab table covers only the admin panel. The Supervisor and Operator screens come with the role and the tabs do not change them — a supervisor keeps their own customers, import and shift screens even without those tabs here.": "The tab table covers only the admin panel. The Supervisor and Operator screens come with the role and the tabs do not change them — a supervisor keeps their own customers, import and shift screens even without those tabs here.",
+    "Creating and editing orders needs its own permission on top of the Orders tab (listed below the table).": "Creating and editing orders needs its own permission on top of the Orders tab (listed below the table).",
+    "The quality permissions in the Quality table work without any tab: they give the operator screen its Inspections view, and with the disposition permission a person decides on lots there. Removing tabs does not restrict them.": "The quality permissions in the Quality table work without any tab: they give the operator screen its Inspections view, and with the disposition permission a person decides on lots there. Removing tabs does not restrict them."
 }

@@ -142,6 +142,24 @@ Supervisors get both permissions the first time an installation is upgraded to t
 the roles keep whatever Settings → Access says. Admins always have both. An operator with either
 permission sees an **Inspections** tab in the operator interface.
 
+### Tab Access (Settings → Access)
+
+The table grants each role the tabs of the admin panel (`/admin/...`). Admin always has every tab.
+Keep in mind:
+
+- **The tab table does not touch the Supervisor and Operator screens.** Those come with the role.
+  Taking the *Import* or *Customers & order data* tab from Supervisor removes the admin-panel pages
+  only; a supervisor still imports orders and edits customers on their own screens (`/supervisor/...`).
+- **A tab is not read-only.** A role with a tab can do on its pages everything the role is otherwise
+  allowed to do — create, edit, delete — not only look. There is no view-only level.
+- **Creating and editing work orders needs a permission on top of the *Orders* tab.** Those come with
+  the role and are listed read-only below the table.
+
+The **Quality** table on the same page is different: it is not tied to any tab. The
+[quality permissions](#quality-permissions-inbound-inspections) open the operator's **Inspections**
+view, and with **Quality disposition** a person decides on inspected lots there — with no admin tab at
+all. Removing tabs does not restrict them; untick them in the Quality table.
+
 ### Assigning Lines
 
 Operators see only the lines they are assigned to. Assign lines:
