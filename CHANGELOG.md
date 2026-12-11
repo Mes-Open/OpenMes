@@ -281,8 +281,9 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
 ### Changed
 
 - **Settings → Access says what the tab table does not do.** It covers the admin panel only — the
-  Supervisor and Operator screens come with the role; a tab is not read-only; and some actions need a
-  permission of their own on top of the tab. The administrator guide explains the same (#352).
+  Supervisor and Operator screens come with the role; a tab is not read-only; creating and editing
+  orders needs a permission on top of the Orders tab; and the quality permissions work without any
+  tab, on the operator screen too. The administrator guide explains the same (#352).
 
 - **The planner checks material in the order the plan runs.** Each order was checked on its
   own, so the same stock could cover several of them. Planned orders now take material one

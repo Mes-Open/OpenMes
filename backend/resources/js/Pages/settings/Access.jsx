@@ -56,13 +56,16 @@ export default function Access() {
             {/* What the matrix does not do (#352): the boundaries admins otherwise assume. */}
             <ul className="mb-6 list-disc space-y-1 pl-5 text-[13px] text-om-muted">
                 <li>
-                    {__('Only the admin panel. The Supervisor and Operator screens come with the role and this table does not change them — a supervisor keeps their own customers, import and shift screens even without those tabs here.')}
+                    {__('The tab table covers only the admin panel. The Supervisor and Operator screens come with the role and the tabs do not change them — a supervisor keeps their own customers, import and shift screens even without those tabs here.')}
                 </li>
                 <li>
                     {__('A tab is not read-only. Whoever has it can do on that page everything their role allows, not only look.')}
                 </li>
                 <li>
-                    {__('Some actions need their own permission on top of the tab — creating and editing orders, quality decisions. They are listed below the table.')}
+                    {__('Creating and editing orders needs its own permission on top of the Orders tab (listed below the table).')}
+                </li>
+                <li>
+                    {__('The quality permissions in the Quality table work without any tab: they give the operator screen its Inspections view, and with the disposition permission a person decides on lots there. Removing tabs does not restrict them.')}
                 </li>
             </ul>
 
