@@ -3,6 +3,7 @@ import { Link } from '@inertiajs/react';
 import { Badge, Button, Icon, StatusBadge, Stepper } from '@openmes/ui';
 import { DataTable } from '@openmes/ui/table';
 import { __, formatNumber } from '../../../lib/i18n';
+import { removedNote } from '../../../lib/batchRemoval';
 import { woStatusBadge, woStatusLabel } from '../work-orders/fields';
 import { materialLotStatusBadge } from '../material-lots/fields';
 import { serialStatusBadge, serialStatusLabel } from '../../../lib/serialStatus';
@@ -30,6 +31,8 @@ const BATCH_META = {
     IN_PROGRESS: { tone: 'active', icon: 'play', label: () => woStatusLabel('IN_PROGRESS') },
     DONE: { tone: 'success', icon: 'circle-check', label: () => woStatusLabel('DONE') },
     CANCELLED: { tone: 'ghost', icon: 'slash', label: () => woStatusLabel('CANCELLED') },
+    // Deleted from the operator screen (#478): cancelled, shown as deleted.
+    REMOVED: { tone: 'critical', icon: 'trash-2', label: () => __('Deleted batch') },
 };
 
 const PALLET_META = {
@@ -310,8 +313,8 @@ export function BatchResult({ data }) {
             <Header
                 kind={__('Finished LOT')}
                 id={b.lot_number}
-                status={<BatchChip status={b.status} size="md" />}
-                facts={[b.work_order?.product, b.work_order?.order_no, __('Batch #:number', { number: b.batch_number })]}
+                status={<BatchChip status={b.removed ? 'REMOVED' : b.status} size="md" />}
+                facts={[b.work_order?.product, b.work_order?.order_no, __('Batch #:number', { number: b.batch_number }), removedNote(b)].filter(Boolean)}
             />
             <div className="flex flex-col gap-4">
                 <Card title={`${__('Ingredient lots')} (${lots.length})`} bodyClassName={lots.length ? '' : 'px-[22px] pb-5'}>
@@ -480,7 +483,7 @@ export function PalletResult({ data }) {
                     <div className="grid grid-cols-2 gap-x-6 gap-y-[18px] md:grid-cols-4">
                         <Field label={__('Work Order')} mono><Ref id={wo?.order_no} /></Field>
                         <Field label={__('Customer Order No')} mono><Ref id={wo?.customer_order_no} /></Field>
-                        <Field label={__('Batch')} mono>{batch ? <span className="flex items-center gap-2">#{batch.batch_number}{batch.lot_number && <Ref id={batch.lot_number} />}<BatchChip status={batch.status} /></span> : '—'}</Field>
+                        <Field label={__('Batch')} mono>{batch ? <span className="flex items-center gap-2">#{batch.batch_number}{batch.lot_number && <Ref id={batch.lot_number} />}<BatchChip status={batch.removed ? 'REMOVED' : batch.status} /></span> : '—'}</Field>
                         <Field label={__('Machine')}>{dash(batch?.machine)}</Field>
                     </div>
                 </Card>
@@ -556,8 +559,9 @@ export function OrderResult({ data }) {
                                                 <div className="flex flex-wrap items-center gap-2">
                                                     <span className="font-mono text-om-muted">#{b.batch_number}</span>
                                                     <Ref id={b.lot_number} />
-                                                    <BatchChip status={b.status} />
+                                                    <BatchChip status={b.removed ? 'REMOVED' : b.status} />
                                                 </div>
+                                                {b.removed && <div className="font-mono text-[11px] text-om-muted">{removedNote(b)}</div>}
                                                 {b.output_lots?.length > 0 && <div className="flex items-center gap-2"><span className="font-mono text-[9px] tracking-[0.1em] text-om-faint uppercase">{__('Output lots')}</span><RefChips items={b.output_lots.map((o) => o.lot_number)} /></div>}
                                                 {b.components?.length > 0 && <div className="flex items-center gap-2"><span className="font-mono text-[9px] tracking-[0.1em] text-om-faint uppercase">{__('Components used')}</span><RefChips items={b.components.map((c) => ({ id: c.lot_number, title: c.material }))} /></div>}
                                             </li>

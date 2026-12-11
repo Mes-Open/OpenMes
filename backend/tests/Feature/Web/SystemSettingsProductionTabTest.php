@@ -77,6 +77,23 @@ class SystemSettingsProductionTabTest extends TestCase
         $this->assertSame(15, $this->stored('production_qty_edit_window_minutes'));
     }
 
+    public function test_batch_deletion_is_off_until_switched_on_and_a_form_without_it_keeps_it(): void
+    {
+        $this->actingAs($this->admin)->get('/settings/system')
+            ->assertInertia(fn ($page) => $page->where('settings.batch_deletion_enabled', false));
+
+        $this->actingAs($this->admin)->post('/settings/system', $this->form(['batch_deletion_enabled' => true]))
+            ->assertSessionHasNoErrors();
+        $this->assertTrue($this->stored('batch_deletion_enabled'));
+
+        // Another tab's save does not send the switch: it stays on.
+        $this->actingAs($this->admin)->post('/settings/system', $this->form())->assertSessionHasNoErrors();
+        $this->assertTrue($this->stored('batch_deletion_enabled'));
+
+        $this->actingAs($this->admin)->post('/settings/system', $this->form(['batch_deletion_enabled' => false]));
+        $this->assertFalse($this->stored('batch_deletion_enabled'));
+    }
+
     public function test_the_window_is_saved_with_the_timed_policy(): void
     {
         $this->actingAs($this->admin)

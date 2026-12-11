@@ -8215,6 +8215,16 @@
     ":count step|:count steps": ":count step|:count steps",
     ":count order in progress keeps the previous version|:count orders in progress keep the previous version": ":count order in progress keeps the previous version|:count orders in progress keep the previous version",
     ":count not-started order will take this change.|:count not-started orders will take this change.": ":count not-started order will take this change.|:count not-started orders will take this change.",
+    "Delete batch #:number?": "Delete batch #:number?",
+    "Delete batch #:number": "Delete batch #:number",
+    "Batch #:number has already been worked on, so it cannot be deleted.": "Batch #:number has already been worked on, so it cannot be deleted.",
+    "Batch #:number deleted.": "Batch #:number deleted.",
+    "Nobody has started this batch yet. It stays on the order and in traceability marked as deleted; a batch already worked on can only be cancelled.": "Nobody has started this batch yet. It stays on the order and in traceability marked as deleted; a batch already worked on can only be cancelled.",
+    "Deleted batch": "Deleted batch",
+    "Deleted :when by :name": "Deleted :when by :name",
+    "Allow deleting batches": "Allow deleting batches",
+    "Operators may delete a batch nobody has started yet. It stays visible as deleted in the order and in traceability.": "Operators may delete a batch nobody has started yet. It stays visible as deleted in the order and in traceability.",
+    "Deleting batches is turned off in Settings → System → Production.": "Deleting batches is turned off in Settings → System → Production.",
     "There is no longer enough material for :orders. Generate the schedule again.": "There is no longer enough material for :orders. Generate the schedule again.",
     "The year the week belongs to: 1 January 2027 is in week 53 of 2026. Leave it empty for the week closest to today.": "The year the week belongs to: 1 January 2027 is in week 53 of 2026. Leave it empty for the week closest to today.",
     "There is no week :week in :year.": "There is no week :week in :year.",
@@ -8225,5 +8235,8 @@
     "No material: :material is not in the stock list.": "No material: :material is not in the stock list.",
     "Material for up to :qty :unit after planned orders; :material runs out first (:available :left_unit left).": "Material for up to :qty :unit after planned orders; :material runs out first (:available :left_unit left).",
     "planned orders ahead take :qty": "planned orders ahead take :qty",
-    ":material: :missing :unit missing (needs :required, :available left after other orders)": ":material: :missing :unit missing (needs :required, :available left after other orders)"
+    ":material: :missing :unit missing (needs :required, :available left after other orders)": ":material: :missing :unit missing (needs :required, :available left after other orders)",
+    "Batch #:number is cancelled; no more work can be recorded on it.": "Batch #:number is cancelled; no more work can be recorded on it.",
+    "Work order :order is :status — its batches cannot be deleted.": "Work order :order is :status — its batches cannot be deleted.",
+    "A change request is to take effect from batch #:number, so it cannot be deleted.": "A change request is to take effect from batch #:number, so it cannot be deleted."
 }

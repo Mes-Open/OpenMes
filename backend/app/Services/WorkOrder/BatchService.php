@@ -53,6 +53,7 @@ class BatchService
     {
         return DB::transaction(function () use ($step, $user, $picksByMaterial) {
             $step = $this->lockProductionStep($step);
+            $this->guardCancelledBatch($step);
             $step->batch->workOrder->assertProductionAvailable();
             if (ProductionFlow::isTransfer() && ($blocker = $step->productionBlocker())) {
                 throw new \DomainException($blocker);
@@ -501,6 +502,7 @@ class BatchService
     {
         return DB::transaction(function () use ($step, $user, $reason) {
             $step = $this->lockProductionStep($step);
+            $this->guardCancelledBatch($step);
             $step->batch->workOrder->assertProductionAvailable();
             if (ProductionFlow::isTransfer() && ($blocker = $step->productionBlocker())) {
                 throw new \DomainException($blocker);
@@ -559,6 +561,7 @@ class BatchService
     {
         return DB::transaction(function () use ($step, $user) {
             $step = $this->lockProductionStep($step, withVariants: true);
+            $this->guardCancelledBatch($step);
             $step->batch->workOrder->assertProductionAvailable();
             if (ProductionFlow::isTransfer() && ($blocker = $step->productionBlocker())) {
                 throw new \DomainException($blocker);
@@ -743,6 +746,21 @@ class BatchService
                 ->where('status', '!=', Batch::STATUS_CANCELLED)
                 ->sum('produced_qty'),
         ]);
+    }
+
+    /**
+     * A cancelled batch — deleted from the order screen too (#478) — takes no
+     * more work. Read with a lock, after the order lock lockProductionStep()
+     * takes: a deletion that committed while this waited is seen, and none can
+     * commit during the check (a snapshot read could still say PENDING).
+     */
+    private function guardCancelledBatch(BatchStep $step): void
+    {
+        $batch = Batch::whereKey($step->batch_id)->lockForUpdate()->firstOrFail(['id', 'batch_number', 'status']);
+
+        if ($batch->status === Batch::STATUS_CANCELLED) {
+            throw new \DomainException(__('Batch #:number is cancelled; no more work can be recorded on it.', ['number' => $batch->batch_number]));
+        }
     }
 
     /** Serialize transfer transitions across batches before reading the order rollup. */

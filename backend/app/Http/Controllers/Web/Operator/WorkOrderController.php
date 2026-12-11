@@ -296,6 +296,7 @@ class WorkOrderController extends Controller
             'batches.steps.checklistCompletions.checkedBy',
             'batches.steps.outputValues.recordedBy',
             'batches.workstation',
+            'batches.removedBy:id,name',
             'batches.processConfirmations.confirmedBy',
             'batches.qualityChecks.samples',
             'batches.qualityChecks.checkedBy',
@@ -406,7 +407,10 @@ class WorkOrderController extends Controller
 
         $lotManualEntry = \App\Services\Lot\BatchLotRules::manualEntryAllowed();
 
-        return Inertia::render('operator/WorkOrderDetail', compact('batchableQty', 'lotManualEntry', 'hooks', 'workOrder', 'issueTypes', 'scrapReasons', 'workstations', 'defaultWorkstationId', 'line', 'labelTemplates', 'processPhotos', 'stepPhotos', 'stepMedia', 'stepChecklists', 'stepOutputs', 'issueCustomFields', 'engineeringDocuments', 'materialShortages', 'materialLines', 'flowMode', 'selectedWorkstation', 'serialUnits', 'syncLineId'));
+        // Settings → System → Production: may a batch nobody has started be deleted (#478)?
+        $batchDeletionEnabled = \App\Support\ProductionRules::batchDeletionEnabled();
+
+        return Inertia::render('operator/WorkOrderDetail', compact('batchableQty', 'batchDeletionEnabled', 'lotManualEntry', 'hooks', 'workOrder', 'issueTypes', 'scrapReasons', 'workstations', 'defaultWorkstationId', 'line', 'labelTemplates', 'processPhotos', 'stepPhotos', 'stepMedia', 'stepChecklists', 'stepOutputs', 'issueCustomFields', 'engineeringDocuments', 'materialShortages', 'materialLines', 'flowMode', 'selectedWorkstation', 'serialUnits', 'syncLineId'));
     }
 
     /**
@@ -441,7 +445,7 @@ class WorkOrderController extends Controller
         $batch = ($selectedWorkstationId
             ? $openBatches->first(fn (Batch $b) => $b->steps->contains(fn (BatchStep $s) => (int) $s->workstation_id === (int) $selectedWorkstationId
                 && in_array($s->status, [BatchStep::STATUS_READY, BatchStep::STATUS_IN_PROGRESS], true)))
-            : null) ?? $openBatches->first() ?? $workOrder->batches->last();
+            : null) ?? $openBatches->first() ?? $workOrder->batches->whereNull('removed_at')->last();
 
         $instructions = $this->workInstructions($workOrder);
         $transfer = \App\Support\ProductionFlow::isTransfer();

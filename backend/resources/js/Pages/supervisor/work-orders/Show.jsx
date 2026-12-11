@@ -7,6 +7,7 @@ import useConfirm from '../../../components/useConfirm';
 import DueCountdown from '../../../components/DueCountdown';
 import { apiCall } from '../../../lib/http';
 import { __, formatDate, formatNumber, timeAgo } from '../../../lib/i18n';
+import { removedNote } from '../../../lib/batchRemoval';
 import PageTrail from '../../../components/PageTrail';
 
 const TERMINAL = ['DONE', 'REJECTED', 'CANCELLED'];
@@ -100,9 +101,10 @@ function BatchRow({ batch, processSnapshot, workstationTypeNames = {}, onAssign 
                 <div className="flex items-center gap-3">
                     <span className="font-semibold text-om-ink">Batch #{batch.batch_number}</span>
                     <StatusPill
-                        status={BATCH_PILL_STATUS[batch.status] ?? 'pending'}
-                        label={batch.status.replace('_', ' ')}
+                        status={batch.removed_at ? 'blocked' : (BATCH_PILL_STATUS[batch.status] ?? 'pending')}
+                        label={batch.removed_at ? __('Deleted batch') : batch.status.replace('_', ' ')}
                     />
+                    {batch.removed_at && <span className="font-mono text-[11px] text-om-muted">{removedNote(batch)}</span>}
                     <span className="font-mono text-[12px] text-om-muted">
                         {fmtQty(batch.produced_qty)} / {fmtQty(batch.target_qty)}
                     </span>
@@ -141,7 +143,7 @@ function BatchRow({ batch, processSnapshot, workstationTypeNames = {}, onAssign 
                                 ) : estimated != null ? (
                                     <span className="font-mono text-om-faint">est. {estimated}min</span>
                                 ) : null,
-                                action: ['PENDING', 'READY'].includes(step.status) && step.workstation_type_id && !step.workstation_id ? (
+                                action: batch.status !== 'CANCELLED' && ['PENDING', 'READY'].includes(step.status) && step.workstation_type_id && !step.workstation_id ? (
                                     <button
                                         type="button"
                                         onClick={(event) => {

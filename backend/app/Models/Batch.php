@@ -61,6 +61,9 @@ class Batch extends Model
         'udi_code',
         'scrap_qty',
         'notes',
+        // Deleted from the operator screen (#478): cancelled, kept visible as "Deleted".
+        'removed_at',
+        'removed_by_id',
     ];
 
     protected static function booted(): void
@@ -81,6 +84,7 @@ class Batch extends Model
             'started_at' => 'datetime',
             'completed_at' => 'datetime',
             'released_at' => 'datetime',
+            'removed_at' => 'datetime',
             'expiry_date' => CalendarDate::class,
         ];
     }
@@ -117,6 +121,48 @@ class Batch extends Model
                     )
                 )
                 ->exists();
+    }
+
+    /**
+     * Nobody has worked on this batch yet: it is still pending, has produced
+     * nothing, no step was started, finished or skipped by hand, and nothing was
+     * recorded against it — no material set aside or consumed, no confirmation,
+     * quality check, packaging checklist, serial unit or pallet, and no issue,
+     * document, checklist tick, output value or time entry on a step. Such a batch
+     * can be deleted (a mistake undone); once anything is recorded it can only be
+     * cancelled.
+     */
+    public function isUntouched(): bool
+    {
+        if ($this->status !== self::STATUS_PENDING || (float) $this->produced_qty > 0) {
+            return false;
+        }
+
+        $worked = $this->steps()
+            ->where(fn ($q) => $q->whereNotNull('started_at')
+                ->orWhereNotNull('completed_at')
+                ->orWhereIn('status', [BatchStep::STATUS_IN_PROGRESS, BatchStep::STATUS_DONE])
+                ->orWhereHas('issues')
+                ->orWhereHas('lotConsumptions')
+                ->orWhereHas('documents')
+                ->orWhereHas('timeEntries')
+                ->orWhereHas('checklistCompletions')
+                ->orWhereHas('outputValues'))
+            ->exists();
+
+        return ! $worked
+            && ! MaterialAllocation::where('batch_id', $this->id)->exists()
+            && ! $this->processConfirmations()->exists()
+            && ! $this->qualityChecks()->exists()
+            && ! $this->packagingChecklist()->exists()
+            && ! $this->pallets()->exists()
+            && ! SerialUnit::where('batch_id', $this->id)->exists();
+    }
+
+    /** Who deleted it from the operator screen (#478) — still named after their account is deleted. */
+    public function removedBy(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'removed_by_id')->withTrashed();
     }
 
     /**

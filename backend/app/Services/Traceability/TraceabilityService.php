@@ -524,6 +524,10 @@ class TraceabilityService
             'batch_number' => $b->batch_number,
             'lot_number' => $b->lot_number,
             'status' => $b->status,
+            // Deleted from the operator screen (#478): cancelled, shown as deleted.
+            'removed' => $b->removed_at !== null,
+            'removed_at' => $b->removed_at?->toISOString(),
+            'removed_by' => $b->removed_at ? $b->removedBy?->name : null,
             'machine' => $b->workstation?->name,
             'steps' => $b->steps->map(fn ($s) => [
                 'step_number' => $s->step_number,
@@ -600,7 +604,8 @@ class TraceabilityService
                 'productType:id,name',
                 'pallets:id,work_order_id,batch_id,pallet_no,status',
                 'pallets.batch:id,lot_number',
-                'batches:id,work_order_id,batch_number,lot_number,status',
+                'batches:id,work_order_id,batch_number,lot_number,status,removed_at,removed_by_id',
+                'batches.removedBy:id,name',
                 'batches.outputLots:id,source_batch_id,lot_number,material_id,status',
                 'batches.outputLots.material:id,name',
             ])
@@ -625,6 +630,9 @@ class TraceabilityService
                 'batch_number' => $b->batch_number,
                 'lot_number' => $b->lot_number,
                 'status' => $b->status,
+                'removed' => $b->removed_at !== null,
+                'removed_at' => $b->removed_at?->toISOString(),
+                'removed_by' => $b->removedBy?->name,
                 'output_lots' => $b->outputLots->map(fn ($o) => [
                     'lot_number' => $o->lot_number,
                     'material' => $o->material?->name,

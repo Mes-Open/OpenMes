@@ -298,6 +298,7 @@ Route::middleware('auth')->group(function () {
         // The execution panel beside the queue / workstation lists (JSON).
         Route::get('/work-order/{workOrder}/panel', [OperatorWorkOrderController::class, 'panel'])->name('work-order.panel');
         Route::post('/batch', [OperatorBatchController::class, 'store'])->name('batch.store');
+        Route::delete('/batch/{batch}', [OperatorBatchController::class, 'destroy'])->name('batch.destroy');
         Route::post('/batch/{batch}/confirm', [OperatorBatchController::class, 'confirmParameters'])->name('batch.confirm');
         Route::post('/batch/{batch}/quality-check', [OperatorBatchController::class, 'qualityCheck'])->name('batch.quality-check');
         Route::post('/batch/{batch}/packaging-checklist', [OperatorBatchController::class, 'packagingChecklist'])->name('batch.packaging-checklist');

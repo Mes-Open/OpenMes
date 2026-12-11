@@ -8215,6 +8215,16 @@
     ":count step|:count steps": ":count krok|:count kroki|:count kroków",
     ":count order in progress keeps the previous version|:count orders in progress keep the previous version": ":count zlecenie w toku zachowuje poprzednią wersję|:count zlecenia w toku zachowują poprzednią wersję|:count zleceń w toku zachowuje poprzednią wersję",
     ":count not-started order will take this change.|:count not-started orders will take this change.": ":count nierozpoczęte zlecenie przejmie tę zmianę.|:count nierozpoczęte zlecenia przejmą tę zmianę.|:count nierozpoczętych zleceń przejmie tę zmianę.",
+    "Delete batch #:number?": "Usunąć partię #:number?",
+    "Delete batch #:number": "Usuń partię #:number",
+    "Batch #:number has already been worked on, so it cannot be deleted.": "Przy partii #:number już pracowano, więc nie można jej usunąć.",
+    "Batch #:number deleted.": "Usunięto partię #:number.",
+    "Nobody has started this batch yet. It stays on the order and in traceability marked as deleted; a batch already worked on can only be cancelled.": "Nikt jeszcze nie zaczął tej partii. Zostanie przy zleceniu i w identyfikowalności oznaczona jako usunięta; partię, przy której już pracowano, można tylko anulować.",
+    "Deleted batch": "Usunięta",
+    "Deleted :when by :name": "Usunięta :when przez :name",
+    "Allow deleting batches": "Zezwalaj na usuwanie partii",
+    "Operators may delete a batch nobody has started yet. It stays visible as deleted in the order and in traceability.": "Operator może usunąć partię, której nikt jeszcze nie zaczął. Zostaje widoczna jako usunięta w zleceniu i w identyfikowalności.",
+    "Deleting batches is turned off in Settings → System → Production.": "Usuwanie partii jest wyłączone w Ustawienia → System → Produkcja.",
     "There is no longer enough material for :orders. Generate the schedule again.": "Materiału nie wystarczy już dla: :orders. Wygeneruj harmonogram ponownie.",
     "The year the week belongs to: 1 January 2027 is in week 53 of 2026. Leave it empty for the week closest to today.": "Rok, do którego należy tydzień: 1 stycznia 2027 wypada w 53. tygodniu 2026 roku. Puste pole oznacza tydzień najbliższy dzisiejszej dacie.",
     "There is no week :week in :year.": "W :year roku nie ma tygodnia :week.",
@@ -8225,5 +8235,8 @@
     "No material: :material is not in the stock list.": "Brak materiału: :material nie ma w kartotece materiałów.",
     "Material for up to :qty :unit after planned orders; :material runs out first (:available :left_unit left).": "Po zaplanowanych zleceniach materiału wystarczy na maksymalnie :qty :unit; najpierw skończy się :material (zostało :available :left_unit).",
     "planned orders ahead take :qty": "wcześniejsze zlecenia z planu zużyją :qty",
-    ":material: :missing :unit missing (needs :required, :available left after other orders)": ":material: brakuje :missing :unit (potrzeba :required, po innych zleceniach zostaje :available)"
+    ":material: :missing :unit missing (needs :required, :available left after other orders)": ":material: brakuje :missing :unit (potrzeba :required, po innych zleceniach zostaje :available)",
+    "Batch #:number is cancelled; no more work can be recorded on it.": "Partia #:number jest anulowana; nie można już przy niej nic zapisać.",
+    "Work order :order is :status — its batches cannot be deleted.": "Zlecenie :order ma status :status — nie można usuwać jego partii.",
+    "A change request is to take effect from batch #:number, so it cannot be deleted.": "Wniosek o zmianę ma obowiązywać od partii #:number, więc nie można jej usunąć."
 }

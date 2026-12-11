@@ -449,6 +449,16 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Fixed
 
+- **A batch created by mistake can be deleted.** A new switch in *Settings → System → Production*,
+  *Allow deleting batches* (off by default), gives a batch nobody has worked on yet a *Delete* button
+  with a confirmation on the operator's order screen. Nobody has worked on it means no step started,
+  finished or skipped, nothing produced, and nothing recorded against it (material, confirmations,
+  quality checks, serial units, issues, …); the order must not be closed or on hold, and no change
+  request may take effect from it. The batch is not hidden: it is cancelled and shown as *Deleted*,
+  with who deleted it and when, on the operator's, supervisor's and admin's order pages and in
+  traceability. Its number is not reused; its LOT is freed, so the batch can be made again with the
+  same LOT. No more work can be recorded on a cancelled batch (#478).
+
 - **A module's routing graph keeps its nodes together.** When a module extending the
   process template graph laid out its own nodes somewhere new, a step the user had dragged
   stayed where it was and the module's nodes drifted away from it. The graph now re-flows
