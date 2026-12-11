@@ -8225,5 +8225,8 @@
     "No material: :material is not in the stock list.": "Brak materiału: :material nie ma w kartotece materiałów.",
     "Material for up to :qty :unit after planned orders; :material runs out first (:available :left_unit left).": "Po zaplanowanych zleceniach materiału wystarczy na maksymalnie :qty :unit; najpierw skończy się :material (zostało :available :left_unit).",
     "planned orders ahead take :qty": "wcześniejsze zlecenia z planu zużyją :qty",
-    ":material: :missing :unit missing (needs :required, :available left after other orders)": ":material: brakuje :missing :unit (potrzeba :required, po innych zleceniach zostaje :available)"
+    ":material: :missing :unit missing (needs :required, :available left after other orders)": ":material: brakuje :missing :unit (potrzeba :required, po innych zleceniach zostaje :available)",
+    "Only the admin panel. The Supervisor and Operator screens come with the role and this table does not change them — a supervisor keeps their own customers, import and shift screens even without those tabs here.": "Dotyczy tylko panelu administratora. Ekrany nadzorcy i operatora wynikają z roli i ta tabela ich nie zmienia — nadzorca zachowuje swoje ekrany klientów, importu i zmiany, nawet bez tych zakładek tutaj.",
+    "A tab is not read-only. Whoever has it can do on that page everything their role allows, not only look.": "Zakładka nie oznacza tylko podglądu. Kto ją ma, może na tej stronie zrobić wszystko, na co pozwala mu rola, a nie tylko oglądać.",
+    "Some actions need their own permission on top of the tab — creating and editing orders, quality decisions. They are listed below the table.": "Niektóre czynności wymagają dodatkowo własnego uprawnienia — tworzenie i edycja zleceń, decyzje jakościowe. Są wymienione pod tabelą."
 }
