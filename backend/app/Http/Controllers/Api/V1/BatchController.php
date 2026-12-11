@@ -217,7 +217,7 @@ class BatchController extends Controller
         $allSufficient = collect($preview)->every(fn ($item) => $item['sufficient']);
 
         return response()->json([
-            'data' => $preview,
+            'data' => \App\Support\RecipeVisibility::materialRows($preview),
             'all_sufficient' => $allSufficient,
             'batch_status' => $batch->status,
         ]);

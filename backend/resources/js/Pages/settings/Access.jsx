@@ -96,38 +96,51 @@ export default function Access() {
                     </tbody>
                 </table>
 
-                {grants.length > 0 && (
-                    <>
-                        <h2 className="mt-6 text-sm font-semibold text-om-ink">{__('Quality')}</h2>
-                        <p className="mb-2 text-xs text-om-muted">
-                            {__('Who may carry out inbound inspections, and who may decide on the inspected lot. Individual people can also be granted these on their account.')}
-                        </p>
-                        <table className="w-full text-sm">
-                            <tbody>
-                                {grants.map((grant) => (
-                                    <tr key={grant.key} className="border-b border-om-line2 last:border-0">
-                                        <td className="py-2.5 pr-4">
-                                            <span className="font-medium text-om-ink">{__(grant.label)}</span>
-                                            <span className="block text-xs text-om-faint">{__(grant.description)}</span>
-                                        </td>
-                                        {roles.map((role) => (
-                                            <td key={role} className="px-3 py-2.5 text-center">
-                                                <span className="inline-flex justify-center">
-                                                    <Checkbox
-                                                        checked={isChecked('grants', role, grant.key)}
-                                                        disabled={role === lockedRole}
-                                                        onChange={() => toggle('grants', role, grant.key)}
-                                                        aria-label={`${__(grant.label)} — ${role}`}
-                                                    />
-                                                </span>
+                {[
+                    {
+                        group: 'quality',
+                        title: __('Quality'),
+                        help: __('Who may carry out inbound inspections, and who may decide on the inspected lot. Individual people can also be granted these on their account.'),
+                    },
+                    {
+                        group: 'recipe',
+                        title: __('Recipe'),
+                        help: __('Who may see the quantities and proportions of materials. Without it a role still runs the order: which material, at which step and from which lot, without the numbers.'),
+                    },
+                ].map(({ group, title, help }) => {
+                    const rows = grants.filter((grant) => (grant.group ?? 'quality') === group);
+                    if (rows.length === 0) return null;
+                    return (
+                        <div key={group}>
+                            <h2 className="mt-6 text-sm font-semibold text-om-ink">{title}</h2>
+                            <p className="mb-2 text-xs text-om-muted">{help}</p>
+                            <table className="w-full text-sm">
+                                <tbody>
+                                    {rows.map((grant) => (
+                                        <tr key={grant.key} className="border-b border-om-line2 last:border-0">
+                                            <td className="py-2.5 pr-4">
+                                                <span className="font-medium text-om-ink">{__(grant.label)}</span>
+                                                <span className="block text-xs text-om-faint">{__(grant.description)}</span>
                                             </td>
-                                        ))}
-                                    </tr>
-                                ))}
-                            </tbody>
-                        </table>
-                    </>
-                )}
+                                            {roles.map((role) => (
+                                                <td key={role} className="px-3 py-2.5 text-center">
+                                                    <span className="inline-flex justify-center">
+                                                        <Checkbox
+                                                            checked={isChecked('grants', role, grant.key)}
+                                                            disabled={role === lockedRole}
+                                                            onChange={() => toggle('grants', role, grant.key)}
+                                                            aria-label={`${__(grant.label)} — ${role}`}
+                                                        />
+                                                    </span>
+                                                </td>
+                                            ))}
+                                        </tr>
+                                    ))}
+                                </tbody>
+                            </table>
+                        </div>
+                    );
+                })}
 
                 {workOrderAbilities.length > 0 && (
                     <>

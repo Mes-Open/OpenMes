@@ -207,12 +207,16 @@ export default function AdminWorkOrderShow() {
                         <Source workOrder={workOrder} />
                         <CustomFieldsDisplay definitions={customFields} values={workOrder.custom_fields ?? {}} />
                         <Batches workOrder={workOrder} />
-                        <MaterialsReconciliation
-                            workOrder={workOrder}
-                            allocations={allocations}
-                            canReclassify={canReclassify}
-                            materials={materials}
-                        />
+                        {/* Reconciling is quantity work: not for a role kept from the recipe (#344),
+                            whose allocations arrive without quantities. */}
+                        {allocations.every((a) => a.allocated_qty !== undefined) && (
+                            <MaterialsReconciliation
+                                workOrder={workOrder}
+                                allocations={allocations}
+                                canReclassify={canReclassify}
+                                materials={materials}
+                            />
+                        )}
                         <ChangeRequests items={changeRequests} />
                         <StopHistory stops={stops} />
                     </div>

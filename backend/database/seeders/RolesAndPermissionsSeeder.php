@@ -3,14 +3,26 @@
 namespace Database\Seeders;
 
 use App\Support\InspectionPermissions;
+use App\Support\RecipeVisibility;
 use App\Support\TabRegistry;
 use Illuminate\Database\Seeder;
+use Illuminate\Support\Facades\DB;
 use Spatie\Permission\Models\Permission;
 use Spatie\Permission\Models\Role;
 
 class RolesAndPermissionsSeeder extends Seeder
 {
     public function run(): void
+    {
+        // One unit of work: the first-seed grants (inspection, recipe) are decided
+        // by whether their permissions exist yet, so a start killed between
+        // creating a permission and granting it must leave neither behind.
+        DB::transaction(fn () => $this->seedRolesAndPermissions());
+
+        app()[\Spatie\Permission\PermissionRegistrar::class]->forgetCachedPermissions();
+    }
+
+    private function seedRolesAndPermissions(): void
     {
         app()[\Spatie\Permission\PermissionRegistrar::class]->forgetCachedPermissions();
 
@@ -80,6 +92,8 @@ class RolesAndPermissionsSeeder extends Seeder
             // Inbound inspections: the quality inspector right and the higher
             // disposition right (releasing a lot) — see InspectionPolicy.
             ...InspectionPermissions::ALL,
+            // Reading recipe quantities (#344): configurable per role in Settings → Access.
+            RecipeVisibility::PERMISSION,
         ];
 
         // Per-tab access permissions (tab:<key>) backing the Settings → Access
@@ -94,8 +108,21 @@ class RolesAndPermissionsSeeder extends Seeder
         // there survives the next container start.
         $firstInspectionSeed = Permission::whereIn('name', InspectionPermissions::ALL)->doesntExist();
 
+        // The same for the recipe permission (#344): every role read recipes before
+        // it existed, so on its first seed Supervisor and Operator get it and an
+        // upgrade changes nothing. After that only Settings → Access decides.
+        $firstRecipeSeed = Permission::where('name', RecipeVisibility::PERMISSION)->doesntExist();
+
         foreach ($permissions as $permission) {
             Permission::firstOrCreate(['name' => $permission, 'guard_name' => 'web']);
+        }
+
+        // Every role that exists when the recipe permission first appears keeps
+        // reading recipes (#344) — custom roles and module roles too; the core
+        // roles below get it in their canonical sets. Only Settings → Access
+        // takes it away afterwards.
+        if ($firstRecipeSeed) {
+            Role::where('guard_name', 'web')->get()->each->givePermissionTo(RecipeVisibility::PERMISSION);
         }
 
         // Admin — all permissions
@@ -111,7 +138,7 @@ class RolesAndPermissionsSeeder extends Seeder
         // here silently took them away again on the next start). Admin keeps
         // everything anyway (Permission::all()); fresh installs have none, so
         // nothing leaks.
-        $coreManaged = array_diff($permissions, TabRegistry::permissions(), InspectionPermissions::ALL);
+        $coreManaged = array_diff($permissions, TabRegistry::permissions(), InspectionPermissions::ALL, [RecipeVisibility::PERMISSION]);
         $keepGranted = fn (Role $role) => $role->permissions
             ->pluck('name')
             ->reject(fn ($name) => in_array($name, $coreManaged, true))
@@ -152,7 +179,7 @@ class RolesAndPermissionsSeeder extends Seeder
             'view cost sources',
             // Gate 7
             'view tools', 'view maintenance events',
-        ], $firstInspectionSeed ? InspectionPermissions::ALL : []));
+        ], $firstInspectionSeed ? InspectionPermissions::ALL : [], $firstRecipeSeed ? [RecipeVisibility::PERMISSION] : []));
 
         // Operator — minimal: view queue + execute steps + report issues
         $operatorRole = Role::firstOrCreate(['name' => 'Operator', 'guard_name' => 'web']);
@@ -162,6 +189,6 @@ class RolesAndPermissionsSeeder extends Seeder
             'view issues', 'create issues',
             // Operators must be able to view/download engineering docs at the station.
             'view engineering documents',
-        ]));
+        ], $firstRecipeSeed ? [RecipeVisibility::PERMISSION] : []));
     }
 }

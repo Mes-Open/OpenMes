@@ -95,7 +95,15 @@ class LotPickingService
         float $requiredQty,
         array $chosen,
     ): array {
-        return DB::transaction(function () use ($allocation, $material, $requiredQty, $chosen) {
+        // Lots chosen without quantities — by a user who may not read the recipe
+        // (#344): fill them, in the order chosen, up to what is required.
+        $fill = $chosen !== [] && collect($chosen)->every(fn ($row) => ($row['picked_qty'] ?? null) === null || $row['picked_qty'] === '');
+
+        return DB::transaction(function () use ($allocation, $material, $requiredQty, $chosen, $fill) {
+            if ($fill) {
+                $chosen = $this->fillChosenLots($material, $requiredQty, $chosen);
+            }
+
             // Normalise + collapse duplicate lot lines (the unique index on
             // (allocation, lot) forbids two rows for the same lot anyway).
             $lines = [];
@@ -152,6 +160,42 @@ class LotPickingService
 
             return $picks;
         });
+    }
+
+    /**
+     * Quantities for lots chosen without them: each chosen lot that can still be
+     * used (released, not expired, not empty), in order, gives what it has until
+     * the requirement is covered. Runs inside the picking transaction with the
+     * lots locked, so what it counts on is what gets taken. The message on a
+     * shortfall names no quantity — the user may not read the recipe.
+     *
+     * @param  array<int, array{material_lot_id: int|string}>  $chosen
+     * @return array<int, array{material_lot_id: int, picked_qty: float}>
+     */
+    private function fillChosenLots(Material $material, float $requiredQty, array $chosen): array
+    {
+        $ids = collect($chosen)->pluck('material_lot_id')->map(fn ($id) => (int) $id)->unique()->values();
+        $lots = $this->availableLotsQuery($material->id)->whereIn('id', $ids)->lockForUpdate()->get()->keyBy('id');
+
+        $remaining = $requiredQty;
+        $filled = [];
+        foreach ($ids as $id) {
+            if ($remaining <= 0) { // not EPSILON: a need of 0.0001 is a real need
+                break;
+            }
+            $available = (float) ($lots->get($id)?->quantity_available ?? 0);
+            $take = round(min($remaining, $available), 4);
+            if ($take > 0) {
+                $filled[] = ['material_lot_id' => $id, 'picked_qty' => $take];
+                $remaining -= $take;
+            }
+        }
+
+        if ($remaining > self::EPSILON) {
+            throw new \DomainException(__('The lots chosen for :material do not cover what this step needs. Add another lot.', ['material' => $material->name]));
+        }
+
+        return $filled;
     }
 
     /**

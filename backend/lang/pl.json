@@ -8225,5 +8225,14 @@
     "No material: :material is not in the stock list.": "Brak materiału: :material nie ma w kartotece materiałów.",
     "Material for up to :qty :unit after planned orders; :material runs out first (:available :left_unit left).": "Po zaplanowanych zleceniach materiału wystarczy na maksymalnie :qty :unit; najpierw skończy się :material (zostało :available :left_unit).",
     "planned orders ahead take :qty": "wcześniejsze zlecenia z planu zużyją :qty",
-    ":material: :missing :unit missing (needs :required, :available left after other orders)": ":material: brakuje :missing :unit (potrzeba :required, po innych zleceniach zostaje :available)"
+    ":material: :missing :unit missing (needs :required, :available left after other orders)": ":material: brakuje :missing :unit (potrzeba :required, po innych zleceniach zostaje :available)",
+    "See recipe quantities": "Widzi ilości receptury",
+    "Quantities and proportions of materials on orders, lot picks and material lists. Without it the order still shows which material, at which step and from which lot.": "Ilości i proporcje materiałów w zleceniach, przy wyborze partii i na listach materiałów. Bez tego zlecenie nadal pokazuje, który materiał, w którym kroku i z której partii.",
+    "Recipe": "Receptura",
+    "Who may see the quantities and proportions of materials. Without it a role still runs the order: which material, at which step and from which lot, without the numbers.": "Kto widzi ilości i proporcje materiałów. Bez tego uprawnienia rola nadal prowadzi zlecenie: który materiał, w którym kroku i z której partii — bez liczb.",
+    "You may not see recipe quantities.": "Nie masz dostępu do ilości receptury.",
+    "The lots chosen for :material do not cover what this step needs. Add another lot.": "Wybrane partie materiału :material nie pokrywają potrzeb tego kroku. Dodaj kolejną partię.",
+    "Add the lot you take this material from.": "Dodaj partię, z której pobierasz ten materiał.",
+    "The system takes the quantity from the lots you choose, in order.": "System pobierze ilość z wybranych partii, po kolei.",
+    "Not enough stock of \":name\" (:code) for this step.": "Za mało materiału „:name” (:code) na ten krok."
 }

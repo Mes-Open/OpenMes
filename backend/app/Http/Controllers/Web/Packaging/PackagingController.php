@@ -76,7 +76,7 @@ class PackagingController extends Controller
             ? $selection->resolve($request, (int) $lineId, allowOtherLines: true)?->only(['id', 'code', 'name'])
             : null;
 
-        $packingSteps = $this->packing()->openPackingSteps($selectedWorkstation['id'] ?? null);
+        $packingSteps = \App\Support\RecipeVisibility::packingSteps($this->packing()->openPackingSteps($selectedWorkstation['id'] ?? null));
 
         return Inertia::render('packaging/Station', compact('scannerMode', 'labelTemplates', 'currentShift', 'line', 'selectedWorkstation', 'packingSteps'));
     }
@@ -96,7 +96,7 @@ class PackagingController extends Controller
     {
         $workstationId = $request->session()->get('selected_workstation_id') ?: null;
 
-        return response()->json(['steps' => $packing->openPackingSteps($workstationId)]);
+        return response()->json(['steps' => \App\Support\RecipeVisibility::packingSteps($packing->openPackingSteps($workstationId))]);
     }
 
     public function items()
@@ -481,8 +481,8 @@ class PackagingController extends Controller
         abort_unless($batchStep->kind === TemplateStep::KIND_PACKING, 404);
 
         return response()->json([
-            'materials' => $packing->packingMaterials($batchStep),
-            'candidates' => $batchStep->status === BatchStep::STATUS_READY ? $allocations->pickPreviewForStep($batchStep) : [],
+            'materials' => \App\Support\RecipeVisibility::allocationRows($packing->packingMaterials($batchStep)),
+            'candidates' => $batchStep->status === BatchStep::STATUS_READY ? \App\Support\RecipeVisibility::pickPreview($allocations->pickPreviewForStep($batchStep)) : [],
         ]);
     }
 
@@ -497,7 +497,7 @@ class PackagingController extends Controller
         }
 
         return response()->json([
-            'materials' => $packing->packingMaterials($step),
+            'materials' => \App\Support\RecipeVisibility::allocationRows($packing->packingMaterials($step)),
             'message' => __('Packing step :name started - packaging reserved.', ['name' => $step->name]),
         ]);
     }

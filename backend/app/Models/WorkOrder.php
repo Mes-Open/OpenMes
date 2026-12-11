@@ -220,6 +220,23 @@ class WorkOrder extends Model
         'tenant_id',
     ];
 
+    /**
+     * What leaves for the browser or an API client. A user who may not read the
+     * recipe (#344) gets the process snapshot without its BOM quantities. Only the
+     * serialised copy changes: code reading $this->process_snapshot keeps the
+     * full recipe, so allocation and consumption work as before.
+     */
+    public function toArray(): array
+    {
+        $array = parent::toArray();
+
+        if (array_key_exists('process_snapshot', $array) && ! \App\Support\RecipeVisibility::canSee()) {
+            $array['process_snapshot'] = \App\Support\RecipeVisibility::withoutQuantities($array['process_snapshot']);
+        }
+
+        return $array;
+    }
+
     protected function casts(): array
     {
         return [

@@ -60,7 +60,7 @@ class BatchController extends Controller
         }
 
         return response()->json([
-            'materials' => $this->allocationService->pickPreviewForStep($batchStep),
+            'materials' => \App\Support\RecipeVisibility::pickPreview($this->allocationService->pickPreviewForStep($batchStep)),
         ]);
     }
 
@@ -108,7 +108,7 @@ class BatchController extends Controller
      * allocation service: [material_id => [['material_lot_id'=>, 'picked_qty'=>], ...]].
      *
      * @param  array<int, array{material_id: int, lots: array<int, array{material_lot_id: int, picked_qty: float}>}>  $picks
-     * @return array<int, array<int, array{material_lot_id: int, picked_qty: float}>>
+     * @return array<int, array<int, array{material_lot_id: int, picked_qty: float|null}>>
      */
     private function reshapePicks(array $picks): array
     {
@@ -121,7 +121,8 @@ class BatchController extends Controller
             foreach ($row['lots'] ?? [] as $lot) {
                 $out[$materialId][] = [
                     'material_lot_id' => (int) $lot['material_lot_id'],
-                    'picked_qty' => (float) $lot['picked_qty'],
+                    // Null when the lot was chosen without a quantity (#344): filled server-side.
+                    'picked_qty' => isset($lot['picked_qty']) && $lot['picked_qty'] !== '' ? (float) $lot['picked_qty'] : null,
                 ];
             }
         }

@@ -151,7 +151,7 @@ const modalFooterCls = 'flex justify-end gap-[9px] border-t border-om-line2 bg-o
 // BOM accordion
 // ---------------------------------------------------------------------------
 
-function BomSection({ workOrder }) {
+function BomSection({ workOrder, recipeVisible = true }) {
     const [open, setOpen] = useState(false);
     const bom = workOrder.process_snapshot?.bom;
 
@@ -226,7 +226,7 @@ function BomSection({ workOrder }) {
                 </span>
             ),
         },
-    ], [workOrder.planned_qty]);
+    ].filter((col) => recipeVisible || !['per_unit', 'total'].includes(col.id)), [workOrder.planned_qty, recipeVisible]);
 
     if (!bom || bom.length === 0) return null;
 
@@ -2185,14 +2185,17 @@ function issueStatusCls(status) {
  * missing, and the store's on-hand and reserved-by-other-batches figures — the
  * last explains a full store that still reads as short.
  */
-function MaterialsTable({ lines = [], filter, onFilter }) {
+function MaterialsTable({ lines = [], filter, onFilter, recipeVisible = true }) {
     const [query, setQuery] = useState('');
     const shortCount = lines.filter((m) => m.short).length;
     const effective = shortCount === 0 ? 'all' : filter;
     const q = query.trim().toLowerCase();
     const rows = lines.filter((m) => (effective === 'all' || m.short)
         && (!q || `${m.material_code ?? ''} ${m.material_name ?? ''}`.toLowerCase().includes(q)));
-    const grid = 'grid grid-cols-[minmax(200px,1fr)_80px_80px_90px_90px_110px] gap-3';
+    // Without the recipe permission (#344): no need / have / missing, only the store's figures.
+    const grid = recipeVisible
+        ? 'grid grid-cols-[minmax(200px,1fr)_80px_80px_90px_90px_110px] gap-3'
+        : 'grid grid-cols-[minmax(200px,1fr)_90px_110px] gap-3';
     const th = `${monoLabelCls} text-right`;
     const filters = [['short', __('Short :count', { count: shortCount })], ['all', __('All :count', { count: lines.length })]];
 
@@ -2224,9 +2227,9 @@ function MaterialsTable({ lines = [], filter, onFilter }) {
                 <div className="min-w-[720px]">
                     <div className={`${grid} px-3.5 py-[9px] bg-om-panel border-b border-om-line2`}>
                         <span className={monoLabelCls}>{__('Material')}</span>
-                        <span className={th}>{__('Need')}</span>
-                        <span className={th}>{__('Have')}</span>
-                        <span className={th}>{__('Missing')}</span>
+                        {recipeVisible && <span className={th}>{__('Need')}</span>}
+                        {recipeVisible && <span className={th}>{__('Have')}</span>}
+                        {recipeVisible && <span className={th}>{__('Missing')}</span>}
                         <span className={th}>{__('On hand')}</span>
                         <span className={th}>{__('Reserved · other')}</span>
                     </div>
@@ -2239,9 +2242,9 @@ function MaterialsTable({ lines = [], filter, onFilter }) {
                                     {m.material_code && m.material_name && <span className="min-w-0 truncate font-sans text-[11.5px] text-om-faint">{m.material_name}</span>}
                                     {!m.material_exists && <span className="shrink-0 font-sans text-[11px] text-om-blocked">{__('not in stock list')}</span>}
                                 </span>
-                                <span className="text-om-ink">{qtyS(m.need)}{m.unit_of_measure && <span className="ml-1 font-sans text-[11px] text-om-faint">{m.unit_of_measure}</span>}</span>
-                                <span className={m.short ? 'text-om-blocked' : 'text-om-ink'}>{qtyS(m.have)}</span>
-                                <span className={`font-semibold ${m.short ? 'text-om-blocked' : 'text-om-faintest'}`}>{m.missing > 0 ? qtyS(m.missing) : '—'}</span>
+                                {recipeVisible && <span className="text-om-ink">{qtyS(m.need)}{m.unit_of_measure && <span className="ml-1 font-sans text-[11px] text-om-faint">{m.unit_of_measure}</span>}</span>}
+                                {recipeVisible && <span className={m.short ? 'text-om-blocked' : 'text-om-ink'}>{qtyS(m.have)}</span>}
+                                {recipeVisible && <span className={`font-semibold ${m.short ? 'text-om-blocked' : 'text-om-faintest'}`}>{m.missing > 0 ? qtyS(m.missing) : '—'}</span>}
                                 <span className={m.on_hand < 0 ? 'text-om-blocked' : 'text-om-muted'}>{qtyS(m.on_hand)}</span>
                                 <span className="text-om-muted">{m.reserved > 0 ? qtyS(m.reserved) : '—'}</span>
                             </div>
@@ -2255,7 +2258,7 @@ function MaterialsTable({ lines = [], filter, onFilter }) {
 }
 
 export default function WorkOrderDetail() {
-    const { workOrder, issueTypes = [], scrapReasons = [], workstations = [], issueCustomFields = [], defaultWorkstationId, line, labelTemplates = [], processPhotos = [], stepPhotos = {}, stepMedia = {}, stepChecklists = {}, stepOutputs = {}, engineeringDocuments = [], materialShortages = [], materialLines = [], flowMode = 'whole_batch', selectedWorkstation = null, serialUnits = { total: 0, units: [] }, hooks = {}, batchableQty = null, lotManualEntry = true, syncLineId = null } = usePage().props;
+    const { workOrder, issueTypes = [], scrapReasons = [], workstations = [], issueCustomFields = [], defaultWorkstationId, line, labelTemplates = [], processPhotos = [], stepPhotos = {}, stepMedia = {}, stepChecklists = {}, stepOutputs = {}, engineeringDocuments = [], materialShortages = [], materialLines = [], flowMode = 'whole_batch', selectedWorkstation = null, serialUnits = { total: 0, units: [] }, hooks = {}, batchableQty = null, lotManualEntry = true, syncLineId = null, recipeVisible = true } = usePage().props;
 
     const [engViewer, setEngViewer] = useState(null); // { url, title } for the sandboxed viewer
 
@@ -2317,7 +2320,8 @@ export default function WorkOrderDetail() {
 
     // Whole pieces the stock on hand (plus what is already reserved for this
     // order) could still make — the number the shortage banner leads with.
-    const canBuild = materialShortages.length > 0 && plannedQty > 0
+    // Not without the recipe permission (#344): with stock on hand it gives the recipe away.
+    const canBuild = recipeVisible && materialShortages.length > 0 && plannedQty > 0
         ? Math.max(0, Math.floor(Math.min(...materialLines.filter((m) => m.need > 0).map((m) => (m.have / m.need) * plannedQty))))
         : null;
     const shortCount = materialLines.filter((m) => m.short).length || materialShortages.length;
@@ -2459,8 +2463,8 @@ export default function WorkOrderDetail() {
                                     <div className="px-[18px] pt-3.5 pb-[18px] space-y-4" role="tabpanel">
                                         {hasMaterials ? (
                                             <>
-                                                <MaterialsTable lines={materialLines} filter={matFilter} onFilter={setMatFilter} />
-                                                <BomSection workOrder={workOrder} />
+                                                <MaterialsTable lines={materialLines} filter={matFilter} onFilter={setMatFilter} recipeVisible={recipeVisible} />
+                                                <BomSection workOrder={workOrder} recipeVisible={recipeVisible} />
                                             </>
                                         ) : (
                                             <div className="text-center p-7 text-[13px] text-om-faint">{__('This order has no bill of materials.')}</div>
