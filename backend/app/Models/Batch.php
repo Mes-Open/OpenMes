@@ -159,10 +159,10 @@ class Batch extends Model
             && ! SerialUnit::where('batch_id', $this->id)->exists();
     }
 
-    /** Who deleted it from the operator screen (#478). */
+    /** Who deleted it from the operator screen (#478) — still named after their account is deleted. */
     public function removedBy(): BelongsTo
     {
-        return $this->belongsTo(User::class, 'removed_by_id');
+        return $this->belongsTo(User::class, 'removed_by_id')->withTrashed();
     }
 
     /**

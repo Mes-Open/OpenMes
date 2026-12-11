@@ -14,7 +14,7 @@ return new class extends Migration
 {
     public function up(): void
     {
-        $partial = $this->partialUniqueIndexesOnSqlite();
+        $partial = $this->dropPartialUniqueIndexesOnSqlite();
 
         Schema::table('batches', function (Blueprint $table) {
             $table->timestamp('removed_at')->nullable();
@@ -25,25 +25,32 @@ return new class extends Migration
     }
 
     /**
-     * SQLite adds a foreign key by rebuilding the table, which recreates its
-     * unique indexes without their WHERE clause (see
-     * 2026_11_29_120000_add_copied_from_id_to_process_templates): a LOT of a
-     * batch in the trash could then not be used again. Remember them first.
+     * SQLite adds (and drops) a foreign key by rebuilding the table, which
+     * recreates its unique indexes without their WHERE clause (see
+     * 2026_11_29_120000_add_copied_from_id_to_process_templates). Copying the
+     * rows into such an index fails when a live and a trashed batch share a LOT,
+     * so the partial indexes are dropped before the rebuild and put back after.
      *
      * @return array<string, string> index name => CREATE statement
      */
-    private function partialUniqueIndexesOnSqlite(): array
+    private function dropPartialUniqueIndexesOnSqlite(): array
     {
         if (DB::getDriverName() !== 'sqlite') {
             return [];
         }
 
-        return collect(DB::select(
+        $partial = collect(DB::select(
             "SELECT name, sql FROM sqlite_master WHERE type = 'index' AND tbl_name = 'batches' AND sql LIKE 'CREATE UNIQUE INDEX%'",
         ))
             ->filter(fn ($index) => stripos($index->sql, ' where ') !== false)
             ->mapWithKeys(fn ($index) => [$index->name => $index->sql])
             ->all();
+
+        foreach (array_keys($partial) as $name) {
+            DB::statement(sprintf('DROP INDEX IF EXISTS "%s"', $name));
+        }
+
+        return $partial;
     }
 
     /** @param  array<string, string>  $partial */
@@ -57,7 +64,7 @@ return new class extends Migration
 
     public function down(): void
     {
-        $partial = $this->partialUniqueIndexesOnSqlite();
+        $partial = $this->dropPartialUniqueIndexesOnSqlite();
 
         Schema::table('batches', function (Blueprint $table) {
             $table->dropConstrainedForeignId('removed_by_id');

@@ -748,11 +748,18 @@ class BatchService
         ]);
     }
 
-    /** A cancelled batch — deleted from the order screen too (#478) — takes no more work. */
+    /**
+     * A cancelled batch — deleted from the order screen too (#478) — takes no
+     * more work. Read with a lock, after the order lock lockProductionStep()
+     * takes: a deletion that committed while this waited is seen, and none can
+     * commit during the check (a snapshot read could still say PENDING).
+     */
     private function guardCancelledBatch(BatchStep $step): void
     {
-        if ($step->batch->status === Batch::STATUS_CANCELLED) {
-            throw new \DomainException(__('Batch #:number is cancelled; no more work can be recorded on it.', ['number' => $step->batch->batch_number]));
+        $batch = Batch::whereKey($step->batch_id)->lockForUpdate()->firstOrFail(['id', 'batch_number', 'status']);
+
+        if ($batch->status === Batch::STATUS_CANCELLED) {
+            throw new \DomainException(__('Batch #:number is cancelled; no more work can be recorded on it.', ['number' => $batch->batch_number]));
         }
     }
 

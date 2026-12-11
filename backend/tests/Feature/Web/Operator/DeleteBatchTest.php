@@ -243,6 +243,37 @@ class DeleteBatchTest extends TestCase
             ->assertJsonPath('batch.batch_number', 1);
     }
 
+    public function test_the_deleter_stays_named_after_their_account_is_deleted(): void
+    {
+        $batch = $this->batch();
+        $this->deleteBatch($batch);
+        $name = $this->operator->name;
+        $this->operator->delete();
+
+        $trace = app(TraceabilityService::class)->workOrderTrace($batch->workOrder->fresh());
+
+        $this->assertSame($name, $trace['work_orders'][0]['batches'][0]['removed_by']);
+    }
+
+    public function test_the_migration_survives_a_lot_shared_with_a_batch_in_the_trash(): void
+    {
+        $live = $this->batch('LOT-SHARED');
+        $trashed = $this->batch();
+        $trashed->delete();
+        \Illuminate\Support\Facades\DB::table('batches')->where('id', $trashed->id)->update(['lot_number' => 'LOT-SHARED']);
+
+        $migration = require database_path('migrations/2026_12_10_120000_add_removed_at_to_batches.php');
+        $migration->down();
+        $migration->up();
+
+        // The LOT index is partial again: a second live batch with that LOT is refused.
+        $this->expectException(\Illuminate\Database\QueryException::class);
+        \Illuminate\Support\Facades\DB::table('batches')->insert([
+            'work_order_id' => $live->work_order_id, 'batch_number' => 99, 'target_qty' => 1, 'produced_qty' => 0,
+            'status' => Batch::STATUS_PENDING, 'lot_number' => 'LOT-SHARED', 'created_at' => now(), 'updated_at' => now(),
+        ]);
+    }
+
     public function test_the_next_batch_does_not_reuse_the_deleted_number(): void
     {
         $batch = $this->batch();
