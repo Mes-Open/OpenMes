@@ -13,8 +13,9 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
   and when, and the version badge shows the short commit (`v0.29.3 · 8f90f82`); *Settings → System*
   and the badge's tooltip give the full commit and the build date, and the ERP key check
   (`GET /api/v1/erp/me`) returns them as `app_commit` and `app_built_at`. Built without a `.git`
-  directory (from a downloaded archive), the image has only the date; after an in-app update the
-  old build is no longer shown. Only signed-in users see it (#248).
+  directory (from a downloaded archive), the image has only the date; a successful in-app update
+  removes the image's record, since the code running is then the release's. Only signed-in users
+  see it (#248).
 
 - **How much can we make?** When creating an order, the form now shows under *Planned Qty*
   how much of the product there is material for, after the planned orders have taken

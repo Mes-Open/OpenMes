@@ -8,9 +8,10 @@ namespace App\Support;
  *
  * Both are optional. A build without a .git directory has no commit and a
  * non-Docker install has no file at all; the UI then shows the version alone.
- * The file names the version it was written for: after an in-app update the
- * code is newer than the image, so a file left from the old version describes
- * a build that is no longer running and is ignored.
+ * After an in-app update the running code is no longer what the image was
+ * built from, so the updater removes the file (forget()) once the update has
+ * succeeded. The file also names the version it was written for, and one left
+ * from another version is ignored.
  */
 final class BuildInfo
 {
@@ -24,8 +25,8 @@ final class BuildInfo
         return once(function () {
             $none = ['commit' => null, 'built_at' => null];
 
-            $path = config('version.build_info_path') ?? base_path(self::FILE);
-            if (! is_string($path) || ! is_file($path)) {
+            $path = self::path();
+            if (! is_file($path)) {
                 return $none;
             }
 
@@ -42,5 +43,25 @@ final class BuildInfo
                 'built_at' => is_string($builtAt) && strtotime($builtAt) !== false ? $builtAt : null,
             ];
         });
+    }
+
+    /**
+     * Drop the record of the image's build: the code running now came from an
+     * in-app update, not from that build. Read from the disk on every request,
+     * so long-running (Octane) workers stop showing it at once.
+     */
+    public static function forget(): void
+    {
+        $path = self::path();
+        if (is_file($path)) {
+            @unlink($path);
+        }
+    }
+
+    private static function path(): string
+    {
+        $path = config('version.build_info_path');
+
+        return is_string($path) && $path !== '' ? $path : base_path(self::FILE);
     }
 }

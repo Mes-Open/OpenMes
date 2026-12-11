@@ -5,6 +5,7 @@ namespace Tests\Feature\Support;
 use App\Models\User;
 use App\Support\BuildInfo;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Once;
 use Inertia\Testing\AssertableInertia as Assert;
 use Spatie\Permission\Models\Role;
 use Symfony\Component\Process\Process;
@@ -85,12 +86,27 @@ class BuildInfoTest extends TestCase
         $this->assertSame(['commit' => self::SHA, 'built_at' => '2026-12-11T15:34:33Z'], BuildInfo::get());
     }
 
-    public function test_a_build_of_another_version_or_no_file_says_nothing(): void
+    public function test_no_file_says_nothing(): void
     {
         $this->assertSame(['commit' => null, 'built_at' => null], BuildInfo::get());
+    }
 
-        // After an in-app update the code is newer than the image that wrote the file.
+    public function test_a_build_of_another_version_says_nothing(): void
+    {
         $this->writeInfo(['version' => 'v0.0.1', 'commit' => self::SHA, 'built_at' => '2026-12-11T15:34:33Z']);
+
+        $this->assertSame(['commit' => null, 'built_at' => null], BuildInfo::get());
+    }
+
+    public function test_after_an_update_the_build_is_forgotten(): void
+    {
+        $this->writeInfo(['version' => config('version.current'), 'commit' => self::SHA, 'built_at' => '2026-12-11T15:34:33Z']);
+        $this->assertSame(self::SHA, BuildInfo::get()['commit']);
+
+        BuildInfo::forget();
+        Once::flush(); // the next request
+
+        $this->assertFileDoesNotExist($this->dir.'/build-info.json');
         $this->assertSame(['commit' => null, 'built_at' => null], BuildInfo::get());
     }
 
