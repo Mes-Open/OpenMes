@@ -10,6 +10,7 @@ use App\Services\Erp\Concerns\ReportsImportRows;
 use App\Services\Erp\ErpWorkOrderControlService;
 use App\Services\ProcessTemplate\SnapshotService;
 use App\Support\CurrencyRegistry;
+use App\Support\IsoWeek;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 
@@ -168,6 +169,26 @@ class WorkOrderImportService
     }
 
     /**
+     * The run options with the year a week or month without one stands for
+     * today: the ISO year in which the week is nearest, or the calendar year
+     * of the month, as the import form fills it in. A week no year around
+     * today has keeps no year.
+     *
+     * @param  array<string, mixed>  $options
+     * @return array<string, mixed>
+     */
+    public static function resolvePeriodYear(array $options): array
+    {
+        if (! empty($options['production_year'])) {
+            return $options;
+        }
+        $week = (int) ($options['import_week'] ?? 0);
+        $year = $week ? IsoWeek::nearestYear($week, now()) : (! empty($options['import_month']) ? now()->year : null);
+
+        return $year !== null ? ['production_year' => $year] + $options : $options;
+    }
+
+    /**
      * Import work orders from the unified file importer (Admin → Import).
      *
      * Looser than the ERP contract on purpose — this is the path a planner uses
@@ -186,10 +207,23 @@ class WorkOrderImportService
         $targetLineId = ! empty($options['target_line_id']) ? (int) $options['target_line_id'] : null;
         $targetLine = $targetLineId ? Line::find($targetLineId) : null;
 
+        $options = self::resolvePeriodYear($options);
+        $week = (int) ($options['import_week'] ?? 0);
+        $year = (int) ($options['production_year'] ?? 0);
+        $month = (int) ($options['import_month'] ?? 0);
+        // A week is always saved with an ISO year that has it, or it would
+        // mean a different one as time goes by, or none.
+        if ($week && ! ($year && IsoWeek::exists($year, $week))) {
+            $message = $year
+                ? __('There is no week :week in :year.', ['week' => $week, 'year' => $year])
+                : __('There is no week :week around today. Enter its year.', ['week' => $week]);
+
+            return $this->processRows($rows, fn () => $this->error('import_week', $message));
+        }
         $period = array_filter([
-            'week_number' => ! empty($options['import_week']) ? (int) $options['import_week'] : null,
-            'month_number' => ! empty($options['import_month']) ? (int) $options['import_month'] : null,
-            'production_year' => ! empty($options['production_year']) ? (int) $options['production_year'] : null,
+            'week_number' => $week,
+            'month_number' => $month,
+            'production_year' => $year,
         ]);
 
         $lines = Line::pluck('id', 'code');
@@ -272,6 +306,14 @@ class WorkOrderImportService
 
                 if ($extra !== []) {
                     $data['extra_data'] = array_merge($existing->extra_data ?? [], $extra);
+                }
+
+                // A year that comes without a week, alone or with a month, is for
+                // orders that have no week. One planned for a week keeps it with
+                // its year, so it stays where it is on the planner board, and
+                // gets no month that could say otherwise.
+                if ($existing->week_number && ! array_key_exists('week_number', $data)) {
+                    unset($data['production_year'], $data['month_number']);
                 }
 
                 $existing->update($data);

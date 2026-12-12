@@ -278,6 +278,7 @@ export default function WorkOrdersIndex() {
                         bomTemplates={bomTemplates}
                         productRevisions={productRevisions}
                         customFields={customFields}
+                        active={creating}
                         stay
                         onCancel={() => setCreating(false)}
                         onSuccess={() => {
