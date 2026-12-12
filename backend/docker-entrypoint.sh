@@ -63,14 +63,34 @@ if [ -z "$APP_KEY" ]; then
     export APP_KEY
 fi
 
+# ── Where this container keeps its compiled caches ──────────────────────────
+# bootstrap/cache is a volume shared by the backend and the sidecars (mqtt,
+# modbus, queue-worker). Only the primary may write it: each container caches
+# config from its OWN environment, so a sidecar that ran `config:cache` there
+# replaced the backend's config with its own (e.g. a sidecar with no APP_DEBUG
+# switched the web app into debug mode), and a restarting sidecar wiped the
+# backend's caches while Octane was serving. Sidecars therefore compile into a
+# directory private to their container; Laravel reads these paths from the env.
+if [ "$IS_PRIMARY" = "1" ]; then
+    CACHE_DIR=bootstrap/cache
+else
+    CACHE_DIR=/tmp/openmes-bootstrap-cache
+    mkdir -p "$CACHE_DIR"
+    export APP_CONFIG_CACHE="$CACHE_DIR/config.php"
+    export APP_ROUTES_CACHE="$CACHE_DIR/routes-v7.php"
+    export APP_SERVICES_CACHE="$CACHE_DIR/services.php"
+    export APP_PACKAGES_CACHE="$CACHE_DIR/packages.php"
+    export APP_EVENTS_CACHE="$CACHE_DIR/events.php"
+fi
+
 # ── Clear stale bootstrap cache ─────────────────────────────────────────────
 # bootstrap/cache is a persisted volume, so on an upgrade (git pull + rebuild)
 # the OLD compiled config/route caches survive into the NEW image. Wipe them by
 # file (no DB/artisan needed yet) before anything reads them — including the
 # route cache, so a stale route map can't keep serving the previous release's
 # middleware (e.g. the old role:Admin /admin group instead of tab.access).
-rm -f bootstrap/cache/packages.php bootstrap/cache/services.php \
-      bootstrap/cache/config.php bootstrap/cache/routes-v7.php bootstrap/cache/route.php
+rm -f "$CACHE_DIR/packages.php" "$CACHE_DIR/services.php" \
+      "$CACHE_DIR/config.php" "$CACHE_DIR/routes-v7.php" "$CACHE_DIR/route.php"
 php artisan package:discover --ansi 2>/dev/null || true
 
 # ── Modules installed through the panel ─────────────────────────────────────
@@ -194,8 +214,10 @@ fi
 # default `docker compose up` processes jobs out of the box (the standalone
 # `queue-worker` service, profile: workers, can still scale this out). `|| true`
 # keeps `set -e` from killing the loop when `queue:work` exits non-zero.
+# This worker is the only consumer of the `mqtt` queue, so machine messages are
+# applied one at a time in arrival order; the standalone worker takes `default`.
 if [ "$IS_PRIMARY" = "1" ]; then
-    (while true; do php artisan queue:work --sleep=1 --tries=5 --max-time=3600 >> storage/logs/queue-worker.log 2>&1 || true; sleep 2; done) &
+    (while true; do php artisan queue:work --queue=mqtt,default --sleep=1 --tries=5 --max-time=3600 >> storage/logs/queue-worker.log 2>&1 || true; sleep 2; done) &
 fi
 
 exec "$@"

@@ -8218,6 +8218,7 @@
     ":count step|:count steps": ":count step|:count steps",
     ":count order in progress keeps the previous version|:count orders in progress keep the previous version": ":count order in progress keeps the previous version|:count orders in progress keep the previous version",
     ":count not-started order will take this change.|:count not-started orders will take this change.": ":count not-started order will take this change.|:count not-started orders will take this change.",
+    "Admin panel": "Admin panel",
     "There is no longer enough material for :orders. Generate the schedule again.": "There is no longer enough material for :orders. Generate the schedule again.",
     "The year the week belongs to: 1 January 2027 is in week 53 of 2026. Leave it empty for the week closest to today.": "The year the week belongs to: 1 January 2027 is in week 53 of 2026. Leave it empty for the week closest to today.",
     "There is no week :week in :year.": "There is no week :week in :year.",
@@ -8228,5 +8229,11 @@
     "No material: :material is not in the stock list.": "No material: :material is not in the stock list.",
     "Material for up to :qty :unit after planned orders; :material runs out first (:available :left_unit left).": "Material for up to :qty :unit after planned orders; :material runs out first (:available :left_unit left).",
     "planned orders ahead take :qty": "planned orders ahead take :qty",
-    ":material: :missing :unit missing (needs :required, :available left after other orders)": ":material: :missing :unit missing (needs :required, :available left after other orders)"
+    ":material: :missing :unit missing (needs :required, :available left after other orders)": ":material: :missing :unit missing (needs :required, :available left after other orders)",
+    "A tab is not read-only. Whoever has it can do on that page everything their role allows, not only look.": "A tab is not read-only. Whoever has it can do on that page everything their role allows, not only look.",
+    "The tab table covers only the admin panel. The Supervisor and Operator screens come with the role and the tabs do not change them — a supervisor keeps their own customers, import and shift screens even without those tabs here.": "The tab table covers only the admin panel. The Supervisor and Operator screens come with the role and the tabs do not change them — a supervisor keeps their own customers, import and shift screens even without those tabs here.",
+    "Creating and editing orders needs its own permission on top of the Orders tab (listed below the table).": "Creating and editing orders needs its own permission on top of the Orders tab (listed below the table).",
+    "The quality permissions in the Quality table work without any tab: they give the operator screen its Inspections view, and with the disposition permission a person decides on lots there. Removing tabs does not restrict them.": "The quality permissions in the Quality table work without any tab: they give the operator screen its Inspections view, and with the disposition permission a person decides on lots there. Removing tabs does not restrict them.",
+    "commit :sha": "commit :sha",
+    "built :date": "built :date"
 }
