@@ -125,6 +125,9 @@ class HandleInertiaRequests extends Middleware
                 : null,
             'csrf_token' => fn () => csrf_token(),
             'appVersion' => fn () => config('version.current'),
+            // The commit and build date beside it (#248) — signed-in users only:
+            // the exact build tells a visitor which fixes the installation lacks.
+            'appBuild' => fn () => $user !== null ? \App\Support\BuildInfo::get() : null,
             // i18n: the active locale + the switcher's options. The frontend
             // loads the matching lang/<locale>.json chunk itself (see lib/i18n).
             'locale' => fn () => app()->getLocale(),

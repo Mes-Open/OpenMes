@@ -8225,5 +8225,7 @@
     "No material: :material is not in the stock list.": "No material: :material is not in the stock list.",
     "Material for up to :qty :unit after planned orders; :material runs out first (:available :left_unit left).": "Material for up to :qty :unit after planned orders; :material runs out first (:available :left_unit left).",
     "planned orders ahead take :qty": "planned orders ahead take :qty",
-    ":material: :missing :unit missing (needs :required, :available left after other orders)": ":material: :missing :unit missing (needs :required, :available left after other orders)"
+    ":material: :missing :unit missing (needs :required, :available left after other orders)": ":material: :missing :unit missing (needs :required, :available left after other orders)",
+    "commit :sha": "commit :sha",
+    "built :date": "built :date"
 }
