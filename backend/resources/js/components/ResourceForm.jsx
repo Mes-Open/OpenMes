@@ -21,6 +21,8 @@ import { __ } from '../lib/i18n';
  *   fields      — [{ name, label, type?, required?, placeholder?, help?, options?, maxLength? }]
  *                 type: 'text' (default) | 'textarea' | 'number' | 'checkbox' | 'select' | 'image'
  *                 help: gray hint text rendered under the field
+ *                 hint: (data) => node, rendered under the field and kept up to
+ *                       date with the form's values
  *                 options (select): [{ value, label }]
  *                 image: binds three keys — `<name>` (the staged File),
  *                        `<name>_url` (existing image, display only) and
@@ -176,7 +178,7 @@ export default function ResourceForm({
 }
 
 function Field({ field, value, error, setData, data }) {
-    const { name, label, type = 'text', required, placeholder, help, options, filterByField, min, max, step, maxLength } = field;
+    const { name, label, type = 'text', required, placeholder, help, hint, options, filterByField, min, max, step, maxLength } = field;
     const set = (v) => setData(name, v);
 
     // The caption used to be a bare <label> with no `htmlFor`, so it named
@@ -296,6 +298,7 @@ function Field({ field, value, error, setData, data }) {
             )}
 
             {help && <p id={`${uid}-help`} className="text-[12px] text-om-muted mt-1">{__(help)}</p>}
+            {hint?.(data)}
             {error && <p id={`${uid}-error`} role="alert" className="mt-1 text-[11.5px] text-om-blocked">{error}</p>}
         </div>
     );

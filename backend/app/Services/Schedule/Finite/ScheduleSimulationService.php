@@ -9,6 +9,7 @@ use App\Models\ScheduleSimulation;
 use App\Models\User;
 use App\Models\WorkOrder;
 use App\Models\Workstation;
+use App\Services\Schedule\PlannedMaterialService;
 use App\Services\Schedule\SchedulePlannerService;
 use App\Services\WorkOrder\BatchService;
 use Carbon\Carbon;
@@ -31,6 +32,7 @@ class ScheduleSimulationService
         private readonly FiniteScheduler $scheduler,
         private readonly SchedulePlannerService $planner,
         private readonly BatchService $batches,
+        private readonly PlannedMaterialService $planned,
     ) {}
 
     public function currentDraft(): ?ScheduleSimulation
@@ -155,7 +157,7 @@ class ScheduleSimulationService
      * still can. The planner page asks on load, so the warning shows before
      * anyone clicks Apply; apply() refuses for the same reason.
      *
-     * @return array{code: 'missing_orders'|'orders'|'inputs'|'staffing', message: string}|null
+     * @return array{code: 'missing_orders'|'orders'|'inputs'|'material'|'staffing', message: string}|null
      */
     public function staleReason(ScheduleSimulation $simulation): ?array
     {
@@ -193,6 +195,17 @@ class ScheduleSimulationService
             && $inputs !== $this->scheduler->inputsFingerprint($operations->keys()->all(), $simulation->horizon_start, $simulation->horizon_end)) {
             return ['code' => 'inputs', 'message' => __('Planned work, shifts, maintenance or changeover rules changed after this schedule was generated. Generate it again.')];
         }
+        // …and what it placed must still have its material, if it counted any.
+        // Checked again rather than compared: stock and the orders around the
+        // run change all the time, and only coming up short matters.
+        if ($simulation->parameters['respect_material'] ?? true) {
+            $short = $this->shortSince($simulation);
+            if ($short->isNotEmpty()) {
+                return ['code' => 'material', 'message' => __('There is no longer enough material for :orders. Generate the schedule again.', [
+                    'orders' => $short->implode(', '),
+                ])];
+            }
+        }
         // …and the people it counted, when it counted them. Drafts saved before
         // this digest existed, or that ignored people, carry none.
         $staffing = $simulation->summary['staffing_fingerprint'] ?? null;
@@ -203,6 +216,24 @@ class ScheduleSimulationService
         }
 
         return null;
+    }
+
+    /**
+     * Orders the run placed that no longer have their material. All of its
+     * orders take material in the order it scheduled them, also those it could
+     * not place or had nothing left to; they are all in its summary.
+     *
+     * @return \Illuminate\Support\Collection<int, string> order numbers
+     */
+    private function shortSince(ScheduleSimulation $simulation): \Illuminate\Support\Collection
+    {
+        $run = collect($simulation->summary['work_orders'] ?? []);
+        $sequence = $run->pluck('work_order_id')->flip();
+        $orders = WorkOrder::whereKey($sequence->keys())->get()->sortBy(fn (WorkOrder $order) => $sequence[$order->id])->values();
+
+        return $run->reject(fn (array $row) => ($row['material_constrained'] ?? false) || ($row['planned_start_at'] ?? null) === null)
+            ->whereIn('work_order_id', array_keys($this->planned->shortagesOfRun($orders)))
+            ->pluck('order_no');
     }
 
     public function discard(ScheduleSimulation $simulation): void
