@@ -949,12 +949,7 @@ class CapacityService
      */
     private function bucketKeyForOrder(WorkOrder $wo, array $buckets): ?string
     {
-        $date = $wo->planned_start_at ?? $wo->due_date;
-
-        if (! $date && $wo->week_number && ! empty($buckets)) {
-            $year = $wo->production_year ?? (int) $buckets[0]['start']->isoWeekYear;
-            $date = $buckets[0]['start']->copy()->setISODate($year, (int) $wo->week_number)->startOfWeek();
-        }
+        $date = $wo->planned_start_at ?? $wo->due_date ?? $wo->weekStart();
 
         if (! $date) {
             return null;
