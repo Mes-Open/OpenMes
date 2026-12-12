@@ -51,7 +51,8 @@ class ErpKeyIntrospectionTest extends TestCase
             ->assertJsonPath('data.tenant.name', 'Odoo Tenant')
             ->assertJsonPath('data.expires_at', null)
             ->assertJsonPath('data.modules.erp', true)
-            ->assertJsonPath('data.app_version', config('version.current'));
+            ->assertJsonPath('data.app_version', config('version.current'))
+            ->assertJsonStructure(['data' => ['app_commit', 'app_built_at']]);
 
         $missing = $response->json('data.missing_scopes');
         $this->assertContains('erp:masterdata:read', $missing);
