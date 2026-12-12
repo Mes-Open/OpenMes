@@ -14,6 +14,7 @@ import { ToastProvider } from '@openmes/ui';
 import { LiveShapesProvider } from '../components/LiveShapesProvider';
 import { Hook } from '../lib/hooks';
 import { __, formatDate, formatTime } from '../lib/i18n';
+import { buildSummary } from '../lib/buildInfo';
 import { Breadcrumbs, Icon as UiIcon } from '@openmes/ui';
 
 // ── Module menu hooks ────────────────────────────────────────────────────────
@@ -338,7 +339,7 @@ function useNavTree() {
 
 export default function AppLayout({ children }) {
     const page = usePage();
-    const { auth, nav, csrf_token, appVersion, adminHooks = {} } = page.props;
+    const { auth, nav, csrf_token, appVersion, appBuild, adminHooks = {} } = page.props;
     // usePage().url is reactive across SPA navigation; strip the query string
     // so prefix matching for active-state works (e.g. /admin/work-orders?status=).
     const path = (page.url || '').split('?')[0];
@@ -396,6 +397,7 @@ export default function AppLayout({ children }) {
                         alertCount={alertCount}
                         csrfToken={csrf_token}
                         appVersion={appVersion}
+                        appBuild={appBuild}
                         path={path}
                         collapsed={collapsed}
                         mobileOpen={mobileOpen}
@@ -574,7 +576,7 @@ function DesktopClock({ collapsed, onToggleCollapsed, navTrail = [], showNavTrai
 }
 
 function Sidebar({
-    auth, alertCount, csrfToken, appVersion, path, collapsed, mobileOpen, showLabels,
+    auth, alertCount, csrfToken, appVersion, appBuild, path, collapsed, mobileOpen, showLabels,
     dark, onToggleCollapsed, onToggleDark, onCloseMobile,
 }) {
     const isAdmin = auth?.user?.roles?.includes('Admin');
@@ -619,8 +621,14 @@ function Sidebar({
                         <>
                             <img src="/logo_open_mes.png" alt="OpenMES" className="h-9 w-auto shrink-0" />
                             {appVersion && (
-                                <span className="shrink-0 rounded border border-om-line px-[5px] py-px font-mono text-[9px] text-om-faint">
+                                // The commit beside the version tells two builds of one
+                                // release apart (#248); the build date is in the tooltip.
+                                <span
+                                    className="shrink-0 rounded border border-om-line px-[5px] py-px font-mono text-[9px] text-om-faint"
+                                    title={buildSummary(appVersion, appBuild)}
+                                >
                                     {appVersion}
+                                    {appBuild?.commit && <> · {appBuild.commit.slice(0, 7)}</>}
                                 </span>
                             )}
                         </>
