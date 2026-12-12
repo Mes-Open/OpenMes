@@ -9,6 +9,14 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Added
 
+- **The exact build next to the version.** A Docker image now records the commit it was built from
+  and when, and the version badge shows the short commit (`v0.29.3 · 8f90f82`); *Settings → System*
+  and the badge's tooltip give the full commit and the build date, and the ERP key check
+  (`GET /api/v1/erp/me`) returns them as `app_commit` and `app_built_at`. Built without a `.git`
+  directory (from a downloaded archive), the image has only the date; a successful in-app update
+  removes the image's record, since the code running is then the release's. Only signed-in users
+  see it (#248).
+
 - **How much can we make?** When creating an order, the form now shows under *Planned Qty*
   how much of the product there is material for, after the planned orders have taken
   theirs, and which component runs out first. It uses the BOMs chosen in the form, and turns
@@ -280,6 +288,11 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Changed
 
+- **Settings → Access says what the tab table does not do.** It covers the admin panel only — the
+  Supervisor and Operator screens come with the role; a tab is not read-only; creating and editing
+  orders needs a permission on top of the Orders tab; and the quality permissions work without any
+  tab, on the operator screen too. The administrator guide explains the same (#352).
+
 - **The planner checks material in the order the plan runs.** Each order was checked on its
   own, so the same stock could cover several of them. Planned orders now take material one
   after another: orders in progress first, also while paused, blocked or on hold, then by
@@ -449,6 +462,14 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Fixed
 
+- **A copy of a module no longer shows up as a second install.** Any directory under `modules/`
+  with a `module.json` was listed, so an updater's rollback copy appeared in *Admin → Modules*
+  as a second, enabled module with its own *Uninstall*. Only a directory named after its module
+  is listed now; anything else is skipped and logged once (#333).
+- **Supervisors see the admin pages granted to them.** An admin tab granted to Supervisor in
+  *Settings → Access* (e.g. *Schedule*) worked only by typing its address. The supervisor menu
+  now has an *Admin panel* group with a link to each granted page. Tabs the supervisor already
+  has as their own screens (orders, dashboard, import, reports, shift screens) are not repeated (#349).
 - **A module's routing graph keeps its nodes together.** When a module extending the
   process template graph laid out its own nodes somewhere new, a step the user had dragged
   stayed where it was and the module's nodes drifted away from it. The graph now re-flows
