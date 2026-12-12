@@ -3,6 +3,7 @@
 namespace App\Http\Requests\Web\Admin\Import\Concerns;
 
 use App\Import\Contracts\EntityImporter;
+use App\Import\Contracts\ResolvesRunOptions;
 use App\Import\ImportRegistry;
 use App\Services\Import\SpreadsheetReader;
 use Illuminate\Validation\Rule;
@@ -40,12 +41,15 @@ trait SharesImportRules
         ];
     }
 
-    /** @return array<string, mixed> validated run options, blanks removed */
+    /** @return array<string, mixed> validated run options, blanks removed, resolved as of now */
     public function runOptions(): array
     {
-        return array_filter(
+        $options = array_filter(
             (array) $this->validated('options', []),
             fn ($v) => $v !== null && $v !== '',
         );
+        $importer = $this->importer();
+
+        return $importer instanceof ResolvesRunOptions ? $importer->resolveOptions($options) : $options;
     }
 }

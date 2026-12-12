@@ -682,7 +682,7 @@ class MachineShopLifecycleSeeder extends Seeder
                 'due_date' => $end->copy()->addDays(mt_rand(1, 3))->setTime(16, 0),
                 'week_number' => (int) $start->isoWeek(),
                 'month_number' => $start->month,
-                'production_year' => $start->year,
+                'production_year' => $start->isoWeekYear,
             ]);
 
             DB::table('work_order_placements')->where('work_order_id', $wo->id)->delete();
@@ -1622,7 +1622,7 @@ class MachineShopLifecycleSeeder extends Seeder
             'status' => $run || $live || $start->lt($this->realNow->copy()->addDays(2)) ? WorkOrder::STATUS_ACCEPTED : WorkOrder::STATUS_PENDING,
             'planned_end_at' => $finishBy,
             'shift_number' => $start->hour < 14 ? 1 : 2,
-            'week_number' => (int) $start->isoWeek(), 'month_number' => $start->month, 'production_year' => $start->year,
+            'week_number' => (int) $start->isoWeek(), 'month_number' => $start->month, 'production_year' => $start->isoWeekYear,
             'extra_data' => json_encode(['parent_order' => $parent->order_no]),
         ]);
         $wo->refresh();

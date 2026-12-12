@@ -12,8 +12,8 @@ use App\Models\ScheduledOperation;
 use App\Models\Shift;
 use App\Models\WorkOrder;
 use App\Models\Workstation;
-use App\Services\Material\MaterialAllocationService;
 use App\Services\Schedule\BoardCells;
+use App\Services\Schedule\PlannedMaterialService;
 use App\Services\Schedule\QualityHolds;
 use Carbon\CarbonInterface;
 use Illuminate\Support\Collection;
@@ -27,11 +27,14 @@ use Illuminate\Support\Collection;
  *
  *  1. Orders are taken by priority (highest first), then priority score, then
  *     the earliest due date, then id — so the same data always yields the same
- *     plan.
- *  2. An order whose material the stock cannot cover is not placed at all; its
- *     operations are reported material-constrained. Stock is netted across the
+ *     plan. Steps already running are booked before any of them: they cannot
+ *     move, so waiting work goes around them whatever their order's priority.
+ *  2. An order whose material the stock cannot cover is not placed, apart from
+ *     a step that is already running; its other operations are reported
+ *     material-constrained. Stock is netted across the
  *     run in scheduling order, so two orders cannot both count on the same
- *     pallet. No readiness date is invented — OpenMES does not know one.
+ *     pallet; what orders outside the run have planned is left to them. No
+ *     readiness date is invented — OpenMES does not know one.
  *     An order on quality hold — an open blocking quality control or a
  *     blocking issue ({@see QualityHolds}) — keeps a step already running,
  *     but nothing after it is placed until the hold is lifted.
@@ -101,9 +104,9 @@ class FiniteScheduler
     public function __construct(
         private readonly OperationProjector $projector,
         private readonly WorkforceCapacityProvider $workforce,
-        private readonly MaterialAllocationService $materials,
         private readonly ChangeoverResolver $changeovers,
         private readonly WorkforceProvider $people,
+        private readonly PlannedMaterialService $planned,
         private readonly QualityHolds $quality = new QualityHolds,
     ) {}
 
@@ -143,19 +146,36 @@ class FiniteScheduler
         $orders = $this->ordersToSchedule($request);
         $this->bookCommitments($orders->pluck('id')->all(), $request);
 
+        // Orders outside this run keep their material, as they keep their slots.
         $shortages = $request->respectMaterial
-            ? $this->materials->shortagesForWorkOrders($orders, netted: true)
+            ? $this->planned->shortagesOfRun($orders)
             : [];
         $holds = $request->respectQuality
             ? $this->quality->forOrders($orders->pluck('id')->all())
             : [];
+
+        // Steps already running hold their resources before anything waiting
+        // is placed: they cannot move, so waiting work goes around them,
+        // whatever the priority of their order.
+        $projected = [];
+        $running = [];
+        $sequence = 0;
+        foreach ($orders as $order) {
+            $projected[$order->id] = $this->projector->project($order);
+            foreach ($projected[$order->id] as $index => $demand) {
+                $sequence++;
+                if ($demand->isStarted()) {
+                    $running[$order->id][$index] = $this->place($order, $demand, $horizonStart, $horizonEnd, $sequence);
+                }
+            }
+        }
 
         $operations = [];
         $summaries = [];
         $sequence = 0;
 
         foreach ($orders as $order) {
-            $demands = $this->projector->project($order);
+            $demands = $projected[$order->id];
             $orderResults = [];
             $earliest = $horizonStart;
             $blocked = null; // status that stops the rest of the routing
@@ -167,10 +187,15 @@ class FiniteScheduler
                 $blocked = ScheduledOperationStatus::InfeasibleQuality;
             }
 
-            foreach ($demands as $demand) {
+            foreach ($demands as $index => $demand) {
                 $sequence++;
 
-                if ($blocked === ScheduledOperationStatus::InfeasibleMaterial) {
+                // A running step was placed first, see above. It carries on
+                // also when its order is short or on hold, or its workstation
+                // would look free.
+                $result = $running[$order->id][$index] ?? null;
+
+                if ($result === null && $blocked === ScheduledOperationStatus::InfeasibleMaterial) {
                     $orderResults[] = $this->unplaced($order, $demand, $sequence, $blocked, [[
                         'code' => 'material',
                         'message' => __('Stock does not cover this order’s material requirements.'),
@@ -182,19 +207,19 @@ class FiniteScheduler
                     continue;
                 }
 
-                if ($blocked === ScheduledOperationStatus::InfeasibleQuality) {
-                    // A running step carries on; the next one may not start
-                    // until the control is performed or the issue resolved.
-                    if (! $demand->isStarted()) {
-                        $orderResults[] = $this->unplaced($order, $demand, $sequence, $blocked, [[
-                            'code' => 'quality',
-                            'message' => __('On quality hold — :holds', ['holds' => QualityHolds::describe($holds[$order->id])]),
-                            'holds' => $holds[$order->id],
-                        ]]);
+                if ($result === null && $blocked === ScheduledOperationStatus::InfeasibleQuality) {
+                    // The next step may not start until the control is
+                    // performed or the issue resolved.
+                    $orderResults[] = $this->unplaced($order, $demand, $sequence, $blocked, [[
+                        'code' => 'quality',
+                        'message' => __('On quality hold — :holds', ['holds' => QualityHolds::describe($holds[$order->id])]),
+                        'holds' => $holds[$order->id],
+                    ]]);
 
-                        continue;
-                    }
-                } elseif ($blocked !== null) {
+                    continue;
+                }
+
+                if ($result === null && $blocked !== null) {
                     $orderResults[] = $this->unplaced($order, $demand, $sequence, ScheduledOperationStatus::InfeasiblePredecessor, [
                         $this->predecessorReason($blocker),
                     ]);
@@ -202,12 +227,12 @@ class FiniteScheduler
                     continue;
                 }
 
-                $result = $this->place($order, $demand, $earliest, $horizonEnd, $sequence);
+                $result ??= $this->place($order, $demand, $earliest, $horizonEnd, $sequence);
                 $orderResults[] = $result;
 
                 if ($result['status']->isScheduled()) {
                     $earliest = max($earliest, ResourceCalendar::toMinutes($result['planned_end_at']));
-                } elseif ($blocked !== ScheduledOperationStatus::InfeasibleQuality) {
+                } elseif (! in_array($blocked, [ScheduledOperationStatus::InfeasibleMaterial, ScheduledOperationStatus::InfeasibleQuality], true)) {
                     $blocked = $result['status'];
                     $blocker = $result;
                 }

@@ -125,6 +125,9 @@ class HandleInertiaRequests extends Middleware
                 : null,
             'csrf_token' => fn () => csrf_token(),
             'appVersion' => fn () => config('version.current'),
+            // The commit and build date beside it (#248) — signed-in users only:
+            // the exact build tells a visitor which fixes the installation lacks.
+            'appBuild' => fn () => $user !== null ? \App\Support\BuildInfo::get() : null,
             // i18n: the active locale + the switcher's options. The frontend
             // loads the matching lang/<locale>.json chunk itself (see lib/i18n).
             'locale' => fn () => app()->getLocale(),
@@ -180,11 +183,12 @@ class HandleInertiaRequests extends Middleware
      * Accessible tabs as {key, label, url}, in registry order — for the operator
      * screen's sidebar. Labels are English keys; the frontend translates them.
      *
-     * @return array<int, array{key: string, label: string, url: string|null}>
+     * @return array<int, array{key: string, label: string, url: string|null, prefixes: list<string>}>
      */
     private function accessibleTabLinks($user, Request $request): array
     {
         $labels = \App\Support\TabRegistry::labels();
+        $registry = \App\Support\TabRegistry::all();
 
         $keys = $this->shownTabs($user, $request);
 
@@ -193,6 +197,10 @@ class HandleInertiaRequests extends Middleware
                 'key' => $key,
                 'label' => $labels[$key] ?? $key,
                 'url' => \App\Support\TabRegistry::url($key),
+                // Every page the tab opens, so a menu can link to one the user
+                // does not already reach another way (the supervisor's own
+                // /supervisor twin of an admin page).
+                'prefixes' => array_values($registry[$key]['prefixes'] ?? []),
             ],
             // Resolved once per request — the tab set is not cheap to compute
             // and both this and the `accessibleTabs` prop need it.
