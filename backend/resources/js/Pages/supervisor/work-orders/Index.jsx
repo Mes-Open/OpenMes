@@ -222,6 +222,7 @@ export default function SupervisorWorkOrdersIndex() {
                         bomTemplates={bomTemplates}
                         productRevisions={productRevisions}
                         customFields={customFields}
+                        active={creating}
                         stay
                         // Cancel means "throw this away", so it resets like a success
                         // does. `keepMounted` is there for the accidental dismissal —
