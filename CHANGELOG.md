@@ -462,6 +462,10 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Fixed
 
+- **A copy of a module no longer shows up as a second install.** Any directory under `modules/`
+  with a `module.json` was listed, so an updater's rollback copy appeared in *Admin → Modules*
+  as a second, enabled module with its own *Uninstall*. Only a directory named after its module
+  is listed now; anything else is skipped and logged once (#333).
 - **Supervisors see the admin pages granted to them.** An admin tab granted to Supervisor in
   *Settings → Access* (e.g. *Schedule*) worked only by typing its address. The supervisor menu
   now has an *Admin panel* group with a link to each granted page. Tabs the supervisor already
