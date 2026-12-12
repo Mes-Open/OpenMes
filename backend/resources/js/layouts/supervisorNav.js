@@ -138,3 +138,97 @@ export const SUPERVISOR_GROUPS = [
         ],
     },
 ];
+
+const TAB_ICONS = {
+    alerts: 'bell',
+    schedule: 'calendar-range',
+    production: 'factory',
+    advanced_reports: 'chart-column',
+    product_engineering: 'drafting-compass',
+    warehouse: 'warehouse',
+    companies: 'building-2',
+    quality: 'circle-alert',
+    structure: 'network',
+    hr: 'users',
+    maintenance: 'wrench',
+    connectivity: 'radio',
+    webhooks: 'webhook',
+    admin: 'shield',
+    modules: 'puzzle',
+    packaging: 'package',
+};
+
+/** Tab keys and addresses the tree already links to. */
+function linkedIn(nodes, found = { tabs: new Set(), hrefs: new Set() }) {
+    for (const node of nodes ?? []) {
+        if (node.tab) found.tabs.add(node.tab);
+        if (node.href) found.hrefs.add(node.href);
+        if (node.children) linkedIn(node.children, found);
+    }
+
+    return found;
+}
+
+/**
+ * The pages of a granted tab worth a link: not hidden by a module
+ * (`nav.hidden`), and not an admin page the supervisor already has under
+ * /supervisor. Shared screens are the same page mounted under both prefixes
+ * (ServesBothSections), so `/admin/issues` is the supervisor's own
+ * `/supervisor/issues`, `/admin/work-orders` their `/supervisor/work-orders`.
+ */
+function pagesToLink(tab, hrefs, hidden) {
+    const pages = Array.isArray(tab.prefixes) && tab.prefixes.length > 0 ? tab.prefixes : [tab.url];
+
+    return pages.filter((page) => page
+        && ! hidden.includes(page)
+        && ! hrefs.has(page)
+        && ! hrefs.has(page.replace(/^\/admin\//, '/supervisor/')));
+}
+
+/**
+ * Append an "Admin panel" group listing every admin tab granted to this
+ * supervisor in Settings → Access (#349). The grant already lets the pages
+ * through (TabAccessMiddleware), but without a link the supervisor had to know
+ * the address.
+ *
+ * A tab links to its first page the supervisor does not already reach: one
+ * whose pages all have a /supervisor twin (orders, customers, import, reports,
+ * the shift screens) adds nothing, and the quality tab opens on scrap reasons
+ * rather than repeating Issues. Tabs the tree already links to (`tab` keys)
+ * and pages a module hides are left out; with nothing left the tree is
+ * returned as it was.
+ *
+ * `tabLinks` is the server's `auth.user.accessibleTabLinks` — already limited
+ * to the tabs the user holds and the modules that are on. `links` are the
+ * tree's flat entries (the dashboard and shift screens live there).
+ */
+export function withGrantedAdminTabs(groups, tabLinks, { links = [], hidden = [] } = {}) {
+    const linked = linkedIn([...(links ?? []), ...(groups ?? [])]);
+    const hiddenList = Array.isArray(hidden) ? hidden : [];
+    const extra = (Array.isArray(tabLinks) ? tabLinks : [])
+        .filter((tab) => tab?.key && ! linked.tabs.has(tab.key))
+        .map((tab) => ({ tab, pages: pagesToLink(tab, linked.hrefs, hiddenList) }))
+        .filter(({ pages }) => pages.length > 0);
+
+    if (extra.length === 0) {
+        return groups;
+    }
+
+    return [
+        ...groups,
+        {
+            key: 'supervisor-admin-panel',
+            label: 'Admin panel',
+            lucide: 'shield-check',
+            href: extra[0].pages[0],
+            match: extra.flatMap(({ pages }) => pages),
+            children: extra.map(({ tab, pages }) => ({
+                label: tab.label,
+                href: pages[0],
+                match: pages,
+                tab: tab.key,
+                lucide: TAB_ICONS[tab.key] ?? 'layout-grid',
+            })),
+        },
+    ];
+}
