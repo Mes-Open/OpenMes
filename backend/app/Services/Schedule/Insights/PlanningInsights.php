@@ -1045,7 +1045,8 @@ class PlanningInsights
         }
         $editedSince = $change->undone_at !== null
             || ScheduleChangeLog::where('work_order_id', $order->id)->where('id', '>', $change->id)->exists()
-            || $this->planner->placementSnapshot($order->load('extraPlacements')) != $change->after;
+            // Only what was logged then: a field may have been added since.
+            || array_intersect_key($this->planner->placementSnapshot($order->load('extraPlacements')), $change->after) != $change->after;
         if ($editedSince) {
             throw new InsightConflict(__(':order was changed again since. Undo it from the planner\'s Changes tab.', ['order' => $order->order_no]));
         }
