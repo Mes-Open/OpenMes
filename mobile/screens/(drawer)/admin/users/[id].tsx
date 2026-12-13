@@ -85,7 +85,9 @@ export function UserDetailScreen() {
                 username: values.username,
                 email: values.email,
                 account_type: values.account_type,
-                role: values.account_type === 'user' ? values.role : undefined,
+                // Only when changed: the form shows one role, and sending it back
+                // would drop any other the account has.
+                role: values.account_type === 'user' && values.role !== user.roles?.[0]?.name ? values.role : undefined,
                 force_password_change: values.force_password_change,
                 line_ids: values.line_ids,
               },

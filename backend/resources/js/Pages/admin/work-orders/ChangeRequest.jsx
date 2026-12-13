@@ -201,15 +201,15 @@ export default function AdminChangeRequestShow() {
         <>
             <Head title={__('Change request :code', { code: cr.code })} />
 
-            <nav className="flex items-center gap-2 text-sm text-om-muted mb-4">
-                <Link href="/admin/work-orders" className="hover:text-om-ink">{__('Work Orders')}</Link>
-                <span>/</span>
-                <Link href={`/admin/work-orders/${order.id}`} className="hover:text-om-ink">#{order.order_no}</Link>
-                <span>/</span>
-                <span className="text-om-muted font-medium">{cr.code}</span>
-            </nav>
-
             <div className="max-w-6xl mx-auto">
+                <nav className="flex items-center gap-2 text-sm text-om-muted mb-4">
+                    <Link href="/admin/work-orders" className="hover:text-om-ink">{__('Work Orders')}</Link>
+                    <span>/</span>
+                    <Link href={`/admin/work-orders/${order.id}`} className="hover:text-om-ink">#{order.order_no}</Link>
+                    <span>/</span>
+                    <span className="text-om-muted font-medium">{cr.code}</span>
+                </nav>
+
                 <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 mb-6">
                     <div>
                         <div className="flex items-center gap-3 flex-wrap">

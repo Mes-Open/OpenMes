@@ -206,6 +206,25 @@ class UserApiTest extends TestCase
         $this->assertFalse($user->hasRole('Operator'));
     }
 
+    /** What the mobile app sends when the role was not changed. */
+    public function test_saving_an_account_without_a_role_keeps_every_role_it_has(): void
+    {
+        $user = User::factory()->create(['account_type' => 'user']);
+        $user->assignRole('Operator', 'Supervisor');
+
+        $this->authAdmin()->patchJson("/api/v1/users/{$user->id}", [
+            'name' => 'Updated Name',
+            'username' => $user->username,
+            'email' => $user->email,
+            'account_type' => 'user',
+            'force_password_change' => false,
+            'line_ids' => [],
+        ])->assertOk();
+
+        $this->assertSame('Updated Name', $user->fresh()->name);
+        $this->assertEqualsCanonicalizing(['Operator', 'Supervisor'], $user->fresh()->getRoleNames()->all());
+    }
+
     public function test_admin_can_sync_user_lines_via_update(): void
     {
         $user = User::factory()->create();
