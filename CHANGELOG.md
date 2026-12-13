@@ -16,6 +16,12 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
   directory (from a downloaded archive), the image has only the date; a successful in-app update
   removes the image's record, since the code running is then the release's. Only signed-in users
   see it (#248).
+- **A process template shows when its product is a semi-finished part.** The header has a
+  light blue tint and a *semi-finished* label. It also says which material it makes and
+  which products it goes into. A product is one when it is part of another active product
+  (as itself, or as a material it makes), or when it makes a material of the
+  *Semi-Finished Product* type. A product for sale that only makes a material to trace its
+  lots is not one.
 
 - **How much can we make?** When creating an order, the form now shows under *Planned Qty*
   how much of the product there is material for, after the planned orders have taken
@@ -342,6 +348,12 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
   the import filled in: an order imported around New Year can still have the calendar year.
   Import it again with its week, or move it on the planner, to fix it. An order in a week
   that doesn't exist is now in the backlog: it used to be on no board.
+- **Clearer Polish labels for the production flow setting.** In Settings → System →
+  Production, the section is now "Przekazywanie sztuk między krokami" and its options
+  "Całą partią" and "Na bieżąco". The old title used the same word as one of the options,
+  which made that option look like the default. Messages and hints that name the setting
+  or its options (e.g. step corrections, the process template hint, the configuration
+  import) use the new wording too. English is unchanged.
 
 - **Process template edits reach orders that have not started, and only those.** An
   order now freezes each step's checklist items, typed outputs and work-instruction media
@@ -486,6 +498,32 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
   (dragged steps return to the layout) whenever any node lands somewhere new, and keeps
   the drag when a refresh lays everything out the same. A module that adds or drops its
   `frame` callback also re-frames the view.
+- **The operator station's grouped table lines up.** The product column took all spare
+  width while status, due date and progress were squeezed, and the last column kept 270px
+  even when it held only an "Add quantity" button. Columns are now balanced, the order
+  number has room (and shows in full on hover), and the last column is sized to what it
+  holds, without changing width when the list is filtered. The line under the product
+  name now follows the columns the operator keeps visible in the table view, and leaves
+  out yes/no fields, which showed as a bare "true". The saved column choice now also
+  remembers which columns existed, so a field the orders start carrying later is shown
+  instead of counting as switched off.
+- **The operator station no longer closes a routed order behind its steps
+  (whole-batch flow).** "Add quantity" and the shift quantity cells wrote the quantity
+  straight onto the order. On an order whose batches were already being worked step by
+  step, that marked the order done while its batches were still mid-routing, and the
+  receipt posted on completion carried none of the batches' lots. The station now
+  refuses it ("Record production on the work order steps.") once a step of a live batch
+  has started, and offers "Record output" instead, which opens the order. The same
+  holds for a "done" status on the Queue board (board-status workflow) and for
+  correcting an earlier shift entry. Transfer flow already refused all three. A routed
+  order nobody has started stays countable by quantity, for lines that only count at
+  the station. Machine counts and the admin and supervisor "complete with quantity"
+  actions are unchanged.
+- **Step times on the work order page show seconds.** A step finished in a few seconds
+  read "0 min", because the stored duration is whole minutes. The page now works the
+  time out from the step's start and completion timestamps ("5 s", "3 min 12 s",
+  "1 h 5 min") and still compares it with the estimate, which reads in the same units.
+  The supervisor's work order page shows step times the same way.
 
 - **A connectivity container could switch the web app into debug mode.** The backend and
   the optional `mqtt-listener`, `modbus-poller` and `queue-worker` containers share
@@ -587,6 +625,18 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
   counters*, which a supervisor without that tab does not see. Both views now use the
   tabs the role grants. Only the display changes; the administrator's permissions stay
   the same.
+- **A work order's materials reconciliation lists its materials again.** The panel always
+  said there was nothing to reconcile, even on an order that had used up its materials, so
+  consumption could not be recorded and leftovers could not be returned from that page.
+- **A material receipt that names a lot books the stock into that lot.** A warehouse
+  document names a lot by its typed number, and posting raised the material's stock while
+  the lot stayed empty, or never existed. A lot-tracked material then had stock nobody
+  could pick and that no lot accounted for. Posting now books the line into the lot with
+  that number, and a receipt of a lot-tracked material creates the lot it brings in. A lot
+  number that belongs to another material is refused. An issue must name a released lot
+  that holds the quantity in that warehouse. A delivery that leaves a lot holding more than
+  it was received with raises the quantity the lot received. A material without lots, or
+  a plant that does not track lots, keeps the number as a note, as before.
 - **The planner no longer cuts off a line's name.** In a row with one lane of orders the
   name under the line code lost the bottom of its letters, or disappeared completely.
 - **User administration no longer gives more rights than the editor has.** Someone who is
@@ -880,6 +930,107 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
 - **Report issue from the Queue and Workstation panels asks for the issue's custom fields**,
   as the work order page does. A required custom field used to refuse the report with
   nothing on screen to fill in.
+
+- **A step left running on a finished order no longer stops machine time.** It counted as a
+  second running step at its workstation, so a machine signal could not tell which step it
+  was for and recorded nothing. A signal now goes to the one step of an open order. A
+  finished order's step gets machine time only when no open order has a step running there,
+  as a batch can still be running after its order reached the plan. In the transfer flow it
+  never does. A paused, blocked or held order doesn't take the machine time of one that is
+  being worked on either. Also, two people entering time for the same operator or machine at the same
+  moment, on different steps, can no longer record the same period twice.
+- **An ERP sync no longer puts back material open orders have used.** The ERP learns what
+  an order used once the order is finished. Until then its figures still include it, and
+  reading them in put it back:
+  - a warehouse balance got back the consumption already booked there, so available stock
+    was too high as well. This covers running batches and finished batches of an order
+    that is still open;
+  - a lot got back what had been picked from it, so the same material could be picked
+    again;
+  - `stock_quantity` in material imports left out running batches, but not the finished
+    batches of an open order.
+
+  All of this is now left out until the order is finished, cancelled or rejected. If a
+  finished order is reopened, only batches that end after that are left out. Usage booked without
+  picking lots also stays off a warehouse total that a lot list rebuilds. So does usage
+  that had no warehouse to be booked at, for example with the Warehouses module off, also
+  when a running batch used more than it was given. The query that checks stock in the
+  warehouse rollout guide counts the same. A lot
+  that had run out can be picked again once the ERP reports more than was ever received.
+  Send the ERP's figures as they are. A physical count has to include what open orders have used
+  (see the warehouse rollout guide).
+- **Saving an account no longer drops roles the form doesn't show.** The form shows one role,
+  and saving someone else's account removed any others. They now stay unless a different
+  role is chosen, which replaces them all. The form names the other roles and says what
+  saving will do, and the list shows every role. The mobile app sends the role only when it
+  was changed. People who aren't administrators can't change their own roles, and the form
+  now says so.
+- **Every way of finishing an order records when it was finished.** The API and machine
+  messages didn't. The time no longer moves when a batch is still running after that.
+- **Resolving an issue that stopped a line also releases its own order when that has moved
+  to another line.** The order stayed blocked with no issue left open.
+- **The user list no longer offers Edit and Delete on accounts the server would refuse.**
+- **Sign-ins and sign-outs are logged once.** Laravel registered the listeners in
+  `app/Listeners` a second time, so each one ran twice and every sign-in, sign-out and
+  failed sign-in was in the audit log twice. Existing entries stay as they are.
+- **Pages with one centred column have their margins back.** On screens no wider than the
+  column, many pages (for example *Net requirements*, the reports and most forms)
+  ran right up to the edges. Lists still use the full width.
+
+- **Cancelling or rejecting an order returns its unused material.** Only its status
+  changed before, so the material its unfinished batches had taken stayed off stock and
+  reserved. Now what they have used is kept, and the rest goes back to stock and its lots.
+  It works the same from the panel (also the status in the edit form), bulk actions, the
+  API, the ERP and machine messages.
+  - Recorded usage is kept as it is. Without a record, material counts as used for the
+    pieces that its step has passed on, scrapped or holds for rework, and for pieces
+    reported on the order itself.
+  - Reopening the order takes the returned material again, from the same lots where
+    possible. It is refused when there is not enough material and negative stock is
+    blocked, or when the released lots cannot cover it.
+  - No step of a cancelled or rejected order, or of a cancelled batch, can be started,
+    finished or skipped. When whole batches move between steps, this used to work and put
+    a cancelled order back in progress.
+  - Cancelling a single batch (API) follows the same rules. It used to return everything,
+    even recorded usage. ERP imports now leave out what a cancelled batch used, as they do
+    for finished ones. When the release document is based on the BOM, it lists that usage
+    on separate lines, which do not take it off stock again.
+  - A cancelled or rejected order has to be reopened before it can be finished. In transfer
+    flow, what a cancelled batch has passed on no longer counts as produced, also in the
+    receipt of a semi-finished part, and an order that waited only for that batch is
+    finished. A reopened one is finished only if another batch has ended
+    since. Usage beyond what was picked is traced to the lot it was booked to.
+  - A step that a machine message finishes passes its pieces on. If the count of its last
+    piece comes after that, it is not added again. No machine message finishes a step of a
+    cancelled or rejected order.
+  - Usage can no longer be recorded on material that has just been settled.
+  - Orders and batches cancelled before this version are not changed.
+- **What a finished batch didn't use goes back to its lots.** It went back to stock only,
+  so the lots showed less than there was. The whole picked quantity was also traced as used
+  and listed on a release document based on lots. Both now show what was used. A release
+  document based on the BOM leaves out material that was recorded as not used at all. A lot
+  that has run out can be put on hold while a running batch may still give some of it back.
+  Batches finished before this version are not changed.
+- **Usage is booked off the lots it came from.** How much of each picked lot had been
+  booked was worked out from the picked quantities, so returning part of an allocation
+  moved later bookings, corrections and ERP lot figures to the wrong lot and warehouse. It
+  is now kept for each picked lot, and lots that have been used are no longer handed back
+  as unused. Existing bookings are shared out as before. If a lot moves to another
+  warehouse before its order is reopened, what is picked again is booked there.
+
+- **The last of a lot can be used when a recipe has four decimals.** Lots and picks kept
+  four decimals, but location balances, the plant-wide stock and what was charged to each
+  pick kept three. Every booking of a quantity like 0.0713 kg a piece was rounded at the
+  location, and the roundings added up: the last batch of a lot was refused as more than
+  the location held, and with negative stock blocked it could never end. All stock
+  quantities are now stored, booked and shown with four decimals, and a manual receipt
+  takes four too. A migration widens the columns without changing any value. It does
+  not repair balances that have already drifted; correct those with a stock adjustment.
+  Right after the upgrade, a few small movements of less than a thousandth can appear:
+  orders still open give back what the rounding over-charged, and a stock sync settles
+  differences between the plant-wide stock and the stores that were too small to count
+  before. The API now returns these quantities with four decimals (`"12.5000"` instead
+  of `"12.500"`).
 
 ## [0.29.3] - 2026-11-18
 

@@ -232,6 +232,29 @@ class IssueServiceTest extends TestCase
         $this->assertEquals(WorkOrder::STATUS_IN_PROGRESS, $this->workOrder->fresh()->status);
     }
 
+    public function test_resolving_does_not_reopen_an_order_cancelled_meanwhile(): void
+    {
+        $this->workOrder->update(['status' => WorkOrder::STATUS_BLOCKED]);
+        $issue = Issue::factory()->create([
+            'work_order_id' => $this->workOrder->id,
+            'issue_type_id' => $this->blockingType->id,
+            'status'        => Issue::STATUS_RESOLVED,
+        ]);
+        // The order is cancelled right after the resolution has seen it blocked.
+        $cancelled = false;
+        WorkOrder::retrieved(function (WorkOrder $order) use (&$cancelled) {
+            if (! $cancelled && $order->is($this->workOrder)) {
+                $cancelled = true;
+                WorkOrder::whereKey($order->id)->update(['status' => WorkOrder::STATUS_CANCELLED]);
+            }
+        });
+
+        $this->service->checkAndUnblockWorkOrder($this->workOrder->id);
+
+        $this->assertTrue($cancelled);
+        $this->assertEquals(WorkOrder::STATUS_CANCELLED, $this->workOrder->fresh()->status);
+    }
+
     public function test_resolve_closed_issue_throws(): void
     {
         $issue = Issue::factory()->create([

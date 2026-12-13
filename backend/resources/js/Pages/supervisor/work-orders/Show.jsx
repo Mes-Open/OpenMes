@@ -8,6 +8,7 @@ import DueCountdown from '../../../components/DueCountdown';
 import { apiCall } from '../../../lib/http';
 import { __, formatDate, formatNumber, timeAgo } from '../../../lib/i18n';
 import PageTrail from '../../../components/PageTrail';
+import { finishedStepTime, formatEstimate } from '../../admin/work-orders/stepTime';
 
 const TERMINAL = ['DONE', 'REJECTED', 'CANCELLED'];
 
@@ -124,8 +125,7 @@ function BatchRow({ batch, processSnapshot, workstationTypeNames = {}, onAssign 
                         size="sm"
                         steps={(batch.steps ?? []).map((step) => {
                             const estimated = snapshotSteps[step.step_number] ?? null;
-                            const actual = step.duration_minutes ?? null;
-                            const overTime = estimated != null && actual != null && actual > estimated;
+                            const finished = finishedStepTime(step, estimated);
                             return {
                                 key: step.id,
                                 title: step.name,
@@ -134,12 +134,12 @@ function BatchRow({ batch, processSnapshot, workstationTypeNames = {}, onAssign 
                                 // line it sits with the step it describes.
                                 description: __(step.status),
                                 status: STEP_STATUS[step.status] ?? 'pending',
-                                meta: actual != null ? (
-                                    <span className={`font-mono font-medium ${overTime ? 'text-om-blocked' : 'text-om-running'}`}>
-                                        {actual}min{estimated ? ` / est. ${estimated}min` : ''}
+                                meta: finished ? (
+                                    <span className={`font-mono font-medium ${finished.overTime ? 'text-om-blocked' : 'text-om-running'}`}>
+                                        {finished.label}
                                     </span>
-                                ) : estimated != null ? (
-                                    <span className="font-mono text-om-faint">est. {estimated}min</span>
+                                ) : estimated > 0 ? (
+                                    <span className="font-mono text-om-faint">{formatEstimate(estimated)}</span>
                                 ) : null,
                                 action: ['PENDING', 'READY'].includes(step.status) && step.workstation_type_id && !step.workstation_id ? (
                                     <button
