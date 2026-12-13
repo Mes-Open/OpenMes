@@ -129,6 +129,44 @@ class AvailableStockTest extends TestCase
         $this->assertStock(available: 3, onHand: 3);
     }
 
+    public function test_a_recipe_with_four_decimals_uses_the_stock_up_exactly(): void
+    {
+        // 0.3126 a piece, as a recipe with a scrap allowance gives. Kept to three
+        // decimals, each batch was off by up to half a thousandth, and the last one
+        // was refused as more than the store held.
+        DB::table('system_settings')->updateOrInsert(['key' => 'block_negative_stock'], ['value' => 'true']);
+        $this->part->update(['stock_quantity' => 0.9378]);
+        $balance = $this->warehouse(0.9378);
+
+        for ($i = 1; $i <= 3; $i++) {
+            $order = WorkOrder::factory()->create(['planned_qty' => 1, 'process_snapshot' => ['bom' => [[
+                'material_id' => $this->part->id, 'quantity_per_unit' => 0.3126, 'scrap_percentage' => 0, 'consumed_at' => 'start',
+            ]]]]);
+            $this->allocations->consumeForBatch($this->take($order));
+            app(MaterialStockReconciler::class)->reconcile($this->part->id);
+        }
+
+        $this->assertSame('0.0000', $this->part->fresh()->stock_quantity);
+        $this->assertStock(available: 0, onHand: 0);
+        $this->assertEqualsWithDelta(0, (float) $balance->fresh()->quantity, 0.00001);
+    }
+
+    public function test_stock_keeps_four_decimals(): void
+    {
+        $this->part->update(['stock_quantity' => 1.2345, 'reserved_quantity' => 0.0005]);
+        $balance = $this->warehouse(1.2345);
+
+        $this->assertSame('1.2345', $this->part->fresh()->stock_quantity);
+        $this->assertSame('0.0005', $this->part->fresh()->reserved_quantity);
+        $this->assertSame('1.2345', $balance->fresh()->quantity);
+
+        // A difference in the fourth decimal between the plant-wide figure and the
+        // store's is a real one, and is put right.
+        $balance->update(['quantity' => 1.2341]);
+        app(MaterialStockReconciler::class)->reconcile($this->part->id);
+        $this->assertSame('1.2341', $this->part->fresh()->stock_quantity);
+    }
+
     public function test_consumption_already_booked_is_not_left_out_twice(): void
     {
         $balance = $this->warehouse(6);
@@ -299,11 +337,36 @@ class AvailableStockTest extends TestCase
         $this->erpBalance(6);
         $this->assertEqualsWithDelta(5, $balance->fresh()->quantity, 0.0001);
 
+        // A cancelled batch keeps the 1 it used, which the ERP has not heard of either.
         $this->allocations->returnForBatch($batch);
         $batch->update(['status' => Batch::STATUS_CANCELLED]);
-        $this->erpBalance(6);
-        $this->assertEqualsWithDelta(6, $balance->fresh()->quantity, 0.0001);
-        $this->assertEqualsWithDelta(6, $this->part->fresh()->available_quantity, 0.0001);
+        foreach ([1, 2] as $sync) {
+            $this->erpBalance(6);
+            $this->assertEqualsWithDelta(5, $balance->fresh()->quantity, 0.0001);
+            $this->assertStock(available: 5, onHand: 5);
+        }
+
+        $batch->workOrder->update(['status' => WorkOrder::STATUS_DONE]);
+        $this->erpBalance(5);
+        $this->assertEqualsWithDelta(5, $balance->fresh()->quantity, 0.0001);
+        $this->assertStock(available: 5, onHand: 5);
+    }
+
+    public function test_imports_leave_out_what_a_cancelled_batch_of_an_open_order_used(): void
+    {
+        $lot = $this->lot();
+        $batch = $this->take();
+        $this->allocations->recordConsumption(MaterialAllocation::where('batch_id', $batch->id)->sole(), 2);
+        $this->allocations->returnForBatch($batch);
+        $batch->update(['status' => Batch::STATUS_CANCELLED]);
+
+        $this->erpLot(6);
+        $this->assertEqualsWithDelta(4, $lot->fresh()->quantity_available, 0.0001);
+        $this->assertEqualsWithDelta(4, $this->lotBalance($lot), 0.0001);
+        $this->assertStock(available: 4, onHand: 4);
+
+        app(MaterialImportService::class)->import([['code' => 'PART', 'stock_quantity' => 6]]);
+        $this->assertStock(available: 4, onHand: 4);
     }
 
     public function test_an_erp_balance_leaves_out_finished_batches_until_their_order_is_finished(): void

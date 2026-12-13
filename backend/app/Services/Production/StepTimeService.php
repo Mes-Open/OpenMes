@@ -51,7 +51,7 @@ class StepTimeService
      * A work order in one of these is called off, and so are its batches. Not
      * DONE: an order can reach its plan while another batch is still running.
      */
-    public const CALLED_OFF = [WorkOrder::STATUS_CANCELLED, WorkOrder::STATUS_REJECTED];
+    public const CALLED_OFF = WorkOrder::CALLED_OFF_STATUSES;
 
     /**
      * Clock an operator onto a running step. Idempotent for the same step; an

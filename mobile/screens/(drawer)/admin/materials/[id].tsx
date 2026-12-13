@@ -24,9 +24,9 @@ function num(v: number | string | null | undefined): number | null {
   return Number.isFinite(n) ? n : null;
 }
 
-/** Fixed-3-decimal quantity, matching the web Show page fmt(). */
-function fmt3(v: number | string | null | undefined): string {
-  return Number(v ?? 0).toFixed(3);
+/** Fixed-4-decimal quantity, as stock is stored, matching the web Show page fmt(). */
+function fmt4(v: number | string | null | undefined): string {
+  return Number(v ?? 0).toFixed(4);
 }
 
 function ucFirst(v: string | null | undefined): string {
@@ -131,7 +131,7 @@ export function MaterialDetailScreen() {
         <View style={[styles.box, { gap: 14 }]}>
           <View style={styles.stockRow}>
             <View>
-              <Mono size={36} color={colors.ink} weight="600">{fmt3(available)}</Mono>
+              <Mono size={36} color={colors.ink} weight="600">{fmt4(available)}</Mono>
               <Mono size={11} color={colors.faint} letterSpacing={0.4} style={{ marginTop: 4 }}>
                 {(unit || t('unit')).toUpperCase()} {t('available').toUpperCase()}
               </Mono>
@@ -145,10 +145,10 @@ export function MaterialDetailScreen() {
             <View style={{ height: '100%', width: `${fillPct}%`, backgroundColor: state.color, borderRadius: 3 }} />
           </View>
           <View style={[styles.box, { paddingVertical: 4, borderColor: colors.line2 }]}>
-            <KvRow label={t('On hand')} value={`${fmt3(onHand)} ${unit}`} />
-            <KvRow label={t('Reserved by active batches')} value={`${fmt3(reserved)} ${unit}`} valueColor={colors.downtime} />
-            <KvRow label={t('Available')} value={`${fmt3(available)} ${unit}`} valueColor={available != null && available <= 0 ? colors.blocked : colors.running} />
-            <KvRow label={t('Min stock level')} value={min != null ? `${fmt3(min)} ${unit}` : '—'} />
+            <KvRow label={t('On hand')} value={`${fmt4(onHand)} ${unit}`} />
+            <KvRow label={t('Reserved by active batches')} value={`${fmt4(reserved)} ${unit}`} valueColor={colors.downtime} />
+            <KvRow label={t('Available')} value={`${fmt4(available)} ${unit}`} valueColor={available != null && available <= 0 ? colors.blocked : colors.running} />
+            <KvRow label={t('Min stock level')} value={min != null ? `${fmt4(min)} ${unit}` : '—'} />
             {stockValue != null ? (
               <KvRow label={t('Stock value')} value={`${stockValue.toFixed(2)} ${m.price_currency ?? 'PLN'}`} last />
             ) : null}
@@ -286,12 +286,12 @@ function LotRow({ lot, last }: { lot: MaterialLotSummary; last?: boolean }) {
           {t('Supplier ref').toUpperCase()} <Mono size={9.5} color={colors.muted}>{lot.supplier_lot_no ?? '—'}</Mono>
         </Mono>
         <Mono size={9.5} color={colors.faint}>
-          {t('Received').toUpperCase()} <Mono size={9.5} color={colors.muted}>{fmt3(lot.quantity_received)}</Mono>
+          {t('Received').toUpperCase()} <Mono size={9.5} color={colors.muted}>{fmt4(lot.quantity_received)}</Mono>
         </Mono>
       </View>
       <View style={styles.tableMetaRow}>
         <Mono size={9.5} color={colors.faint}>
-          {t('Available').toUpperCase()} <Mono size={9.5} color={colors.muted}>{fmt3(lot.quantity_available)}</Mono>
+          {t('Available').toUpperCase()} <Mono size={9.5} color={colors.muted}>{fmt4(lot.quantity_available)}</Mono>
         </Mono>
         <Mono size={9.5} color={lot.is_expired ? colors.blocked : colors.faint}>
           {t('Expiry').toUpperCase()} <Mono size={9.5} color={lot.is_expired ? colors.blocked : colors.muted}>{lot.expiry_date ? lot.expiry_date.substring(0, 10) : '—'}</Mono>
@@ -318,12 +318,12 @@ function MovementRow({ mv, last }: { mv: MaterialStockMovement; last?: boolean }
     <View style={[styles.tableRow, last ? null : styles.idRowBorder]}>
       <View style={styles.tableRowHead}>
         <Mono size={10.5} color={MOVEMENT_COLORS[mv.movement_type] ?? colors.muted} weight="700">{mv.movement_type}</Mono>
-        <Mono size={11} color={qtyColor} weight="700">{qty > 0 ? '+' : ''}{fmt3(qty)}</Mono>
+        <Mono size={11} color={qtyColor} weight="700">{qty > 0 ? '+' : ''}{fmt4(qty)}</Mono>
       </View>
       <View style={styles.tableMetaRow}>
         <Mono size={9.5} color={colors.faint}>{when}</Mono>
         <Mono size={9.5} color={colors.faint}>
-          {t('Balance').toUpperCase()} <Mono size={9.5} color={colors.muted}>{fmt3(mv.balance_after)}</Mono>
+          {t('Balance').toUpperCase()} <Mono size={9.5} color={colors.muted}>{fmt4(mv.balance_after)}</Mono>
         </Mono>
       </View>
       {mv.reason || mv.performed_by ? (

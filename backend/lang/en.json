@@ -5448,7 +5448,6 @@
     "Started :date": "Started :date",
     "completed :date": "completed :date",
     ":n min": ":n min",
-    "est. :n min": "est. :n min",
     "Started · :step": "Started · :step",
     "Completed · :step": "Completed · :step",
     "Problems": "Problems",
@@ -8262,5 +8261,19 @@
     "Work in progress by stage": "Work in progress by stage",
     "Work in progress now; yield, output and downtime over the last 30 days.": "Work in progress now; yield, output and downtime over the last 30 days.",
     "No output recorded in these shifts": "No output recorded in these shifts",
-    "More scrap than completed output": "More scrap than completed output"
+    "More scrap than completed output": "More scrap than completed output",
+    "Lot :lot belongs to another material, not :material.": "Lot :lot belongs to another material, not :material.",
+    "There is no lot :lot of :material to issue.": "There is no lot :lot of :material to issue.",
+    "There is no lot with this number for this material.": "There is no lot with this number for this material.",
+    "Lot :lot is not released, so it cannot be issued.": "Lot :lot is not released, so it cannot be issued.",
+    "Lot :lot holds only :available.": "Lot :lot holds only :available.",
+    "Lot :lot is stored in another warehouse.": "Lot :lot is stored in another warehouse.",
+    "Another line gives this lot number to a different material.": "Another line gives this lot number to a different material.",
+    "Lot :lot holds only :available at :warehouse.": "Lot :lot holds only :available at :warehouse.",
+    "Could not create lot :lot. Try again.": "Could not create lot :lot. Try again.",
+    ":n s": ":n s",
+    ":m min :s s": ":m min :s s",
+    "Batch #:batch — order called off, unused material returned to stock": "Batch #:batch — order called off, unused material returned to stock",
+    "Batch #:batch — order reopened, material taken again": "Batch #:batch — order reopened, material taken again",
+    "Material :material has been deleted. Restore it before reopening this order.": "Material :material has been deleted. Restore it before reopening this order."
 }

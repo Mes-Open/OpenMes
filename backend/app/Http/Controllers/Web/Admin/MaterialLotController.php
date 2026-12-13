@@ -23,6 +23,8 @@ class MaterialLotController extends Controller
         return Inertia::render('admin/material-lots/Index', [
             'materialNames' => Material::pluck('name', 'id'),
             'sourceNames' => MaterialSource::pluck('external_name', 'id'),
+            // Used-up lots that can still be put on hold.
+            'holdable' => fn () => app(MaterialHoldService::class)->usedUpButPicked()->pluck('id'),
             // Option lists for the list page's create/edit drawer. Optional, so the
             // queries only run once someone opens it — most visits never do.
             'materials' => Inertia::optional(fn () => Material::orderBy('name')->get(['id', 'name'])),
