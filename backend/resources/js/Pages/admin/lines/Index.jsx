@@ -58,7 +58,7 @@ export default function LinesIndex() {
             <ResourceFormDrawer
                 {...drawer.props}
                 action="/admin/lines"
-                fields={lineFields(warehouses ?? [], hooks ?? {})}
+                fields={(mode) => lineFields(warehouses ?? [], hooks ?? {}, mode === 'edit' ? (counts[drawer.props.record?.id]?.workstations ?? null) : null)}
                 initial={(record) => lineInitial(record, hooks ?? {}, { perRecord: false })}
                 customFields={customFields}
                 ensure={['warehouses', 'customFields', 'hooks']}

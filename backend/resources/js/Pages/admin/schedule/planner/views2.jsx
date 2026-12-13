@@ -184,7 +184,7 @@ export function HourlyView({ ctx }) {
                     </div>
                     {/* line tracks */}
                     {data.lines.map((line) => {
-                        const { items, totalLanes } = hourlyLanes(data.workOrders, line.id, dateStr, data.shifts);
+                        const { items, totalLanes } = hourlyLanes(data.workOrders, line.id, dateStr, data.shifts, line.max_parallel_orders ?? 1);
                         const band = ctx.staffing ? STAFF_BAND : 0;
                         const h = totalLanes * (HLANE + HGAP) + band;
                         const spans = ctx.staffing ? shiftSpans(ctx.staffing.columns) : [];
