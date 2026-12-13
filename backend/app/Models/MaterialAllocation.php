@@ -78,6 +78,68 @@ class MaterialAllocation extends Model
     }
 
     /**
+     * What open orders have taken: material their running batches hold and
+     * material their finished ones have used. A cancelled batch took nothing,
+     * and the ERP already knows what a reopened order used before.
+     *
+     * @param  Builder<MaterialAllocation>  $query
+     */
+    public function scopeTakenByOpenOrders(Builder $query): void
+    {
+        $query->whereHas('batch', fn (Builder $batch) => $batch
+            ->where('status', '!=', Batch::STATUS_CANCELLED)
+            ->whereHas('workOrder', fn (Builder $order) => $order->whereNotIn('status', WorkOrder::TERMINAL_STATUSES)))
+            ->where(fn (Builder $taken) => $taken
+                ->where('status', self::STATUS_CONSUMED)
+                ->orWhere(fn (Builder $held) => $held->heldByRunningBatches()))
+            ->whereNotIn('id', self::knownToErp()->select('id'));
+    }
+
+    /**
+     * Used by the time the order was last finished, so in what the ERP was told
+     * then. That stays so when the order is reopened. Orders finished before
+     * every way of finishing one recorded the time may only have their release
+     * document, when it lists the material. One made by hand counts only where
+     * it marks the material as used on the shop floor, as automatic ones do
+     * since that was added.
+     *
+     * @param  Builder<MaterialAllocation>  $query
+     */
+    public function scopeKnownToErp(Builder $query): void
+    {
+        $query->where('status', self::STATUS_CONSUMED)
+            ->where(fn (Builder $known) => $known
+                ->whereHas('batch.workOrder', fn (Builder $order) => $order
+                    ->whereColumn('work_orders.completed_at', '>=', 'material_allocations.consumed_at'))
+                ->orWhereExists(StockDocument::query()
+                    ->where('type', StockDocument::TYPE_MATERIAL_ISSUE)
+                    ->where('status', '!=', StockDocument::STATUS_CANCELLED)
+                    ->whereColumn('stock_documents.work_order_id', 'material_allocations.work_order_id')
+                    ->whereColumn('stock_documents.created_at', '>=', 'material_allocations.consumed_at')
+                    ->whereHas('lines', fn (Builder $line) => $line
+                        ->whereColumn('stock_document_lines.material_id', 'material_allocations.material_id')
+                        ->where(fn (Builder $told) => $told
+                            ->where('stock_document_lines.booked_at_source', true)
+                            ->orWhereNull('stock_documents.created_by_id')))
+                    ->toBase()));
+    }
+
+    /**
+     * While the batch runs, all it was given, or what it has used if that is
+     * more. Once it has finished, what it used and scrapped: the rest went back.
+     */
+    public function takenQuantity(): float
+    {
+        $used = (float) $this->consumed_qty + (float) $this->scrap_qty;
+
+        return match ($this->status) {
+            self::STATUS_CONSUMED => $used,
+            self::STATUS_ALLOCATED => max((float) $this->allocated_qty, $used),
+            default => 0.0,
+        };
+    }
+
+    /**
      * Difference between what was actually consumed and what was expected.
      * Positive = used more than BOM said. Useful for scrap analysis.
      */

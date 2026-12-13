@@ -160,10 +160,9 @@ class IssueService
                 ->where('status', WorkOrder::STATUS_BLOCKED)
                 ->pluck('id')
                 ->each(fn (int $id) => $this->checkAndUnblockWorkOrder($id));
-
-            return;
         }
 
+        // Its own order too, which may have moved to another line since.
         if ($issue->blocks_work_order && $issue->work_order_id) {
             $this->checkAndUnblockWorkOrder($issue->work_order_id);
         }
@@ -304,10 +303,13 @@ class IssueService
      */
     public function checkAndUnblockWorkOrder(int $workOrderId): void
     {
-        $workOrder = WorkOrder::findOrFail($workOrderId);
+        // Deleted: nothing to release. A module can also hide orders from some
+        // people. It must then refuse to resolve an issue that still holds a
+        // hidden one, as only it knows who may change it.
+        $workOrder = WorkOrder::find($workOrderId);
 
         // Only process if currently blocked
-        if ($workOrder->status !== WorkOrder::STATUS_BLOCKED) {
+        if ($workOrder?->status !== WorkOrder::STATUS_BLOCKED) {
             return;
         }
 
