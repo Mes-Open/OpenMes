@@ -127,7 +127,7 @@ class ProductionCorrectionController extends Controller
      */
     private function authorizeCorrection(WorkOrderShiftEntry $shiftEntry): void
     {
-        abort_if($shiftEntry->workOrder->usesStepLedger(), 403, __('Record production on the work order steps.'));
+        abort_if($shiftEntry->workOrder->recordsOutputOnSteps(), 403, __('Record production on the work order steps.'));
 
         // Ownership check — only entry creator or Supervisor/Admin can correct
         $user = auth()->user();
