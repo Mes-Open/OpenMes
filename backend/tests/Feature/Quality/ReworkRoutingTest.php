@@ -114,6 +114,19 @@ class ReworkRoutingTest extends TestCase
         $this->assertEquals(7, $this->step2->fresh()->availableQty());
     }
 
+    public function test_no_pieces_are_sent_from_an_order_this_person_cannot_see(): void
+    {
+        $issue = $this->issue();
+        // As a module does when the order belongs to another plant.
+        WorkOrder::addGlobalScope('hidden', fn ($query) => $query->whereKeyNot($this->workOrder->id));
+
+        try {
+            $this->send($issue)->assertForbidden();
+        } finally {
+            WorkOrder::clearBootedModels();
+        }
+    }
+
     public function test_held_pieces_block_the_step_until_the_rework_ends(): void
     {
         $this->send($this->issue())->assertCreated();
