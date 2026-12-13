@@ -607,6 +607,15 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
 - **A work order's materials reconciliation lists its materials again.** The panel always
   said there was nothing to reconcile, even on an order that had used up its materials, so
   consumption could not be recorded and leftovers could not be returned from that page.
+- **A material receipt that names a lot books the stock into that lot.** A warehouse
+  document names a lot by its typed number, and posting raised the material's stock while
+  the lot stayed empty, or never existed. A lot-tracked material then had stock nobody
+  could pick and that no lot accounted for. Posting now books the line into the lot with
+  that number, and a receipt of a lot-tracked material creates the lot it brings in. A lot
+  number that belongs to another material is refused. An issue must name a released lot
+  that holds the quantity in that warehouse. A delivery that leaves a lot holding more than
+  it was received with raises the quantity the lot received. A material without lots, or
+  a plant that does not track lots, keeps the number as a note, as before.
 - **The planner no longer cuts off a line's name.** In a row with one lane of orders the
   name under the line code lost the bottom of its letters, or disappeared completely.
 - **User administration no longer gives more rights than the editor has.** Someone who is

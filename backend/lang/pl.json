@@ -8235,5 +8235,14 @@
     "This account also has: :roles. These stay unless you choose a different role.": "To konto ma też role: :roles. Zostaną, jeśli nie wybierzesz innej roli.",
     "Only an administrator can change your roles.": "Twoje role może zmienić tylko administrator.",
     "Saving replaces all current roles (:roles) with :role.": "Zapisanie zastąpi wszystkie obecne role (:roles) rolą :role.",
-    "The material's total as another system shows it, including what open orders have taken or used; their share is left out of the available stock. Per-warehouse balances come from warehouse stock.": "Łączna ilość materiału według innego systemu, razem z tym, co pobrały lub zużyły otwarte zlecenia; ich część nie wlicza się do dostępnego stanu. Stany per magazyn pochodzą ze stanów magazynowych."
+    "The material's total as another system shows it, including what open orders have taken or used; their share is left out of the available stock. Per-warehouse balances come from warehouse stock.": "Łączna ilość materiału według innego systemu, razem z tym, co pobrały lub zużyły otwarte zlecenia; ich część nie wlicza się do dostępnego stanu. Stany per magazyn pochodzą ze stanów magazynowych.",
+    "Lot :lot belongs to another material, not :material.": "Partia :lot należy do innego materiału, nie do :material.",
+    "There is no lot :lot of :material to issue.": "Nie ma partii :lot materiału :material do wydania.",
+    "There is no lot with this number for this material.": "Ten materiał nie ma partii o takim numerze.",
+    "Lot :lot is not released, so it cannot be issued.": "Partia :lot nie jest zwolniona, więc nie można jej wydać.",
+    "Lot :lot holds only :available.": "Partia :lot ma tylko :available.",
+    "Lot :lot is stored in another warehouse.": "Partia :lot leży w innym magazynie.",
+    "Another line gives this lot number to a different material.": "Inna pozycja przypisuje ten numer partii innemu materiałowi.",
+    "Lot :lot holds only :available at :warehouse.": "Partia :lot ma tylko :available w magazynie :warehouse.",
+    "Could not create lot :lot. Try again.": "Nie udało się utworzyć partii :lot. Spróbuj ponownie."
 }
