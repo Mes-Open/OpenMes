@@ -186,7 +186,7 @@ function BomSection({ workOrder }) {
             meta: { align: 'right' },
             cell: ({ row }) => (
                 <span className="font-mono text-om-ink">
-                    {row.original.quantity_per_unit} {row.original.unit_of_measure}
+                    {formatNumber(row.original.quantity_per_unit, { maximumFractionDigits: 8 })} {row.original.unit_of_measure}
                 </span>
             ),
         },

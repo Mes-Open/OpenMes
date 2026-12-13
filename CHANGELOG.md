@@ -28,6 +28,14 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
   theirs, and which component runs out first. It uses the BOMs chosen in the form, and turns
   amber when the order asks for more. It never blocks saving. Products counted in pieces
   get a whole number.
+- **What we can make.** A new page under *Schedule* shows this for every active product:
+  how much available stock allows, how much is left for it after the planned orders, and
+  which component runs out first. The figures are the same as in the order form. Each
+  product is counted on its own: products can share materials, so the quantities don't add
+  up. A part kept as a material counts only as far as it is in stock. A part added to the
+  BOM as a product is checked only when a material has the same code. Otherwise its row
+  names it. Products without a figure say why, here and under *Planned Qty* in the order
+  form. The page needs the *Schedule* tab.
 
 - **Change history on a process template.** *Change history* on the template page
   lists every change to the template, newest first. Each entry is a plain sentence
@@ -514,6 +522,10 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
   time out from the step's start and completion timestamps ("5 s", "3 min 12 s",
   "1 h 5 min") and still compares it with the estimate, which reads in the same units.
   The supervisor's work order page shows step times the same way.
+- **A packing material used in tiny amounts is no longer dropped.** A BOM line counted per
+  carton or per pallet was frozen into an order rounded to six decimals, so a gram of tape
+  per carton of 10 000 became nothing: the order took none of it, and it never limited how
+  much could be made. It is now kept exactly.
 
 - **A connectivity container could switch the web app into debug mode.** The backend and
   the optional `mqtt-listener`, `modbus-poller` and `queue-worker` containers share

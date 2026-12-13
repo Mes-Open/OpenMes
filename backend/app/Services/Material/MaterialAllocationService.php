@@ -154,12 +154,57 @@ class MaterialAllocationService
      */
     public function producible(array $bom, array $claimed = [], int $decimals = 2): ?array
     {
-        [$byId, $byCode] = $this->materialsOf([$bom]);
+        $result = $this->producibleEach([$bom], $claimed, [$decimals])[0];
+
+        return $result['quantity'] === null ? null : ['quantity' => $result['quantity'], 'limited_by' => $result['limited_by']];
+    }
+
+    /**
+     * {@see producible()} of many BOMs, each on its own: they can share
+     * materials, so the quantities don't add up. `from_stock` is the quantity
+     * without `$claimed`, from the same stock. `unchecked` are the lines for
+     * another product, which limit nothing: its name, or null when that product
+     * has been deleted.
+     *
+     * @param  array<int, array<int, array<string, mixed>>>  $boms
+     * @param  array<int, float>  $claimed  material id => quantity
+     * @param  array<int, int>  $decimals  by the key of the BOM
+     * @return array<int, array{quantity: float|null, from_stock: float|null, limited_by: array<string, mixed>|null, unchecked: list<string|null>}> by the key of the BOM
+     */
+    public function producibleEach(array $boms, array $claimed = [], array $decimals = []): array
+    {
+        [$byId, $byCode] = $this->materialsOf($boms);
+        $stock = $this->stockOf($byId, $byCode);
+        $result = [];
+        foreach ($boms as $key => $bom) {
+            $components = $this->components($bom, $byId, $byCode);
+            $limit = $this->limitOf($components, $stock, $claimed, $decimals[$key] ?? 2);
+            $unchecked = array_filter($bom, fn (array $item) => $this->isForAnotherProduct($item)
+                && $this->materialOf($item, $byId, $byCode) === null);
+            $result[$key] = [
+                'quantity' => $limit['quantity'] ?? null,
+                'from_stock' => $this->limitOf($components, $stock, [], $decimals[$key] ?? 2)['quantity'] ?? null,
+                'limited_by' => $limit['limited_by'] ?? null,
+                'unchecked' => array_values(array_map(fn (array $item) => $item['material_name'] ?? $item['material_code'] ?? null, $unchecked)),
+            ];
+        }
+
+        return $result;
+    }
+
+    /**
+     * @param  list<array{material: Material|null, material_id: int|null, item: array<string, mixed>, lines: list<array<string, mixed>>}>  $components
+     * @param  array<int, array{available: float, on_hand: float, reserved: float}>  $stock
+     * @param  array<int, float>  $claimed
+     * @return array{quantity: float, limited_by: array<string, mixed>}|null
+     */
+    private function limitOf(array $components, array $stock, array $claimed, int $decimals): ?array
+    {
         $scale = 10 ** $decimals;
         $lowest = null;
 
-        foreach ($this->components($bom, $byId, $byCode) as $component) {
-            ['material' => $material, 'item' => $item] = $component;
+        foreach ($components as $component) {
+            ['material' => $material, 'material_id' => $materialId, 'item' => $item] = $component;
             $perUnit = 0.0;
             foreach ($component['lines'] as $line) {
                 $perUnit += ($line['quantity_per_unit'] ?? 0) * (1 + ($line['scrap_percentage'] ?? 0) / 100);
@@ -168,7 +213,7 @@ class MaterialAllocationService
                 continue;
             }
 
-            $available = $material ? max(0, (float) $material->available_quantity - ($claimed[$material->id] ?? 0)) : 0.0;
+            $available = $material ? max(0, $stock[$materialId]['available'] - ($claimed[$materialId] ?? 0)) : 0.0;
             $possible = $available / $perUnit;
             $steps = $this->largestCovered($component, $available, $perUnit, $scale);
 
@@ -183,7 +228,8 @@ class MaterialAllocationService
                         'material_name' => $item['material_name'] ?? $material?->name,
                         'unit_of_measure' => $item['unit_of_measure'] ?? $material?->unit_of_measure,
                         'available_qty' => round($available, 4),
-                        'per_unit_qty' => round($perUnit, 4),
+                        // As fine as it is measured: 10 g per carton of 500 is 0.00002 kg.
+                        'per_unit_qty' => round($perUnit, 8),
                         'material_exists' => $material !== null,
                     ],
                 ];
@@ -263,16 +309,7 @@ class MaterialAllocationService
         [$byId, $byCode] = $this->materialsOf($boms);
         $components = array_map(fn (array $bom) => $this->components($bom, $byId, $byCode), $boms);
 
-        $stock = [];
-        foreach ([$byId, $byCode] as $materials) {
-            foreach ($materials as $material) {
-                $stock[$material->id] ??= [
-                    'available' => (float) $material->available_quantity,
-                    'on_hand' => $material->on_hand_quantity,
-                    'reserved' => round((float) $material->reserved_quantity, 4),
-                ];
-            }
-        }
+        $stock = $this->stockOf($byId, $byCode);
 
         // What each batch of an order has already taken off stock, per material.
         $byBatch = [];
@@ -406,6 +443,29 @@ class MaterialAllocationService
     }
 
     /**
+     * Each material's stock, read once: its decimal casts are slow next to
+     * what is done with them.
+     *
+     * @param  Collection<array-key, Material>  ...$materials
+     * @return array<int, array{available: float, on_hand: float, reserved: float}> by material id
+     */
+    private function stockOf(Collection ...$materials): array
+    {
+        $stock = [];
+        foreach ($materials as $group) {
+            foreach ($group as $material) {
+                $stock[$material->id] ??= [
+                    'available' => (float) $material->available_quantity,
+                    'on_hand' => $material->on_hand_quantity,
+                    'reserved' => round((float) $material->reserved_quantity, 4),
+                ];
+            }
+        }
+
+        return $stock;
+    }
+
+    /**
      * The BOM's lines per material: the same component can be on several lines,
      * and they share its stock. A line for another product is left out, unless
      * it names a material by its code: starting a batch takes that one.
@@ -419,12 +479,7 @@ class MaterialAllocationService
     {
         $components = [];
         foreach ($bom as $bomItem) {
-            $material = ! empty($bomItem['material_id'])
-                ? $byId->get($bomItem['material_id'])
-                : null;
-            if (! $material && ! empty($bomItem['material_code'])) {
-                $material = $byCode->get($bomItem['material_code']);
-            }
+            $material = $this->materialOf($bomItem, $byId, $byCode);
             if (! $material && $this->isForAnotherProduct($bomItem)) {
                 continue;
             }
@@ -435,6 +490,23 @@ class MaterialAllocationService
         }
 
         return array_values($components);
+    }
+
+    /**
+     * The material a BOM line takes: the one it names by id, or else by code.
+     *
+     * @param  array<string, mixed>  $bomItem
+     * @param  Collection<int, Material>  $byId
+     * @param  Collection<string, Material>  $byCode
+     */
+    private function materialOf(array $bomItem, Collection $byId, Collection $byCode): ?Material
+    {
+        $material = ! empty($bomItem['material_id']) ? $byId->get($bomItem['material_id']) : null;
+        if (! $material && ! empty($bomItem['material_code'])) {
+            $material = $byCode->get($bomItem['material_code']);
+        }
+
+        return $material;
     }
 
     /** @param  array{lines: list<array<string, mixed>>}  $component */
