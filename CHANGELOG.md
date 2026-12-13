@@ -989,6 +989,12 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
     cancelled or rejected order.
   - Usage can no longer be recorded on material that has just been settled.
   - Orders and batches cancelled before this version are not changed.
+- **What a finished batch didn't use goes back to its lots.** It went back to stock only,
+  so the lots showed less than there was. The whole picked quantity was also traced as used
+  and listed on a release document based on lots. Both now show what was used. A release
+  document based on the BOM leaves out material that was recorded as not used at all. A lot
+  that has run out can be put on hold while a running batch may still give some of it back.
+  Batches finished before this version are not changed.
 - **Usage is booked off the lots it came from.** How much of each picked lot had been
   booked was worked out from the picked quantities, so returning part of an allocation
   moved later bookings, corrections and ERP lot figures to the wrong lot and warehouse. It

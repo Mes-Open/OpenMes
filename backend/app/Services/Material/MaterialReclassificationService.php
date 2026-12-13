@@ -89,7 +89,10 @@ class MaterialReclassificationService
             );
 
             if ($sourceLot) {
-                $sourceLot->consume($qty); // decrements available; flips to CONSUMED when empty
+                // Read again under the lock: a batch may have picked from it or
+                // given some back meanwhile. After the materials, as batches do.
+                // Decrements available; flips to CONSUMED when empty.
+                MaterialLot::query()->lockForUpdate()->findOrFail($sourceLot->getKey())->consume($qty);
             }
 
             return $record->fresh();
@@ -114,6 +117,10 @@ class MaterialReclassificationService
         }
 
         return DB::transaction(function () use ($lot, $toStatus, $by, $reason) {
+            // The material before its lot, as batches lock them: rejecting a lot
+            // takes it off the material's stock as well.
+            Material::whereKey($lot->material_id)->lockForUpdate()->first();
+
             // Lock and re-read so two concurrent rejects can't both scrap the same
             // available quantity and double-decrement stock.
             $lot = MaterialLot::query()->lockForUpdate()->findOrFail($lot->getKey());
