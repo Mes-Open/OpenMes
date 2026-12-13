@@ -58,8 +58,9 @@ class ProductionFlowService
     {
         $now ??= Carbon::now();
         $from = $now->copy()->subDays(self::DAYS - 1)->startOfDay();
-        // Tenant-scoped, without deleted lines: rows of other plants never get in.
-        $lineIds = Line::query()->pluck('id')->map(fn ($id) => (int) $id)->all();
+        // Active lines, as the line filter and the plant overview list them;
+        // tenant-scoped, so rows of other plants never get in.
+        $lineIds = Line::active()->pluck('id')->map(fn ($id) => (int) $id)->all();
 
         return [
             'from' => $from->toIso8601String(),
@@ -182,7 +183,8 @@ class ProductionFlowService
      */
     private function throughput(array $lineIds, Carbon $from, Carbon $now): array
     {
-        $windows = $this->shiftWindows($from, $now);
+        $plantShifts = Shift::runningOn(null);
+        $windows = $this->shiftWindows($plantShifts, $from, $now);
         $shifts = array_map(fn (ShiftWindow $w) => [
             'start' => $w->start->toIso8601String(),
             'end' => $w->end->toIso8601String(),
@@ -207,7 +209,13 @@ class ProductionFlowService
             $bindings[] = $w->start;
             $bindings[] = $w->end;
         }
-        $covered = TimeSpans::merge(array_map(fn (ShiftWindow $w) => [$w->start->getTimestamp(), $w->end->getTimestamp()], $windows));
+        // The time some shift covers: the window's shifts, plus the tail of a
+        // shift that started the day before and runs into the window — that
+        // output belongs to a shift, just not one of the bars.
+        $covered = TimeSpans::merge([
+            ...array_map(fn (ShiftWindow $w) => [$w->start->getTimestamp(), $w->end->getTimestamp()], $windows),
+            ...array_map(fn (ShiftWindow $w) => [$from->getTimestamp(), $w->end->getTimestamp()], $this->tailsInto($plantShifts, $from)),
+        ]);
         if ($covered !== []) {
             $conditions = [];
             foreach ($covered as [$start, $end]) {
@@ -218,13 +226,9 @@ class ProductionFlowService
             $columns[] = 'COALESCE(SUM(CASE WHEN '.implode(' OR ', $conditions).' THEN delta ELSE 0 END), 0) AS in_shifts';
         }
 
-        // From the first shift's start: the tail of a night shift that started
-        // before the window belongs to that shift, not to "outside shifts".
-        $since = $windows === [] ? $from : $windows[0]->start;
-
         $rows = WorkOrderOutputEntry::query()
             ->whereIn('line_id', $lineIds)
-            ->where('recorded_at', '>=', $since)
+            ->where('recorded_at', '>=', $from)
             ->where('recorded_at', '<=', $now)
             // A deleted order's output is gone from the order too.
             ->whereHas('workOrder')
@@ -254,41 +258,71 @@ class ProductionFlowService
      * Plant shift occurrences that started from $from up to now, oldest first.
      *
      * Plant-wide, as the plant overview reads the shift (ShiftWindow::current()
-     * without a line): shifts are taken least specific first, as
-     * ShiftWindow::at() does, and one overlapping a shift already taken is
-     * left out, so no hour is counted in two bars. Without any shift
-     * configured, the fixed 06:00–18:00 / 18:00–06:00 split.
+     * without a line): every scheduled occurrence of every active shift, each
+     * over its whole span. Shifts of different coverage may overlap (a line's
+     * own shift over a plant-wide one); each keeps its whole occurrence, as
+     * "Output per hour" reads it, so the running shift's bar agrees with that
+     * chart — output in the overlap counts in both bars, never in "outside
+     * shifts". Without any shift configured, the fixed 06:00–18:00 /
+     * 18:00–06:00 split.
      *
+     * @param  Collection<int, Shift>  $shifts  Shift::runningOn(null)
      * @return array<int, ShiftWindow>
      */
-    private function shiftWindows(Carbon $from, Carbon $now): array
+    private function shiftWindows(Collection $shifts, Carbon $from, Carbon $now): array
     {
-        $shifts = Shift::runningOn(null);
         $windows = [];
 
         for ($day = $from->copy()->startOfDay(); $day->lessThanOrEqualTo($now); $day->addDay()) {
-            $candidates = $shifts->isEmpty()
-                ? [ShiftWindow::fallbackAround($day->copy()->setTime(6, 0)), ShiftWindow::fallbackAround($day->copy()->setTime(18, 0))]
-                : $shifts->map(fn (Shift $shift) => ShiftWindow::startingOn($shift, $day->copy()))
-                    ->filter(fn (ShiftWindow $w) => $w->isScheduled())
-                    ->all();
-
-            foreach ($candidates as $window) {
-                if ($window->start->greaterThanOrEqualTo($now) || $window->start->lessThan($from)) {
-                    continue;
-                }
-                $overlaps = collect($windows)->contains(
-                    fn (ShiftWindow $taken) => $window->start->lessThan($taken->end) && $taken->start->lessThan($window->end)
-                );
-                if (! $overlaps) {
+            foreach ($this->occurrencesOn($shifts, $day) as $window) {
+                if ($window->start->lessThan($now) && $window->start->greaterThanOrEqualTo($from)) {
                     $windows[] = $window;
                 }
             }
         }
 
+        // Stable: at the same start, runningOn()'s order stays.
         usort($windows, fn (ShiftWindow $a, ShiftWindow $b) => $a->start->getTimestamp() <=> $b->start->getTimestamp());
 
         return $windows;
+    }
+
+    /**
+     * Shifts that started the day before $from and still run at $from — a
+     * night shift's tail, the only part of the window before the first bar
+     * that a shift covers.
+     *
+     * @param  Collection<int, Shift>  $shifts  Shift::runningOn(null)
+     * @return array<int, ShiftWindow>
+     */
+    private function tailsInto(Collection $shifts, Carbon $from): array
+    {
+        return array_values(array_filter(
+            $this->occurrencesOn($shifts, $from->copy()->subDay()->startOfDay()),
+            fn (ShiftWindow $w) => $w->start->lessThan($from) && $w->end->greaterThan($from),
+        ));
+    }
+
+    /**
+     * The scheduled occurrences starting on a day, or the fixed split's two
+     * when no shift is configured.
+     *
+     * @param  Collection<int, Shift>  $shifts
+     * @return array<int, ShiftWindow>
+     */
+    private function occurrencesOn(Collection $shifts, Carbon $day): array
+    {
+        if ($shifts->isEmpty()) {
+            return [
+                ShiftWindow::fallbackAround($day->copy()->setTime(6, 0)),
+                ShiftWindow::fallbackAround($day->copy()->setTime(18, 0)),
+            ];
+        }
+
+        return $shifts->map(fn (Shift $shift) => ShiftWindow::startingOn($shift, $day->copy()))
+            ->filter(fn (ShiftWindow $w) => $w->isScheduled())
+            ->values()
+            ->all();
     }
 
     /**

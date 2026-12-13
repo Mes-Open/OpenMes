@@ -7,6 +7,8 @@ import { ADMIN, PASS, login } from './support/app';
 //   guest       /admin/dashboard → login → back on the dashboard
 //   admin       the card renders four numbers, none NaN/undefined; the line
 //               filter narrows it
+//   admin       the minute refresh asks for the card with the overview, so
+//               work in progress and the running shift stay live
 //   admin       a line with no production (hostile name, made through the line
 //               form) gives every part of the card its own empty message, and
 //               the name renders as text
@@ -202,6 +204,25 @@ test('admin: the card shows four numbers and the line filter narrows it', async 
     await expectNoBrokenText(card(page));
   });
 
+  expect(errors).toEqual([]);
+});
+
+test('admin: the minute refresh brings the card along with the overview', async ({ page }) => {
+  await login(page, ADMIN, PASS);
+  const errors = guard(page);
+  // A fake clock: the refresh runs every 60 s, the test does not wait for it.
+  await page.clock.install();
+  await openDashboard(page);
+
+  const refresh = page.waitForRequest((r) => !!r.headers()['x-inertia-partial-data']);
+  await page.clock.runFor(61_000);
+  const request = await refresh;
+
+  expect(request.headers()['x-inertia-partial-data'].split(',').sort()).toEqual(['overview', 'productionFlow']);
+  const body = await (await request.response())!.json();
+  expect(body.props.productionFlow?.wip).toBeTruthy();
+  await expect(card(page)).toBeVisible();
+  await expectNoBrokenText(card(page));
   expect(errors).toEqual([]);
 });
 

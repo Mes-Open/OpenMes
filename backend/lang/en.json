@@ -8255,12 +8255,12 @@
     "Orders underway": "Orders underway",
     "Output per shift": "Output per shift",
     "Plan attainment": "Plan attainment",
-    "Production flow": "Production flow",
     "Quality yield": "Quality yield",
     "Quality yield by line and product": "Quality yield by line and product",
     "Waiting for :step": "Waiting for :step",
     "Work in progress": "Work in progress",
     "Work in progress by stage": "Work in progress by stage",
     "Work in progress now; yield, output and downtime over the last 30 days.": "Work in progress now; yield, output and downtime over the last 30 days.",
-    "No output recorded in these shifts": "No output recorded in these shifts"
+    "No output recorded in these shifts": "No output recorded in these shifts",
+    "More scrap than completed output": "More scrap than completed output"
 }

@@ -15,11 +15,15 @@ const round = (value, digits = 2) => {
     return Math.round(value * f) / f;
 };
 
-/** Quality yield in %, or null with nothing produced. Never below 0. */
+/**
+ * Quality yield in %, or null with nothing produced. Not clamped: with more
+ * scrap than output in the window it goes below 0, so yield + the Scrap
+ * Reports rate still make 100 %.
+ */
 export function yieldPct(produced, scrap) {
     const p = Number(produced) || 0;
     if (p <= 0) return null;
-    return round(Math.max(0, ((p - (Number(scrap) || 0)) / p) * 100), 1);
+    return round(((p - (Number(scrap) || 0)) / p) * 100, 1);
 }
 
 function sumBy(rows, key) {

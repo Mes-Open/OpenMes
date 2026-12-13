@@ -8255,12 +8255,12 @@
     "Orders underway": "Zlecenia w realizacji",
     "Output per shift": "Produkcja na zmianę",
     "Plan attainment": "Realizacja planu",
-    "Production flow": "Przepływ produkcji",
     "Quality yield": "Uzysk jakościowy",
     "Quality yield by line and product": "Uzysk jakościowy wg linii i produktu",
     "Waiting for :step": "Czeka na: :step",
     "Work in progress": "Produkcja w toku",
     "Work in progress by stage": "Produkcja w toku wg etapu",
     "Work in progress now; yield, output and downtime over the last 30 days.": "Produkcja w toku teraz; uzysk, produkcja i przestoje z ostatnich 30 dni.",
-    "No output recorded in these shifts": "Brak zarejestrowanej produkcji w tych zmianach"
+    "No output recorded in these shifts": "Brak zarejestrowanej produkcji w tych zmianach",
+    "More scrap than completed output": "Więcej braków niż ukończonej produkcji"
 }

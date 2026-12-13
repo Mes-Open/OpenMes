@@ -268,6 +268,52 @@ class ProductionFlowServiceTest extends TestCase
         $this->assertEquals(12, $line['outside_shifts']);
     }
 
+    public function test_output_before_the_first_shift_of_the_window_is_not_dropped(): void
+    {
+        // The window opens 2026-09-21 00:00; its first bar is that day's 06:00.
+        $order = $this->order();
+        $this->produceAt($order, $this->at('03:00', '2026-09-21'), 9);
+
+        // The night of the 20th still runs at 03:00: its output, not "outside".
+        $line = collect($this->flow()['throughput']['lines'])->firstWhere('line_id', $this->line->id);
+        $this->assertEquals(0, array_sum($line['per_shift']));
+        $this->assertEquals(0, $line['outside_shifts']);
+
+        // Without a night shift nothing covers 03:00: reported apart, not lost.
+        Shift::where('code', 'N')->delete();
+        $line = collect($this->flow()['throughput']['lines'])->firstWhere('line_id', $this->line->id);
+        $this->assertEquals(9, $line['outside_shifts']);
+    }
+
+    public function test_overlapping_shifts_each_keep_their_whole_occurrence(): void
+    {
+        // The line's own 12:00–20:00 over the plant-wide 06:00–14:00.
+        Shift::create([
+            'name' => 'Late', 'code' => 'L',
+            'start_time' => '12:00:00', 'end_time' => '20:00:00',
+            'line_id' => $this->line->id, 'is_active' => true, 'days_of_week' => [1, 2, 3, 4, 5, 6, 7],
+        ]);
+        $order = $this->order();
+        $this->produceAt($order, $this->at('13:00'), 10);
+        $this->produceAt($order, $this->at('14:30'), 30);
+        $this->travelTo($this->at('15:00'));
+
+        $throughput = $this->flow()['throughput'];
+        $today = collect($throughput['shifts'])->filter(fn ($s) => $s['date'] === '2026-10-20');
+        $line = collect($throughput['lines'])->firstWhere('line_id', $this->line->id);
+        $day = $today->search(fn ($s) => $s['name'] === 'D');
+        $late = $today->search(fn ($s) => $s['name'] === 'L');
+        $plan = app(ShiftPlanService::class)->forShift(ShiftWindow::current());
+
+        $this->assertNotFalse($late);
+        $this->assertTrue($throughput['shifts'][$late]['current']);
+        $this->assertEquals(10, $line['per_shift'][$day]);
+        // The running shift is the one Output per hour reads, overlap included.
+        $this->assertEquals(30, $line['per_shift'][$late]);
+        $this->assertEquals($plan['totals']['actual'], $line['per_shift'][$late]);
+        $this->assertEquals(0, $line['outside_shifts']);
+    }
+
     public function test_without_shifts_the_fixed_twelve_hour_split_is_used(): void
     {
         Shift::query()->delete();
@@ -359,9 +405,23 @@ class ProductionFlowServiceTest extends TestCase
         $other = Line::factory()->create();
         $order = WorkOrder::factory()->create(['line_id' => $other->id, 'status' => WorkOrder::STATUS_IN_PROGRESS]);
         $this->batch($order, Batch::STATUS_IN_PROGRESS, ['Cut' => BatchStep::STATUS_IN_PROGRESS]);
-        // Only lines Line::query() returns (tenant-scoped, not deleted) are read.
+        // Only lines Line::active() returns (tenant-scoped, not deleted) are read.
         $other->delete();
 
         $this->assertSame([], $this->flow()['wip']['stages']);
+    }
+
+    public function test_rows_of_an_inactive_line_stay_out(): void
+    {
+        // The line filter lists active lines only, so the card counts those.
+        $other = Line::factory()->create(['is_active' => false]);
+        $order = WorkOrder::factory()->create(['line_id' => $other->id, 'status' => WorkOrder::STATUS_IN_PROGRESS]);
+        $this->batch($order, Batch::STATUS_IN_PROGRESS, ['Cut' => BatchStep::STATUS_IN_PROGRESS]);
+        $this->produceAt($order, $this->at('09:00'), 25);
+
+        $flow = $this->flow();
+
+        $this->assertSame([], $flow['wip']['stages']);
+        $this->assertNull(collect($flow['throughput']['lines'])->firstWhere('line_id', $other->id));
     }
 }

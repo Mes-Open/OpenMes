@@ -6,9 +6,13 @@ describe('yieldPct', () => {
         expect(yieldPct(200, 10)).toBe(95);
     });
 
-    it('is null with nothing produced and never below zero', () => {
+    it('is null with nothing produced', () => {
         expect(yieldPct(0, 5)).toBeNull();
-        expect(yieldPct(10, 30)).toBe(0);
+    });
+
+    it('goes below zero with more scrap than output, so it still adds up with the scrap rate', () => {
+        // Scrap Reports: 30 ÷ 10 = 300 %.
+        expect(yieldPct(10, 30)).toBe(-200);
     });
 });
 

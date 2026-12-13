@@ -9,7 +9,9 @@ const PLOT = 96;
 // The shift still running: hatched, because its total is not final yet.
 const CURRENT_FILL = 'repeating-linear-gradient(135deg, var(--om-accent) 0 6px, color-mix(in srgb, var(--om-accent) 55%, transparent) 6px 10px)';
 
-const qty = (value) => formatNumber(Math.round(Number(value) || 0));
+// Measured quantities keep their decimals (scrap may be 0.25 kg); counts are whole.
+const qty = (value) => formatNumber(Number(value) || 0, { maximumFractionDigits: 2 });
+const count = (value) => formatNumber(Math.round(Number(value) || 0));
 const pct = (value) => (value == null ? DASH : `${formatNumber(value, { minimumFractionDigits: 1, maximumFractionDigits: 1 })}%`);
 
 /**
@@ -31,7 +33,7 @@ export default function ProductionFlow({ flow, lineId, lines = [] }) {
     return (
         <div className="bg-om-card border border-om-line rounded-om p-5" data-testid="production-flow">
             <div className="mb-3">
-                <h2 className="text-[14px] font-semibold text-om-ink">{__('Production flow')}</h2>
+                <h2 className="text-[14px] font-semibold text-om-ink">{__('Production Flow')}</h2>
                 <p className="text-xs text-om-muted mt-0.5">
                     {__('Work in progress now; yield, output and downtime over the last 30 days.')}
                 </p>
@@ -41,10 +43,10 @@ export default function ProductionFlow({ flow, lineId, lines = [] }) {
                 <Figure
                     testId="flow-wip"
                     label={__('Work in progress')}
-                    value={qty(wip.orders)}
+                    value={count(wip.orders)}
                     note={[
-                        __(':count batches in progress', { count: qty(wip.batches) }),
-                        blocked > 0 && __(':count stopped', { count: qty(blocked) }),
+                        __(':count batches in progress', { count: count(wip.batches) }),
+                        blocked > 0 && __(':count stopped', { count: count(blocked) }),
                     ].filter(Boolean).join(' · ')}
                     hint={__('Orders underway')}
                 />
@@ -54,7 +56,12 @@ export default function ProductionFlow({ flow, lineId, lines = [] }) {
                     value={pct(yld.pct)}
                     note={yld.pct == null
                         ? __('No completed batches')
-                        : __(':produced produced · :scrap scrap', { produced: qty(yld.produced), scrap: qty(yld.scrap) })}
+                        : [
+                            __(':produced produced · :scrap scrap', { produced: qty(yld.produced), scrap: qty(yld.scrap) }),
+                            // Scrap is dated when logged, output when the batch closed: in a
+                            // window the two can disagree, and yield then goes below zero.
+                            yld.scrap > yld.produced && __('More scrap than completed output'),
+                        ].filter(Boolean).join(' · ')}
                     hint={__('(produced − scrap) ÷ produced')}
                 />
                 <Figure
@@ -73,7 +80,7 @@ export default function ProductionFlow({ flow, lineId, lines = [] }) {
                     note={downtime.stops === 0
                         ? __('No stops')
                         : [
-                            __(':count stops', { count: qty(downtime.stops) }),
+                            __(':count stops', { count: count(downtime.stops) }),
                             downtime.totalMinutes !== downtime.lossMinutes
                                 && __(':time incl. planned', { time: durationLabel(downtime.totalMinutes) }),
                         ].filter(Boolean).join(' · ')}
@@ -91,7 +98,7 @@ export default function ProductionFlow({ flow, lineId, lines = [] }) {
                                 ? __('No open step')
                                 : s.waiting ? __('Waiting for :step', { step: s.stage }) : s.stage,
                             value: s.batches,
-                            text: __(':count batches', { count: qty(s.batches) }),
+                            text: __(':count batches', { count: count(s.batches) }),
                         }))}
                     />
                 </Panel>
@@ -192,10 +199,21 @@ function YieldList({ title, rows }) {
 
 function ShiftBars({ throughput }) {
     const { bars, outside } = throughput;
-    if (bars.length === 0) return <p className="text-sm text-om-faint">{__('No shifts in the window')}</p>;
-    // Shifts with nothing recorded draw no bars at all — say so instead of an empty chart.
-    if (bars.every((b) => b.qty === 0) && outside === 0) {
-        return <p className="text-sm text-om-faint">{__('No output recorded in these shifts')}</p>;
+    const outsideNote = outside !== 0 && (
+        <p className="mt-1 text-[11px] text-om-muted" data-testid="flow-outside-shifts">
+            {__(':qty produced outside scheduled shifts', { qty: qty(outside) })}
+        </p>
+    );
+    // No bar to draw — say why, and still show output no shift covered.
+    if (bars.length === 0 || (bars.every((b) => b.qty === 0) && outside === 0)) {
+        return (
+            <div>
+                <p className="text-sm text-om-faint">
+                    {bars.length === 0 ? __('No shifts in the window') : __('No output recorded in these shifts')}
+                </p>
+                {outsideNote}
+            </div>
+        );
     }
 
     const peak = Math.max(...bars.map((b) => b.qty), 1);
@@ -212,9 +230,10 @@ function ShiftBars({ throughput }) {
                 style={{ height: PLOT }}
                 data-testid="flow-shift-bars"
             >
-                {bars.map((b) => (
+                {bars.map((b, i) => (
                     <div
-                        key={b.start}
+                        // Overlapping shifts may start together.
+                        key={`${b.start}|${i}`}
                         className="min-w-[2px] flex-1 rounded-t-[2px]"
                         title={`${formatDate(b.date)} ${formatTime(b.start)}${b.name ? ` · ${b.name}` : ''}: ${qty(b.qty)}`}
                         style={{
@@ -228,11 +247,7 @@ function ShiftBars({ throughput }) {
                 <span>{formatDate(bars[0].date)}</span>
                 <span>{formatDate(bars[bars.length - 1].date)}</span>
             </div>
-            {outside !== 0 && (
-                <p className="mt-1 text-[11px] text-om-muted" data-testid="flow-outside-shifts">
-                    {__(':qty produced outside scheduled shifts', { qty: qty(outside) })}
-                </p>
-            )}
+            {outsideNote}
         </div>
     );
 }
