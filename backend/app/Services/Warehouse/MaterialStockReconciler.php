@@ -42,9 +42,9 @@ class MaterialStockReconciler
                 return;
             }
 
-            $delta = round($this->stockFromWarehouses($materialId) - (float) $material->stock_quantity, 3);
+            $delta = round($this->stockFromWarehouses($materialId) - (float) $material->stock_quantity, 4);
 
-            if (abs($delta) < 0.001) {
+            if (abs($delta) < 0.00005) {
                 $material->update(['last_stock_sync_at' => now()]);
 
                 return;
@@ -83,11 +83,11 @@ class MaterialStockReconciler
             ->selectSub(WarehouseStock::where('material_id', $materialId)->whereNull('material_lot_id')
                 ->selectRaw('COALESCE(SUM(quantity), 0)'), 'balance')
             ->selectSub(MaterialAllocation::takenByOpenOrders()->where('material_id', $materialId)
-                // Bookings are kept to three decimals; less than that is rounding.
-                ->selectRaw("COALESCE(SUM(CASE WHEN {$taken} - location_deducted_qty >= 0.0005 THEN {$taken} - location_deducted_qty ELSE 0 END), 0)"), 'unbooked')
+                // Bookings are kept to four decimals; less than that is rounding.
+                ->selectRaw("COALESCE(SUM(CASE WHEN {$taken} - location_deducted_qty >= 0.00005 THEN {$taken} - location_deducted_qty ELSE 0 END), 0)"), 'unbooked')
             ->toBase()->first();
 
-        return round((float) $sums->balance - (float) $sums->unbooked, 3);
+        return round((float) $sums->balance - (float) $sums->unbooked, 4);
     }
 
     /** @param  iterable<int>  $materialIds */

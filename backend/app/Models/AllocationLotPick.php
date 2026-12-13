@@ -36,7 +36,7 @@ class AllocationLotPick extends Model
     {
         return [
             'picked_qty' => 'decimal:4',
-            'location_deducted_qty' => 'decimal:3',
+            'location_deducted_qty' => 'decimal:4',
         ];
     }
 

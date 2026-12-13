@@ -728,7 +728,7 @@ class CalledOffOrderMaterialTest extends TestCase
         }
     }
 
-    public function test_rounding_does_not_hand_back_a_used_lot(): void
+    public function test_returning_more_than_is_unused_does_not_hand_back_a_used_lot(): void
     {
         $this->setting('lot_tracking_enabled', true);
         $bom = $this->order->process_snapshot['bom'];
@@ -738,15 +738,16 @@ class CalledOffOrderMaterialTest extends TestCase
         foreach ($lots as $i => $lot) {
             $this->storeWithLot('WH'.$i, $lot);
         }
-        // Charged to three decimals: 1.667, which leaves 0.0004 less than may be returned.
+        // Charged to four decimals, as picked: 1.6666 of the 1.6668 taken.
         $this->allocations->recordConsumption($this->allocate(), 1.6666);
         $charged = fn () => (float) AllocationLotPick::sum('location_deducted_qty');
-        $this->assertEqualsWithDelta(1.667, $charged(), 0.0001);
+        $this->assertEqualsWithDelta(1.6666, $charged(), 0.00001);
 
+        // Asked to give back more than the 0.0002 not used.
         $this->allocations->returnQuantity($this->allocation(), 1.6670, $this->admin);
 
         $this->assertEqualsWithDelta(1.6666, array_sum($this->picks()), 0.0001);
-        $this->assertEqualsWithDelta(1.667, $charged(), 0.0001);
+        $this->assertEqualsWithDelta(1.6666, $charged(), 0.00001);
         foreach ($this->picks() as $left) {
             $this->assertEqualsWithDelta(0.8333, $left, 0.001);
         }
@@ -754,12 +755,12 @@ class CalledOffOrderMaterialTest extends TestCase
         // All of it can still be given back to the stores it came from.
         $this->allocations->recordConsumption($this->allocation(), 0);
         foreach ($lots as $lot) {
-            $this->assertEqualsWithDelta(1.667, $this->lotBalance($lot), 0.001);
+            $this->assertEqualsWithDelta(1.6668, $this->lotBalance($lot), 0.00001);
         }
     }
 
-    /** Charges have one decimal less, so all of a lot can be charged while a little of it was not used. */
-    public function test_rounding_does_not_keep_any_of_a_lot_back(): void
+    /** Picked from two lots and charged almost all of it: what was not used, however little, goes back. */
+    public function test_a_ten_thousandth_not_used_is_not_kept_back(): void
     {
         $this->setting('lot_tracking_enabled', true);
         $bom = $this->order->process_snapshot['bom'];
@@ -867,9 +868,9 @@ class CalledOffOrderMaterialTest extends TestCase
         $this->setting('block_negative_stock', true);
 
         $this->send('cancel');
-        // Stock keeps three decimals, which PostgreSQL enforces and SQLite does not.
+        // Stock keeps four decimals, as what was released does, so all of it comes back.
         $this->assertEqualsWithDelta(3.3333, (float) $this->allocation()->released_qty, 0.00001);
-        DB::table('materials')->where('id', $this->steel->id)->update(['stock_quantity' => 3.333]);
+        $this->assertSame('3.3333', $this->steel->fresh()->stock_quantity);
 
         $this->send('reopen');
         $this->assertStock(available: 0, reserved: 10);

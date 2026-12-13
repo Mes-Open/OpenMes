@@ -73,7 +73,7 @@ class StockImportService
                 return $this->error('material_code', __('Give exactly one of material_code or product_type_code'));
             }
 
-            $quantity = round((float) ($row['quantity'] ?? 0), 3);
+            $quantity = round((float) ($row['quantity'] ?? 0), 4);
 
             if ($quantity < 0) {
                 return $this->error('quantity', __('Quantity cannot be negative'));
@@ -105,7 +105,7 @@ class StockImportService
                 $existed = ! $balance->wasRecentlyCreated;
 
                 $balance->update([
-                    'quantity' => round($quantity - $this->usage->bookedAt($warehouse->id, $material->id), 3),
+                    'quantity' => round($quantity - $this->usage->bookedAt($warehouse->id, $material->id), 4),
                     'unit_of_measure' => $unit['unit'],
                     'erp_synced_at' => now(),
                 ]);

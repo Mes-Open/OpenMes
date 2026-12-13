@@ -210,7 +210,7 @@ class MaterialLotImportService
             'material_id' => $lot->material_id,
             'material_lot_id' => $lot->id,
         ], $unit)->update([
-            'quantity' => round($quantity - $this->usage->bookedFromLotAt($lot->id, $warehouse->id), 3),
+            'quantity' => round($quantity - $this->usage->bookedFromLotAt($lot->id, $warehouse->id), 4),
             'unit_of_measure' => $unit,
             'erp_synced_at' => now(),
         ]);
@@ -261,7 +261,7 @@ class MaterialLotImportService
 
             foreach ($rows as $key => $row) {
                 $row->update([
-                    'quantity' => round((float) ($totals[$key]->total ?? 0) - ($booked[$key] ?? 0), 3),
+                    'quantity' => round((float) ($totals[$key]->total ?? 0) - ($booked[$key] ?? 0), 4),
                     'erp_synced_at' => now(),
                 ]);
             }

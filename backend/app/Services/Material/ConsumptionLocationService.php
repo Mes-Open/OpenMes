@@ -78,13 +78,13 @@ class ConsumptionLocationService
                 return [];
             }
 
-            // Quantise to the precision `warehouse_stocks.quantity` actually stores
-            // (decimal(14,3)). Booking a 4-decimal quantity against a 3-decimal column
-            // would leave the allocation's running total and the balance disagreeing by
-            // the rounding, and the residue would be re-deducted on every later call.
-            $delta = round(round($consumedTotal, 3) - (float) $locked->location_deducted_qty, 3);
+            // Quantise to the four decimals every stock quantity is stored with — the
+            // picks, the lots and the location balances alike. A coarser balance took up
+            // to half its last decimal more than was picked on every booking, which added
+            // up until the last of a lot could not be used.
+            $delta = round(round($consumedTotal, 4) - (float) $locked->location_deducted_qty, 4);
 
-            if (abs($delta) < 0.0005) {
+            if (abs($delta) < 0.00005) {
                 return [];
             }
 
@@ -102,7 +102,7 @@ class ConsumptionLocationService
                 // The allocation's own location: the one resolved for it, kept for the
                 // lot-less path and frozen so a correction credits back the same store.
                 'consumption_warehouse_id' => $locked->consumption_warehouse_id ?? $fallback->id,
-                'location_deducted_qty' => round((float) $locked->location_deducted_qty + $delta, 3),
+                'location_deducted_qty' => round((float) $locked->location_deducted_qty + $delta, 4),
             ]);
 
             return $movements;
@@ -122,7 +122,7 @@ class ConsumptionLocationService
     ): ?StockMovement {
         $delta = $split['total'];
 
-        if (abs($delta) < 0.0005) {
+        if (abs($delta) < 0.00005) {
             return null;
         }
 
@@ -259,9 +259,9 @@ class ConsumptionLocationService
 
         $created = [];
         if ($delta > 0) {
-            $room = $picks->map(fn ($pick) => max(0.0, round((float) $pick->picked_qty - (float) $pick->location_deducted_qty, 3)))->all();
-            $shares = Proportion::split($delta, $room, $room, 3);
-            $beyond = round($delta - array_sum($shares), 3);
+            $room = $picks->map(fn ($pick) => max(0.0, round((float) $pick->picked_qty - (float) $pick->location_deducted_qty, 4)))->all();
+            $shares = Proportion::split($delta, $room, $room, 4);
+            $beyond = round($delta - array_sum($shares), 4);
             if ($beyond > 0) {
                 $created = $this->picksWhereLotsAreNow($allocation, $picks);
                 foreach ($created as $id => $pick) {
@@ -269,22 +269,22 @@ class ConsumptionLocationService
                     $charged[$id] = $picked[$id] = $shares[$id] = 0.0;
                 }
             }
-            $over = Proportion::split($beyond, $this->whereLotsAreNow($picks, $picked), decimals: 3);
+            $over = Proportion::split($beyond, $this->whereLotsAreNow($picks, $picked), decimals: 4);
         } else {
-            $beyond = $picks->map(fn ($pick) => max(0.0, round((float) $pick->location_deducted_qty - (float) $pick->picked_qty, 3)))->all();
-            $first = Proportion::split(-$delta, $beyond, $beyond, 3);
-            $still = $picks->map(fn ($pick, $id) => round($charged[$id] - $first[$id], 3))->all();
-            $then = Proportion::split(round(-$delta - array_sum($first), 3), $still, $still, 3);
-            $shares = $picks->map(fn ($pick, $id) => round($first[$id] + $then[$id], 3))->all();
-            $over = Proportion::split(round(-$delta - array_sum($shares), 3), $picked, decimals: 3);
+            $beyond = $picks->map(fn ($pick) => max(0.0, round((float) $pick->location_deducted_qty - (float) $pick->picked_qty, 4)))->all();
+            $first = Proportion::split(-$delta, $beyond, $beyond, 4);
+            $still = $picks->map(fn ($pick, $id) => round($charged[$id] - $first[$id], 4))->all();
+            $then = Proportion::split(round(-$delta - array_sum($first), 4), $still, $still, 4);
+            $shares = $picks->map(fn ($pick, $id) => round($first[$id] + $then[$id], 4))->all();
+            $over = Proportion::split(round(-$delta - array_sum($shares), 4), $picked, decimals: 4);
         }
 
         $split = [];
 
         foreach ($picks as $id => $pick) {
-            $share = round(($shares[$id] + $over[$id]) * ($delta > 0 ? 1 : -1), 3);
+            $share = round(($shares[$id] + $over[$id]) * ($delta > 0 ? 1 : -1), 4);
 
-            if (abs($share) < 0.0005) {
+            if (abs($share) < 0.00005) {
                 continue;
             }
 
@@ -297,11 +297,11 @@ class ConsumptionLocationService
             // rolls this back with it.
             $pick->update([
                 'consumption_warehouse_id' => $warehouseId,
-                'location_deducted_qty' => round($charged[$id] + $share, 3),
+                'location_deducted_qty' => round($charged[$id] + $share, 4),
             ]);
 
-            $split[$warehouseId]['total'] = round(($split[$warehouseId]['total'] ?? 0) + $share, 3);
-            $split[$warehouseId]['lots'][$lotId] = round(($split[$warehouseId]['lots'][$lotId] ?? 0) + $share, 3);
+            $split[$warehouseId]['total'] = round(($split[$warehouseId]['total'] ?? 0) + $share, 4);
+            $split[$warehouseId]['lots'][$lotId] = round(($split[$warehouseId]['lots'][$lotId] ?? 0) + $share, 4);
         }
 
         // One made for usage beyond the picks that got none of it.
@@ -380,14 +380,14 @@ class ConsumptionLocationService
             return;
         }
 
-        if ($available + 0.0005 < $delta) {
+        if ($available + 0.00005 < $delta) {
             throw new \DomainException(__(
                 'Lot :lot at :warehouse holds :available, less than the :needed being consumed.',
                 [
                     'lot' => MaterialLot::find($lotId)?->lot_number ?? $lotId,
                     'warehouse' => $warehouse->code,
-                    'available' => round($available, 3),
-                    'needed' => round($delta, 3),
+                    'available' => round($available, 4),
+                    'needed' => round($delta, 4),
                 ],
             ));
         }

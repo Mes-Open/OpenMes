@@ -129,6 +129,44 @@ class AvailableStockTest extends TestCase
         $this->assertStock(available: 3, onHand: 3);
     }
 
+    public function test_a_recipe_with_four_decimals_uses_the_stock_up_exactly(): void
+    {
+        // 0.3126 a piece, as a recipe with a scrap allowance gives. Kept to three
+        // decimals, each batch was off by up to half a thousandth, and the last one
+        // was refused as more than the store held.
+        DB::table('system_settings')->updateOrInsert(['key' => 'block_negative_stock'], ['value' => 'true']);
+        $this->part->update(['stock_quantity' => 0.9378]);
+        $balance = $this->warehouse(0.9378);
+
+        for ($i = 1; $i <= 3; $i++) {
+            $order = WorkOrder::factory()->create(['planned_qty' => 1, 'process_snapshot' => ['bom' => [[
+                'material_id' => $this->part->id, 'quantity_per_unit' => 0.3126, 'scrap_percentage' => 0, 'consumed_at' => 'start',
+            ]]]]);
+            $this->allocations->consumeForBatch($this->take($order));
+            app(MaterialStockReconciler::class)->reconcile($this->part->id);
+        }
+
+        $this->assertSame('0.0000', $this->part->fresh()->stock_quantity);
+        $this->assertStock(available: 0, onHand: 0);
+        $this->assertEqualsWithDelta(0, (float) $balance->fresh()->quantity, 0.00001);
+    }
+
+    public function test_stock_keeps_four_decimals(): void
+    {
+        $this->part->update(['stock_quantity' => 1.2345, 'reserved_quantity' => 0.0005]);
+        $balance = $this->warehouse(1.2345);
+
+        $this->assertSame('1.2345', $this->part->fresh()->stock_quantity);
+        $this->assertSame('0.0005', $this->part->fresh()->reserved_quantity);
+        $this->assertSame('1.2345', $balance->fresh()->quantity);
+
+        // A difference in the fourth decimal between the plant-wide figure and the
+        // store's is a real one, and is put right.
+        $balance->update(['quantity' => 1.2341]);
+        app(MaterialStockReconciler::class)->reconcile($this->part->id);
+        $this->assertSame('1.2341', $this->part->fresh()->stock_quantity);
+    }
+
     public function test_consumption_already_booked_is_not_left_out_twice(): void
     {
         $balance = $this->warehouse(6);
