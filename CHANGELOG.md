@@ -16,6 +16,12 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
   directory (from a downloaded archive), the image has only the date; a successful in-app update
   removes the image's record, since the code running is then the release's. Only signed-in users
   see it (#248).
+- **A process template shows when its product is a semi-finished part.** The header has a
+  light blue tint and a *semi-finished* label. It also says which material it makes and
+  which products it goes into. A product is one when it is part of another active product
+  (as itself, or as a material it makes), or when it makes a material of the
+  *Semi-Finished Product* type. A product for sale that only makes a material to trace its
+  lots is not one.
 
 - **How much can we make?** When creating an order, the form now shows under *Planned Qty*
   how much of the product there is material for, after the planned orders have taken

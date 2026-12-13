@@ -127,6 +127,7 @@ class ProcessTemplateManagementController extends Controller
                 ->whereIn('type', [\App\Models\LabelTemplate::TYPE_SERIAL_UNIT, \App\Models\LabelTemplate::TYPE_CARTON, \App\Models\LabelTemplate::TYPE_PALLET])
                 ->orderBy('type')->orderBy('name')->get(['id', 'name', 'type', 'size']),
             'productType' => $processTemplate->productType->only('id', 'name'),
+            'semiFinished' => $processTemplate->productType->semiFinishedUse(),
             'hooks' => app(HookRegistry::class)->renderMany(
                 ['display.admin.process_templates.graph'],
                 ['processTemplate' => $processTemplate],
