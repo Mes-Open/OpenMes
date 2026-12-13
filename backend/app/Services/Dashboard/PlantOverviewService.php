@@ -19,6 +19,7 @@ use App\Services\Production\ShiftMonitorService;
 use App\Support\ModuleRegistry;
 use App\Support\ShiftWindow;
 use App\Support\TabRegistry;
+use App\Support\TimeSpans;
 use Carbon\Carbon;
 use Illuminate\Support\Collection;
 
@@ -875,10 +876,10 @@ class PlantOverviewService
         $plannedTime = 0;
         $lossSeconds = 0;
         foreach ($lineIds as $lineId) {
-            $planned = self::mergeSpans($plannedSpans[$lineId] ?? []);
-            $loss = self::mergeSpans($lossSpans[$lineId] ?? []);
-            $plannedTime += $elapsedSeconds - self::spanLength($planned);
-            $lossSeconds += self::spanLength($loss) - self::overlapLength($loss, $planned);
+            $planned = TimeSpans::merge($plannedSpans[$lineId] ?? []);
+            $loss = TimeSpans::merge($lossSpans[$lineId] ?? []);
+            $plannedTime += $elapsedSeconds - TimeSpans::length($planned);
+            $lossSeconds += TimeSpans::length($loss) - TimeSpans::overlap($loss, $planned);
         }
         $plannedMinutes = (int) round($plannedTime / 60);
 
@@ -908,53 +909,6 @@ class PlantOverviewService
         $end = min(($stop->ended_at ?? $to)->getTimestamp(), $to->getTimestamp());
 
         return $end > $start ? [$start, $end] : null;
-    }
-
-    /**
-     * Sorted, non-overlapping union of spans.
-     *
-     * @param  array<int, array{0: int, 1: int}>  $spans
-     * @return array<int, array{0: int, 1: int}>
-     */
-    private static function mergeSpans(array $spans): array
-    {
-        usort($spans, fn (array $a, array $b) => $a[0] <=> $b[0]);
-
-        $merged = [];
-        foreach ($spans as [$start, $end]) {
-            $last = array_key_last($merged);
-            if ($last !== null && $start <= $merged[$last][1]) {
-                $merged[$last][1] = max($merged[$last][1], $end);
-            } else {
-                $merged[] = [$start, $end];
-            }
-        }
-
-        return $merged;
-    }
-
-    /** @param  array<int, array{0: int, 1: int}>  $spans  merged */
-    private static function spanLength(array $spans): int
-    {
-        return array_sum(array_map(fn (array $s) => $s[1] - $s[0], $spans));
-    }
-
-    /**
-     * Seconds two merged span lists have in common.
-     *
-     * @param  array<int, array{0: int, 1: int}>  $a
-     * @param  array<int, array{0: int, 1: int}>  $b
-     */
-    private static function overlapLength(array $a, array $b): int
-    {
-        $total = 0;
-        $i = $j = 0;
-        while ($i < count($a) && $j < count($b)) {
-            $total += max(0, min($a[$i][1], $b[$j][1]) - max($a[$i][0], $b[$j][0]));
-            $a[$i][1] < $b[$j][1] ? $i++ : $j++;
-        }
-
-        return $total;
     }
 
     /** Most "Needs action" rows sent to the browser; `total` still counts all. */

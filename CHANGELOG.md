@@ -9,6 +9,18 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Added
 
+- **Production flow on the dashboard.** A new card under *Last 30 days* shows four
+  numbers as one set:
+  - work in progress now: orders underway and batches by the step they are at or wait for;
+  - quality yield, (produced − scrap) ÷ produced, per line and per product. It is the
+    Scrap Reports maths, so yield and the scrap rate add up to 100 %;
+  - output per shift with a 30-day trend and pcs/h. A night shift counts for the day it
+    started, and the running shift matches *Output per hour*;
+  - lost downtime, with the main reasons.
+
+  The line filter narrows the whole card, and it can be switched off under *Dashboard
+  Setup*. The work order report now calls produced ÷ planned **Plan attainment** instead
+  of "Yield", so the two numbers are no longer confused (#343).
 - **The exact build next to the version.** A Docker image now records the commit it was built from
   and when, and the version badge shows the short commit (`v0.29.3 · 8f90f82`); *Settings → System*
   and the badge's tooltip give the full commit and the build date, and the ERP key check
