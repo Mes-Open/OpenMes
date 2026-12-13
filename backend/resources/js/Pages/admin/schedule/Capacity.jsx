@@ -165,6 +165,7 @@ export default function Capacity() {
                     <div className="flex flex-wrap items-center gap-2">
                         <Link href="/admin/schedule" className={NAV_LINK}><Icon name="calendar-range" size={14} />{__('Planner')}</Link>
                         <Link href="/admin/schedule/auto" className={NAV_LINK}><Icon name="calendar-cog" size={14} />{__('Automatic scheduling')}</Link>
+                        <Link href="/admin/schedule/producible" className={NAV_LINK}><Icon name="calculator" size={14} />{__('What we can make')}</Link>
                     </div>
                 </div>
 
