@@ -8261,5 +8261,6 @@
     "Waiting for :step": "Czeka na: :step",
     "Work in progress": "Produkcja w toku",
     "Work in progress by stage": "Produkcja w toku wg etapu",
-    "Work in progress now; yield, output and downtime over the last 30 days.": "Produkcja w toku teraz; uzysk, produkcja i przestoje z ostatnich 30 dni."
+    "Work in progress now; yield, output and downtime over the last 30 days.": "Produkcja w toku teraz; uzysk, produkcja i przestoje z ostatnich 30 dni.",
+    "No output recorded in these shifts": "Brak zarejestrowanej produkcji w tych zmianach"
 }

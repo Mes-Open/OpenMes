@@ -8261,5 +8261,6 @@
     "Waiting for :step": "Waiting for :step",
     "Work in progress": "Work in progress",
     "Work in progress by stage": "Work in progress by stage",
-    "Work in progress now; yield, output and downtime over the last 30 days.": "Work in progress now; yield, output and downtime over the last 30 days."
+    "Work in progress now; yield, output and downtime over the last 30 days.": "Work in progress now; yield, output and downtime over the last 30 days.",
+    "No output recorded in these shifts": "No output recorded in these shifts"
 }

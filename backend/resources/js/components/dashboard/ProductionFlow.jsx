@@ -193,6 +193,10 @@ function YieldList({ title, rows }) {
 function ShiftBars({ throughput }) {
     const { bars, outside } = throughput;
     if (bars.length === 0) return <p className="text-sm text-om-faint">{__('No shifts in the window')}</p>;
+    // Shifts with nothing recorded draw no bars at all — say so instead of an empty chart.
+    if (bars.every((b) => b.qty === 0) && outside === 0) {
+        return <p className="text-sm text-om-faint">{__('No output recorded in these shifts')}</p>;
+    }
 
     const peak = Math.max(...bars.map((b) => b.qty), 1);
     const label = bars
