@@ -114,6 +114,9 @@ class WorkOrderController extends Controller
                     'workstation_type_id' => $s->workstation_type_id,
                     'duration_minutes' => $s->duration_minutes,
                     'estimated_duration_minutes' => $s->estimated_duration_minutes,
+                    // The page works out seconds from these: duration_minutes is whole minutes.
+                    'started_at' => $s->started_at?->toISOString(),
+                    'completed_at' => $s->completed_at?->toISOString(),
                 ])->values(),
             ];
         })->values();
