@@ -156,6 +156,37 @@ class MaterialLotGenealogyTest extends TestCase
             ->assertStatus(422);
     }
 
+    public function test_consume_endpoint_rejects_a_lot_put_on_hold_after_it_was_loaded(): void
+    {
+        $lot = MaterialLot::factory()->create([
+            'tenant_id' => $this->user->tenant_id,
+            'quantity_received' => 10,
+            'quantity_available' => 10,
+            'status' => MaterialLot::STATUS_RELEASED,
+        ]);
+        $step = BatchStep::factory()->create();
+
+        // A hold lands between the request loading the lot and locking it.
+        $held = false;
+        MaterialLot::retrieved(function (MaterialLot $loaded) use ($lot, &$held) {
+            if (! $held && $loaded->is($lot)) {
+                $held = true;
+                MaterialLot::whereKey($lot->id)->update(['status' => MaterialLot::STATUS_QUARANTINE]);
+            }
+        });
+
+        $this->actingAs($this->user, 'sanctum')
+            ->postJson("/api/v1/material-lots/{$lot->id}/consume", [
+                'batch_step_id' => $step->id,
+                'quantity' => 4,
+            ])
+            ->assertStatus(422);
+
+        $this->assertTrue($held);
+        $this->assertEqualsWithDelta(10.0, (float) $lot->fresh()->quantity_available, 0.0001);
+        $this->assertSame(0, BatchStepLotConsumption::where('material_lot_id', $lot->id)->count());
+    }
+
     public function test_consume_endpoint_rejects_overflow(): void
     {
         $lot = MaterialLot::factory()->create([

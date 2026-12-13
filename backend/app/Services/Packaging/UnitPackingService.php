@@ -120,7 +120,7 @@ class UnitPackingService
                 'status' => $allocation?->status ?? 'pending',
                 'allocated_qty' => (float) ($allocation?->allocated_qty ?? 0),
                 'consumed_qty' => (float) ($allocation?->consumed_qty ?? 0),
-                'lots' => $allocation ? $allocation->lotPicks->map(fn ($pick) => ['lot_number' => $pick->lot?->lot_number, 'qty' => (float) $pick->picked_qty])->values()->all() : [],
+                'lots' => $allocation ? $allocation->pickedLots()->map(fn (array $lot) => ['lot_number' => $lot['lot_number'], 'qty' => $lot['picked_qty']])->all() : [],
                 'needs_pick' => $lotTracking && ! $allocation && $material->tracking_type !== 'serial' && $step->status === BatchStep::STATUS_READY,
             ];
         }

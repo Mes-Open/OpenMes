@@ -17,6 +17,7 @@ use App\Services\CustomFieldService;
 use App\Services\WorkOrder\WorkOrderService;
 use App\Services\WorkOrder\WorkOrderStopService;
 use Illuminate\Http\Request;
+use Illuminate\Support\Arr;
 use Inertia\Inertia;
 
 class WorkOrderController extends Controller
@@ -114,6 +115,9 @@ class WorkOrderController extends Controller
                     'workstation_type_id' => $s->workstation_type_id,
                     'duration_minutes' => $s->duration_minutes,
                     'estimated_duration_minutes' => $s->estimated_duration_minutes,
+                    // The page works out seconds from these: duration_minutes is whole minutes.
+                    'started_at' => $s->started_at?->toISOString(),
+                    'completed_at' => $s->completed_at?->toISOString(),
                 ])->values(),
             ];
         })->values();
@@ -266,11 +270,9 @@ class WorkOrderController extends Controller
             'produced_qty' => 'required|numeric|min:0.01|max:99999999',
         ]);
 
-        $workOrder->update([
-            'status' => WorkOrder::STATUS_DONE,
-            'produced_qty' => $validated['produced_qty'],
-            'completed_at' => now(),
-        ]);
+        if (! WorkOrderService::complete($workOrder, (float) $validated['produced_qty'])) {
+            return redirect()->back()->with('error', 'Only IN_PROGRESS work orders can be completed.');
+        }
 
         return redirect()->back()->with('success', "Work order {$workOrder->order_no} completed.");
     }
@@ -306,9 +308,15 @@ class WorkOrderController extends Controller
     {
         $validated = $request->validated();
 
-        \Illuminate\Support\Facades\DB::transaction(function () use ($workOrder, $validated) {
-            WorkOrder::whereKey($workOrder->id)->lockForUpdate()->firstOrFail()->update($validated);
-        });
+        try {
+            \Illuminate\Support\Facades\DB::transaction(function () use ($workOrder, $validated) {
+                $locked = WorkOrder::whereKey($workOrder->id)->lockForUpdate()->firstOrFail();
+                // The status takes the order's material with it.
+                WorkOrderService::changeStatus($locked, $validated['status'] ?? $locked->status, Arr::except($validated, 'status'));
+            });
+        } catch (\DomainException|\App\Exceptions\InsufficientStockException $e) {
+            return redirect()->back()->withInput()->with('error', $e->getMessage());
+        }
 
         return redirect()->route('supervisor.work-orders.show', $workOrder)
             ->with('success', "Work order {$workOrder->order_no} updated.");

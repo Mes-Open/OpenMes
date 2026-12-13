@@ -65,7 +65,7 @@ export default function TraceabilityIndex() {
         <>
             <Head title={__('Traceability')} />
 
-            <div className={`px-6 pt-6 space-y-4 ${tracing ? 'pb-6 max-w-5xl mx-auto' : ''}`}>
+            <div className={`px-6 pt-6 space-y-4 ${tracing ? 'box-border pb-6 max-w-5xl mx-auto' : ''}`}>
                 <form onSubmit={submit} className="flex flex-wrap items-center gap-3">
                     {tracing && (
                         <Link
@@ -108,7 +108,7 @@ export default function TraceabilityIndex() {
             {!tracing && <BrowseTable tab={tab} />}
 
             {tracing && (
-                <div className="px-6 pb-6 max-w-5xl mx-auto">
+                <div className="box-border px-6 pt-0 pb-6 max-w-5xl mx-auto">
                     {/* The browse tables put this trail in the header; a result has no table to do it. */}
                     <PageTitle>
                         <Breadcrumbs linkAs={Link} items={[{ label: __('Traceability'), href: '/admin/traceability' }, { label: term }]} />

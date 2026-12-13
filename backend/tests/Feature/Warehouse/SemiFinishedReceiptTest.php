@@ -142,6 +142,10 @@ class SemiFinishedReceiptTest extends TestCase
         $second = Batch::factory()->create([
             'work_order_id' => $workOrder->id, 'batch_number' => 2, 'produced_qty' => 30, 'lot_number' => null,
         ]);
+        // What a cancelled batch made is not in the order's 80 either.
+        Batch::factory()->create([
+            'work_order_id' => $workOrder->id, 'batch_number' => 3, 'produced_qty' => 25, 'status' => Batch::STATUS_CANCELLED,
+        ]);
 
         $this->service->generateForCompletion($workOrder);
         $receipt = StockDocument::where('type', StockDocument::TYPE_MATERIAL_RECEIPT)->with('lines')->sole();
@@ -195,6 +199,21 @@ class SemiFinishedReceiptTest extends TestCase
         $receipt = StockDocument::where('type', StockDocument::TYPE_MATERIAL_RECEIPT)->with('lines')->sole();
         $this->assertNull($receipt->lines->sole()->material_lot_id);
         $this->assertEquals(40.0, (float) $receipt->lines->sole()->quantity);
+        $this->assertSame(0, MaterialLot::count());
+    }
+
+    public function test_an_order_whose_only_batch_was_cancelled_receives_nothing(): void
+    {
+        $this->enableLotTracking();
+        [$product] = $this->semiFinished();
+        $workOrder = $this->workOrder($product, 0);
+        Batch::factory()->create(['work_order_id' => $workOrder->id, 'batch_number' => 1, 'produced_qty' => 25, 'status' => Batch::STATUS_CANCELLED]);
+
+        $this->service->generateForCompletion($workOrder);
+
+        // Not its plan of 100: it counted, and made nothing.
+        $this->assertFalse(StockDocument::where('work_order_id', $workOrder->id)
+            ->whereIn('type', [StockDocument::TYPE_MATERIAL_RECEIPT, StockDocument::TYPE_PRODUCT_RECEIPT])->exists());
         $this->assertSame(0, MaterialLot::count());
     }
 
