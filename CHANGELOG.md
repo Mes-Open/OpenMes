@@ -482,6 +482,15 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
   (dragged steps return to the layout) whenever any node lands somewhere new, and keeps
   the drag when a refresh lays everything out the same. A module that adds or drops its
   `frame` callback also re-frames the view.
+- **The operator station's grouped table lines up.** The product column took all spare
+  width while status, due date and progress were squeezed, and the last column kept 270px
+  even when it held only an "Add quantity" button. Columns are now balanced, the order
+  number has room (and shows in full on hover), and the last column is sized to what it
+  holds, without changing width when the list is filtered. The line under the product
+  name now follows the columns the operator keeps visible in the table view, and leaves
+  out yes/no fields, which showed as a bare "true". The saved column choice now also
+  remembers which columns existed, so a field the orders start carrying later is shown
+  instead of counting as switched off.
 
 - **A connectivity container could switch the web app into debug mode.** The backend and
   the optional `mqtt-listener`, `modbus-poller` and `queue-worker` containers share
