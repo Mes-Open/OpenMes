@@ -203,6 +203,10 @@ class WorkOrderController extends Controller
             if ($workflowMode === 'board_status') {
                 $newStatus = LineStatus::find($validated['line_status_id']);
                 if ($newStatus && $newStatus->is_done_status) {
+                    // Its material has gone back: it has to be reopened first.
+                    if (in_array($workOrder->status, WorkOrder::CALLED_OFF_STATUSES, true)) {
+                        return back()->with('error', __('Production is stopped for this work order.'));
+                    }
                     if ($workOrder->recordsOutputOnSteps()) {
                         return back()->with('error', __('Record production on the work order steps.'));
                     }

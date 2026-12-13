@@ -299,11 +299,36 @@ class AvailableStockTest extends TestCase
         $this->erpBalance(6);
         $this->assertEqualsWithDelta(5, $balance->fresh()->quantity, 0.0001);
 
+        // A cancelled batch keeps the 1 it used, which the ERP has not heard of either.
         $this->allocations->returnForBatch($batch);
         $batch->update(['status' => Batch::STATUS_CANCELLED]);
-        $this->erpBalance(6);
-        $this->assertEqualsWithDelta(6, $balance->fresh()->quantity, 0.0001);
-        $this->assertEqualsWithDelta(6, $this->part->fresh()->available_quantity, 0.0001);
+        foreach ([1, 2] as $sync) {
+            $this->erpBalance(6);
+            $this->assertEqualsWithDelta(5, $balance->fresh()->quantity, 0.0001);
+            $this->assertStock(available: 5, onHand: 5);
+        }
+
+        $batch->workOrder->update(['status' => WorkOrder::STATUS_DONE]);
+        $this->erpBalance(5);
+        $this->assertEqualsWithDelta(5, $balance->fresh()->quantity, 0.0001);
+        $this->assertStock(available: 5, onHand: 5);
+    }
+
+    public function test_imports_leave_out_what_a_cancelled_batch_of_an_open_order_used(): void
+    {
+        $lot = $this->lot();
+        $batch = $this->take();
+        $this->allocations->recordConsumption(MaterialAllocation::where('batch_id', $batch->id)->sole(), 2);
+        $this->allocations->returnForBatch($batch);
+        $batch->update(['status' => Batch::STATUS_CANCELLED]);
+
+        $this->erpLot(6);
+        $this->assertEqualsWithDelta(4, $lot->fresh()->quantity_available, 0.0001);
+        $this->assertEqualsWithDelta(4, $this->lotBalance($lot), 0.0001);
+        $this->assertStock(available: 4, onHand: 4);
+
+        app(MaterialImportService::class)->import([['code' => 'PART', 'stock_quantity' => 6]]);
+        $this->assertStock(available: 4, onHand: 4);
     }
 
     public function test_an_erp_balance_leaves_out_finished_batches_until_their_order_is_finished(): void

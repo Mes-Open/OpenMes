@@ -8245,5 +8245,8 @@
     "Lot :lot holds only :available at :warehouse.": "Lot :lot holds only :available at :warehouse.",
     "Could not create lot :lot. Try again.": "Could not create lot :lot. Try again.",
     ":n s": ":n s",
-    ":m min :s s": ":m min :s s"
+    ":m min :s s": ":m min :s s",
+    "Batch #:batch — order called off, unused material returned to stock": "Batch #:batch — order called off, unused material returned to stock",
+    "Batch #:batch — order reopened, material taken again": "Batch #:batch — order reopened, material taken again",
+    "Material :material has been deleted. Restore it before reopening this order.": "Material :material has been deleted. Restore it before reopening this order."
 }

@@ -25,6 +25,8 @@ class AllocationLotPick extends Model
         'material_lot_id',
         // The location this pick was deducted from, frozen at the first deduction.
         'consumption_warehouse_id',
+        // How much of this pick has been taken off that location's balance.
+        'location_deducted_qty',
         'tenant_id',
         'picked_qty',
         'picking_strategy',
@@ -34,6 +36,7 @@ class AllocationLotPick extends Model
     {
         return [
             'picked_qty' => 'decimal:4',
+            'location_deducted_qty' => 'decimal:3',
         ];
     }
 

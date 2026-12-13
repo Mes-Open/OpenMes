@@ -53,6 +53,7 @@ class BatchService
     {
         return DB::transaction(function () use ($step, $user, $picksByMaterial) {
             $step = $this->lockProductionStep($step);
+            $this->guardCalledOff($step);
             $step->batch->workOrder->assertProductionAvailable();
             if (ProductionFlow::isTransfer() && ($blocker = $step->productionBlocker())) {
                 throw new \DomainException($blocker);
@@ -151,6 +152,7 @@ class BatchService
     {
         return DB::transaction(function () use ($step, $user, $data) {
             $step = $this->lockProductionStep($step);
+            $this->guardCalledOff($step);
             $step->batch->workOrder->assertProductionAvailable();
             if (ProductionFlow::isTransfer() && ($blocker = $step->productionBlocker())) {
                 throw new \DomainException($blocker);
@@ -240,6 +242,7 @@ class BatchService
             $step->update([
                 'status' => BatchStep::STATUS_DONE,
                 'passed_qty' => (float) $step->passed_qty + $remainder,
+                'finish_credit_qty' => $remainder,
                 'completed_at' => now(),
                 'completed_by_id' => $user->id,
                 'duration_minutes' => $durationMinutes,
@@ -501,6 +504,7 @@ class BatchService
     {
         return DB::transaction(function () use ($step, $user, $reason) {
             $step = $this->lockProductionStep($step);
+            $this->guardCalledOff($step);
             $step->batch->workOrder->assertProductionAvailable();
             if (ProductionFlow::isTransfer() && ($blocker = $step->productionBlocker())) {
                 throw new \DomainException($blocker);
@@ -559,6 +563,7 @@ class BatchService
     {
         return DB::transaction(function () use ($step, $user) {
             $step = $this->lockProductionStep($step, withVariants: true);
+            $this->guardCalledOff($step);
             $step->batch->workOrder->assertProductionAvailable();
             if (ProductionFlow::isTransfer() && ($blocker = $step->productionBlocker())) {
                 throw new \DomainException($blocker);
@@ -650,6 +655,50 @@ class BatchService
         });
     }
 
+    /**
+     * Cancel an unfinished batch. It keeps the material it has used and the rest
+     * goes back. In transfer flow an open order's produced quantity follows along:
+     * what a cancelled batch has passed on no longer counts.
+     *
+     * @return bool false when the batch is already finished or cancelled
+     *
+     * @throws \DomainException when its material cannot be settled
+     */
+    public function cancelBatch(Batch $batch): bool
+    {
+        return DB::transaction(function () use ($batch) {
+            // The order first: starting and finishing the batch's steps lock it too.
+            $order = WorkOrder::whereKey($batch->work_order_id)->lockForUpdate()->firstOrFail();
+            $locked = Batch::whereKey($batch->id)->lockForUpdate()->firstOrFail();
+
+            if (in_array($locked->status, [Batch::STATUS_DONE, Batch::STATUS_CANCELLED], true)) {
+                return false;
+            }
+
+            $this->allocationService->returnForBatch($locked);
+            $locked->update(['status' => Batch::STATUS_CANCELLED]);
+
+            // A closed order keeps the quantity it was closed with.
+            if (ProductionFlow::isTransfer() && (float) $locked->produced_qty > 0
+                && ! in_array($order->status, WorkOrder::TERMINAL_STATUSES, true)) {
+                $order->update(['produced_qty' => $order->producedByLiveBatches()]);
+            }
+
+            // In transfer flow, it may have been the last one a fully produced
+            // order was waiting for. One that was finished before was reopened
+            // to make more, so it goes on until another batch has ended: that
+            // would have finished it, had it not waited for this one.
+            if (ProductionFlow::isTransfer()
+                && ($order->completed_at === null || $order->batches()->where('status', Batch::STATUS_DONE)->where('completed_at', '>', $order->completed_at)->exists())
+                && $order->status === WorkOrder::STATUS_IN_PROGRESS && $order->isComplete()
+                && ! $order->batches()->whereNotIn('status', [Batch::STATUS_DONE, Batch::STATUS_CANCELLED])->exists()) {
+                $this->workOrderService->updateWorkOrderStatus($order);
+            }
+
+            return true;
+        });
+    }
+
     private function finishBatchIfComplete(Batch $batch, BatchStep $step, User $user, array $data = []): void
     {
         // If batch is complete, update produced quantity and consume materials
@@ -738,11 +787,7 @@ class BatchService
         ]);
 
         $workOrder = $batch->workOrder;
-        $workOrder->update([
-            'produced_qty' => $workOrder->batches()
-                ->where('status', '!=', Batch::STATUS_CANCELLED)
-                ->sum('produced_qty'),
-        ]);
+        $workOrder->update(['produced_qty' => $workOrder->producedByLiveBatches()]);
     }
 
     /** Serialize transfer transitions across batches before reading the order rollup. */
@@ -759,6 +804,19 @@ class BatchService
         }
 
         return BatchStep::whereKey($step->getKey())->lockForUpdate()->firstOrFail();
+    }
+
+    /**
+     * A cancelled batch, or one whose order was called off, is at a standstill in
+     * either flow: its material has gone back, and working on it would put the
+     * order back into production without any. Reopening the order takes it again.
+     */
+    public function guardCalledOff(BatchStep $step): void
+    {
+        if ($step->batch->status === Batch::STATUS_CANCELLED
+            || in_array($step->batch->workOrder->status, WorkOrder::CALLED_OFF_STATUSES, true)) {
+            throw new \DomainException(__('Production is stopped for this work order.'));
+        }
     }
 
     private function guardUnprocessedRouting(BatchStep $step): void
