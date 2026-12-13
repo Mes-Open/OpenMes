@@ -5456,7 +5456,6 @@
     "Started :date": "Rozpoczęto :date",
     "completed :date": "zakończono :date",
     ":n min": ":n min",
-    "est. :n min": "szac. :n min",
     "Started · :step": "Rozpoczęto · :step",
     "Completed · :step": "Zakończono · :step",
     "Problems": "Problemy",
@@ -8245,6 +8244,8 @@
     "Another line gives this lot number to a different material.": "Inna pozycja przypisuje ten numer partii innemu materiałowi.",
     "Lot :lot holds only :available at :warehouse.": "Partia :lot ma tylko :available w magazynie :warehouse.",
     "Could not create lot :lot. Try again.": "Nie udało się utworzyć partii :lot. Spróbuj ponownie.",
+    ":n s": ":n s",
+    ":m min :s s": ":m min :s s",
     "Batch #:batch — order called off, unused material returned to stock": "Partia #:batch — zlecenie anulowane lub odrzucone, niezużyty materiał zwrócono do magazynu",
     "Batch #:batch — order reopened, material taken again": "Partia #:batch — zlecenie otwarte ponownie, materiał pobrano jeszcze raz",
     "Material :material has been deleted. Restore it before reopening this order.": "Materiał :material został usunięty. Przywróć go, zanim otworzysz to zlecenie ponownie."
