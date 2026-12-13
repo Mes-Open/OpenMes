@@ -183,37 +183,72 @@ Order matters: an item must exist before a lot or a balance can reference it.
    quantity.
 3. **Everything else → a balance snapshot** (`/erp/stock/import`). This is the right
    tool for materials that are not lot-tracked and for finished goods.
+
+   Send the ERP's own figures, also while orders are open. The ERP learns what an order
+   used from its release document, once the order is finished, so until then OpenMES
+   leaves out what that order's batches have taken: the running ones and the finished
+   ones. A balance leaves out the consumption already booked at that warehouse, a lot
+   what was picked from it, and `stock_quantity` in a material import both. If your ERP
+   hears of consumption earlier, or you enter a physical count, add back what open
+   orders have used before importing. Sync balances only once the ERP has booked the
+   release documents of finished orders: OpenMES no longer leaves those out. If an order
+   is reopened, OpenMES leaves out only batches that end after that. Reopening creates no
+   second release document, so book that usage in the ERP yourself, from the order's
+   `consumption` section (`GET /erp/work-orders/{id}?include=consumption`). If a batch was
+   still open when the order was finished, all of its usage is left out, also what the
+   release document already covered. Correct that in the ERP before the next sync.
 4. **Reconcile.** The global `stock_quantity` a material shows must equal the sum of
-   its per-warehouse totals, less what running batches have taken and not yet booked as
-   consumed (a warehouse balance only goes down when consumption is booked):
+   its per-warehouse totals, less what open orders have taken and not yet booked off a
+   warehouse. That is what running batches hold, and what finished ones used while there
+   was no warehouse to book it at (what the ERP already knows is not counted):
 
    ```bash
    docker compose exec -T postgres psql -U openmmes_user -d openmmes -c "
    SELECT m.code,
           m.stock_quantity AS global,
           COALESCE(ws.total, 0) AS warehouses,
-          COALESCE(held.unbooked, 0) AS held_by_batches
+          COALESCE(open.unbooked, 0) AS not_booked
      FROM materials m
      LEFT JOIN (SELECT material_id, SUM(quantity) AS total
                   FROM warehouse_stocks
                  WHERE material_lot_id IS NULL
                  GROUP BY material_id) ws ON ws.material_id = m.id
      LEFT JOIN (SELECT a.material_id,
-                       SUM(GREATEST(a.allocated_qty - a.location_deducted_qty, 0)) AS unbooked
+                       SUM(u.taken - a.location_deducted_qty) AS unbooked
                   FROM material_allocations a
+                 CROSS JOIN LATERAL (SELECT CASE WHEN a.status = 'consumed'
+                                                 THEN a.consumed_qty + a.scrap_qty
+                                                 ELSE GREATEST(a.allocated_qty, a.consumed_qty + a.scrap_qty)
+                                            END AS taken) u
                   JOIN batches b ON b.id = a.batch_id AND b.deleted_at IS NULL
-                   AND b.status NOT IN ('DONE', 'CANCELLED')
+                   AND b.status <> 'CANCELLED'
                   JOIN work_orders w ON w.id = b.work_order_id AND w.deleted_at IS NULL
                    AND w.status NOT IN ('DONE', 'REJECTED', 'CANCELLED')
-                 WHERE a.status = 'allocated'
-                 GROUP BY a.material_id) held ON held.material_id = m.id
+                 WHERE u.taken - a.location_deducted_qty >= 0.0005
+                   AND ((a.status = 'allocated' AND b.status <> 'DONE')
+                    OR (a.status = 'consumed'
+                        AND (w.completed_at >= a.consumed_at) IS NOT TRUE
+                        AND NOT EXISTS (
+                            SELECT 1
+                              FROM stock_documents d
+                              JOIN stock_document_lines l ON l.stock_document_id = d.id
+                               AND l.deleted_at IS NULL AND l.material_id = a.material_id
+                             WHERE d.deleted_at IS NULL AND d.type = 'material_issue'
+                               AND d.status <> 'cancelled'
+                               AND d.work_order_id = a.work_order_id
+                               AND d.created_at >= a.consumed_at
+                               AND (l.booked_at_source OR d.created_by_id IS NULL))))
+                 GROUP BY a.material_id) open ON open.material_id = m.id
     WHERE m.deleted_at IS NULL
-      AND ABS(m.stock_quantity - COALESCE(ws.total, 0) + COALESCE(held.unbooked, 0)) > 0.001;"
+      AND ABS(m.stock_quantity - COALESCE(ws.total, 0) + COALESCE(open.unbooked, 0)) > 0.001;"
    ```
 
-   **Zero rows is the pass condition.** Any row means a balance was written by a path
-   that skipped reconciliation — stop and investigate before going live, because the
-   allocation engine and MRP read the global figure.
+   **Zero rows is the pass condition.** Any other row than the one below means a balance
+   was written by a path that skipped reconciliation — stop and investigate before going
+   live, because the allocation engine and MRP read the global figure.
+
+   When a batch uses more than it was given, the excess comes off the global figure only
+   with the next stock sync of that material. Until then it shows as a row.
 
 > A balance row whose lot column is empty is the material's **total** in that
 > warehouse; rows carrying a lot are its breakdown. Never add the two together.

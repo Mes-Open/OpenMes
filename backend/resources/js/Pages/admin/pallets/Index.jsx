@@ -31,7 +31,7 @@ const PRINTER_ICON = (
 /** Top banner shown when no pallet label template is configured. */
 function NoTemplateBanner() {
     return (
-        <div className="max-w-7xl mx-auto mb-4">
+        <div className="max-w-7xl mx-auto mb-4 pb-0">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-om-sm border border-om-line bg-om-downtime-bg px-4 py-3">
                 <div className="flex items-center gap-3">
                     <span className="text-om-downtime">{PRINTER_ICON}</span>
