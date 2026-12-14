@@ -8235,5 +8235,9 @@
     "This account also has: :roles. These stay unless you choose a different role.": "To konto ma też role: :roles. Zostaną, jeśli nie wybierzesz innej roli.",
     "Only an administrator can change your roles.": "Twoje role może zmienić tylko administrator.",
     "Saving replaces all current roles (:roles) with :role.": "Zapisanie zastąpi wszystkie obecne role (:roles) rolą :role.",
-    "The material's total as another system shows it, including what open orders have taken or used; their share is left out of the available stock. Per-warehouse balances come from warehouse stock.": "Łączna ilość materiału według innego systemu, razem z tym, co pobrały lub zużyły otwarte zlecenia; ich część nie wlicza się do dostępnego stanu. Stany per magazyn pochodzą ze stanów magazynowych."
+    "The material's total as another system shows it, including what open orders have taken or used; their share is left out of the available stock. Per-warehouse balances come from warehouse stock.": "Łączna ilość materiału według innego systemu, razem z tym, co pobrały lub zużyły otwarte zlecenia; ich część nie wlicza się do dostępnego stanu. Stany per magazyn pochodzą ze stanów magazynowych.",
+    "Follow the step in progress on this workstation": "Podążaj za krokiem w toku na tym stanowisku",
+    "Each reading counts on the step running on the workstation when it was taken, so the counter does not need reassigning for every order. Readings taken while no step, or more than one, is running wait for review.": "Każdy odczyt liczy się na kroku, który był w toku na stanowisku w chwili odczytu, więc licznika nie trzeba przepinać przy każdym zleceniu. Odczyty z chwili, gdy w toku nie było żadnego kroku albo było ich kilka, czekają na przegląd.",
+    "Follows the step in progress": "Podąża za krokiem w toku",
+    "This workstation already has a good-count channel that follows the step in progress.": "To stanowisko ma już kanał dobrych sztuk, który podąża za krokiem w toku."
 }

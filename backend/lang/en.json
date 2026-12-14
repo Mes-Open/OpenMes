@@ -8235,5 +8235,9 @@
     "This account also has: :roles. These stay unless you choose a different role.": "This account also has: :roles. These stay unless you choose a different role.",
     "Only an administrator can change your roles.": "Only an administrator can change your roles.",
     "Saving replaces all current roles (:roles) with :role.": "Saving replaces all current roles (:roles) with :role.",
-    "The material's total as another system shows it, including what open orders have taken or used; their share is left out of the available stock. Per-warehouse balances come from warehouse stock.": "The material's total as another system shows it, including what open orders have taken or used; their share is left out of the available stock. Per-warehouse balances come from warehouse stock."
+    "The material's total as another system shows it, including what open orders have taken or used; their share is left out of the available stock. Per-warehouse balances come from warehouse stock.": "The material's total as another system shows it, including what open orders have taken or used; their share is left out of the available stock. Per-warehouse balances come from warehouse stock.",
+    "Follow the step in progress on this workstation": "Follow the step in progress on this workstation",
+    "Each reading counts on the step running on the workstation when it was taken, so the counter does not need reassigning for every order. Readings taken while no step, or more than one, is running wait for review.": "Each reading counts on the step running on the workstation when it was taken, so the counter does not need reassigning for every order. Readings taken while no step, or more than one, is running wait for review.",
+    "Follows the step in progress": "Follows the step in progress",
+    "This workstation already has a good-count channel that follows the step in progress.": "This workstation already has a good-count channel that follows the step in progress."
 }
