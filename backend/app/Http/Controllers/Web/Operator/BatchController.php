@@ -584,6 +584,28 @@ class BatchController extends Controller
         });
     }
 
+    /**
+     * Delete a batch nobody has started (#478): the way back from creating one
+     * by mistake. Same people and line as creating it.
+     */
+    public function destroy(Request $request, Batch $batch)
+    {
+        $workOrder = $batch->workOrder;
+
+        if (! $workOrder || ! app(OperatorWorkstationSelection::class)->servesWorkOrder($request, $workOrder)) {
+            return back()->with('error', __('This work order does not belong to the selected line.'));
+        }
+
+        try {
+            $this->workOrderService->deleteUntouchedBatch($batch, $request->user());
+        } catch (\DomainException $e) {
+            return back()->with('error', $e->getMessage());
+        }
+
+        return redirect()->route('operator.work-order.detail', $workOrder)
+            ->with('success', __('Batch #:number deleted.', ['number' => $batch->batch_number]));
+    }
+
     public function confirmParameters(Request $request, Batch $batch)
     {
         $request->validate([

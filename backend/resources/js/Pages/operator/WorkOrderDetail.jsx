@@ -10,6 +10,8 @@ import CustomFields from '../../components/CustomFields';
 import Tooltip from '../../components/Tooltip';
 import RoutingGraph from '../../components/flow/RoutingGraph';
 import QuantityField from '../../components/QuantityField';
+import useConfirm from '../../components/useConfirm';
+import { removedNote } from '../../lib/batchRemoval';
 import { Hook } from '../../lib/hooks';
 import EngineeringViewerModal from '../../components/EngineeringViewerModal';
 import { packageMeta, isInteractive, formatBytes } from '../../components/engineeringDocuments';
@@ -21,7 +23,7 @@ import { serialStatusBadge, serialStatusLabel } from '../../lib/serialStatus';
 import { ConfirmTimesModal, LotPickModal, ModalShell, SkipStepModal, canSkipStep } from '../../components/operator/StepModals';
 import { pickCurrentStep } from '../../components/operator/ExecutionPanel';
 import { historyTitle } from '../admin/traceability/results';
-import { fmtQty as qtyS, monoLabelCls, pillCls, priorityTag, statusMeta } from '../../components/operator/operatorUi';
+import { batchStatusKey, fmtQty as qtyS, monoLabelCls, pillCls, priorityTag, statusMeta } from '../../components/operator/operatorUi';
 
 // Geist White restyle: light-only v1 — former `dark:` variants removed.
 
@@ -671,21 +673,39 @@ function ProductionControls({ batch }) {
 // ---------------------------------------------------------------------------
 
 function BatchCard({ batch, defaultOpen, labelTemplates = [], stepPhotos = {}, stepMedia = {}, stepChecklists = {}, stepOutputs = {}, flowMode = 'whole_batch', selectedWorkstation = null }) {
-    const [expanded, setExpanded] = useState(defaultOpen);
+    const [expanded, setExpanded] = useState(defaultOpen && ! batch.removed_at);
     const showControls = batch.status === 'IN_PROGRESS' || batch.status === 'DONE';
 
     const releaseLabel =
         batch.release_type === 'for_sale' ? __('For Sale') : __('For Production');
     const isReleased = !!(batch.released_at || batch.released);
-    const status = statusMeta(batch.status);
+    const status = statusMeta(batchStatusKey(batch));
 
     const steps = batch.steps ?? [];
     const finished = steps.length > 0 && steps.every((st) => ['DONE', 'SKIPPED'].includes(st.status));
     const current = finished ? null : pickCurrentStep(steps, selectedWorkstation?.id);
     const stepLabel = steps.length === 0 ? null : `${finished ? steps.length : (current?.step_number ?? 1)}/${steps.length}`;
+    // Nobody has worked on it yet: it can be deleted, undoing one created by
+    // mistake (#478). The server checks again, material set aside included.
+    const { batchDeletionEnabled = false, workOrder: order } = usePage().props;
+    const deletable = batchDeletionEnabled
+        && ! ['DONE', 'REJECTED', 'CANCELLED', 'PAUSED', 'CHANGE_HOLD'].includes(order?.status)
+        && batch.status === 'PENDING'
+        && Number(batch.produced_qty ?? 0) === 0
+        && steps.every((st) => ! st.started_at && ! st.completed_at && ! ['IN_PROGRESS', 'DONE'].includes(st.status));
+    const { confirm, dialog } = useConfirm();
+    const deleteBatch = () => confirm(
+        {
+            title: __('Delete batch #:number?', { number: batch.batch_number }),
+            body: __('Nobody has started this batch yet. It stays on the order and in traceability marked as deleted; a batch already worked on can only be cancelled.'),
+            confirmLabel: __('Delete batch'),
+        },
+        () => router.delete(`/operator/batch/${batch.id}`, { preserveScroll: true }),
+    );
     const facts = [
         batch.workstation && `${__('Workstation')}: ${batch.workstation.name}`,
         batch.expiry_date && `${__('Expiry date')}: ${formatDate(batch.expiry_date)}`,
+        removedNote(batch),
     ].filter(Boolean);
 
     return (
@@ -710,6 +730,13 @@ function BatchCard({ batch, defaultOpen, labelTemplates = [], stepPhotos = {}, s
                     <Icon name={expanded ? 'chevron-up' : 'chevron-down'} size={16} className="text-om-faint shrink-0" aria-hidden="true" />
                 </button>
 
+                {deletable && (
+                    <Button variant="ghost" size="sm" onClick={deleteBatch} aria-label={__('Delete batch #:number', { number: batch.batch_number })}>
+                        <Icon name="trash-2" size={15} aria-hidden="true" />
+                        {__('Delete')}
+                    </Button>
+                )}
+
                 {/* FG Label button — only shown for released batches */}
                 {isReleased && (
                     <div onClick={(e) => e.stopPropagation()}>
@@ -727,13 +754,14 @@ function BatchCard({ batch, defaultOpen, labelTemplates = [], stepPhotos = {}, s
                 <div className="px-[18px] pt-5 pb-[18px] space-y-4">
                     {facts.length > 0 && <div className="font-mono text-[11.5px] text-om-muted -mt-1">{facts.join(' · ')}</div>}
 
-                    {/* Steps */}
-                    <BatchStepList steps={steps} current={current} labelTemplates={labelTemplates} stepPhotos={stepPhotos} stepMedia={stepMedia} stepChecklists={stepChecklists} stepOutputs={stepOutputs} flowMode={flowMode} selectedWorkstation={selectedWorkstation} />
+                    {/* Steps — none for a deleted batch: nothing on it may be started. */}
+                    {! batch.removed_at && <BatchStepList steps={steps} current={current} labelTemplates={labelTemplates} stepPhotos={stepPhotos} stepMedia={stepMedia} stepChecklists={stepChecklists} stepOutputs={stepOutputs} flowMode={flowMode} selectedWorkstation={selectedWorkstation} />}
 
                     {/* Production controls */}
                     {showControls && <ProductionControls batch={batch} />}
                 </div>
             )}
+            {dialog}
         </div>
     );
 }
@@ -2310,6 +2338,8 @@ export default function WorkOrderDetail() {
     const qualityPct = producedQty > 0 ? (Math.max(0, producedQty - totalScrap) / producedQty) * 100 : null;
 
     const batches = workOrder.batches ?? [];
+
+    const firstLiveBatchId = batches.find((b) => ! b.removed_at)?.id ?? null;
     const issues = workOrder.issues ?? [];
     const due = dueLine(workOrder.due_date, workOrder.status);
     const priority = priorityTag(workOrder.priority);
@@ -2438,11 +2468,12 @@ export default function WorkOrderDetail() {
                                     <div className="px-[18px] pt-4 pb-5 flex flex-col gap-3" role="tabpanel">
                                         {batches.length === 0 ? (
                                             <div className="text-center p-9 border border-dashed border-om-faintest rounded-xl text-[13.5px] text-om-faint">{__('No batches created yet.')}</div>
-                                        ) : batches.map((batch, idx) => (
+                                        ) : batches.map((batch) => (
                                             <BatchCard
                                                 key={batch.id}
                                                 batch={batch}
-                                                defaultOpen={urlStepBatchId ? batch.id === urlStepBatchId : idx === 0}
+                                                // The first batch still in play — a deleted one (#478) stays closed.
+                                                defaultOpen={urlStepBatchId ? batch.id === urlStepBatchId : batch.id === firstLiveBatchId}
                                                 labelTemplates={labelTemplates}
                                                 stepPhotos={stepPhotos}
                                                 stepMedia={stepMedia}

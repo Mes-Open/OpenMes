@@ -1554,6 +1554,13 @@
             "Operator": "deny",
             "no-role": "deny"
         },
+        "DELETE operator/batch/{batch}": {
+            "guest": "login",
+            "Admin": "allow",
+            "Supervisor": "allow",
+            "Operator": "allow",
+            "no-role": "deny"
+        },
         "DELETE packaging/eans/{ean}": {
             "guest": "login",
             "Admin": "allow",
