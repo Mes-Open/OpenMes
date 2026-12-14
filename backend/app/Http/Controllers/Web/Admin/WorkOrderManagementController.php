@@ -252,7 +252,7 @@ class WorkOrderManagementController extends Controller
                     'price_currency' => $workOrder->effectivePriceCurrency(),
                 ],
                 'custom_fields' => $workOrder->custom_fields,
-                'process_snapshot' => $workOrder->process_snapshot,
+                'process_snapshot' => \App\Support\RecipeVisibility::snapshotForViewer($workOrder->process_snapshot),
                 'estimated_standard_production_minutes' => $workOrder->estimatedStandardProductionMinutes(),
                 'created_at' => $workOrder->created_at->toISOString(),
                 'completed_at' => $workOrder->completed_at?->toISOString(),
@@ -263,7 +263,8 @@ class WorkOrderManagementController extends Controller
                 'activity' => $this->activityFeed($workOrder),
             ],
             // Top level, next to stops and changeRequests: the panel reads it from there.
-            'allocations' => $allocations,
+            // Without quantities for a role kept from the recipe (#488).
+            'allocations' => \App\Support\RecipeVisibility::allocationRows($allocations->all()),
             'canReclassify' => $canReclassify,
             'materials' => $canReclassify
                 ? Material::where('is_active', true)->orderBy('code')->get(['id', 'code', 'name'])

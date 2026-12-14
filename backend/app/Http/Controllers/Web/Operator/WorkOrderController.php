@@ -353,6 +353,11 @@ class WorkOrderController extends Controller
         $allocation = app(\App\Services\Material\MaterialAllocationService::class);
         $materialShortages = $allocation->shortagesForWorkOrders(collect([$workOrder]))[$workOrder->id] ?? [];
         $materialLines = $this->materialLines($allocation->previewForWorkOrder($workOrder), $materialShortages);
+        // Without the recipe permission (#344) the material list keeps what and
+        // whether it is short, not how much the order needs.
+        $recipeVisible = \App\Support\RecipeVisibility::canSee();
+        $materialShortages = \App\Support\RecipeVisibility::materialRows($materialShortages);
+        $materialLines = \App\Support\RecipeVisibility::materialRows($materialLines);
 
         $workOrder->scrapEntries->each(fn ($entry) => $entry->setAttribute('can_classify', $request->user()->can('update', $entry)));
 
@@ -416,7 +421,7 @@ class WorkOrderController extends Controller
         // Settings → System → Production: may a batch nobody has started be deleted (#478)?
         $batchDeletionEnabled = \App\Support\ProductionRules::batchDeletionEnabled();
 
-        return Inertia::render('operator/WorkOrderDetail', compact('batchableQty', 'batchDeletionEnabled', 'lotManualEntry', 'hooks', 'workOrder', 'issueTypes', 'scrapReasons', 'workstations', 'defaultWorkstationId', 'line', 'labelTemplates', 'processPhotos', 'stepPhotos', 'stepMedia', 'stepChecklists', 'stepOutputs', 'issueCustomFields', 'engineeringDocuments', 'materialShortages', 'materialLines', 'flowMode', 'selectedWorkstation', 'serialUnits', 'syncLineId'));
+        return Inertia::render('operator/WorkOrderDetail', compact('recipeVisible', 'batchableQty', 'batchDeletionEnabled', 'lotManualEntry', 'hooks', 'workOrder', 'issueTypes', 'scrapReasons', 'workstations', 'defaultWorkstationId', 'line', 'labelTemplates', 'processPhotos', 'stepPhotos', 'stepMedia', 'stepChecklists', 'stepOutputs', 'issueCustomFields', 'engineeringDocuments', 'materialShortages', 'materialLines', 'flowMode', 'selectedWorkstation', 'serialUnits', 'syncLineId'));
     }
 
     /**

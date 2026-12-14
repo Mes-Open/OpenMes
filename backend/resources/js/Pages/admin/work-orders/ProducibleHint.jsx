@@ -41,6 +41,8 @@ export default function ProducibleHint({ url, data, active = true }) {
 
     const ready = answer?.query === query;
     const result = ready ? answer.result : null;
+    // A role kept from the recipe (#344) gets no answer to show.
+    if (result?.recipe_hidden) return null;
     const short = result?.quantity != null && Number(data.planned_qty || 0) > result.quantity;
 
     return (
