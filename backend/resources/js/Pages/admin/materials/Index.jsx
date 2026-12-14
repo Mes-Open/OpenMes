@@ -18,7 +18,7 @@ export default function MaterialsIndex() {
         { key: 'type', label: __('Type'), className: 'text-om-muted', value: (r) => materialTypeNames[r.material_type_id] ?? '—', render: (r) => materialTypeNames[r.material_type_id] ?? '—' },
         { key: 'unit_of_measure', label: __('UoM'), className: 'text-om-muted' },
         { key: 'tracking_type', label: __('Tracking'), className: 'text-om-muted', value: trackingLabel, render: trackingLabel },
-        { key: 'stock_quantity', label: __('Stock'), className: 'text-om-muted', value: (r) => Number(r.stock_quantity ?? 0), render: (r) => (r.stock_quantity == null ? '—' : formatNumber(r.stock_quantity, { maximumFractionDigits: 3 })) },
+        { key: 'stock_quantity', label: __('Stock'), className: 'text-om-muted', value: (r) => Number(r.stock_quantity ?? 0), render: (r) => (r.stock_quantity == null ? '—' : formatNumber(r.stock_quantity, { maximumFractionDigits: 4 })) },
         { key: 'bom', label: __('In BOMs'), value: (r) => counts[r.id] ?? 0, render: (r) => counts[r.id] ?? 0 },
         { key: 'is_active', label: __('Status'), value: (r) => __(r.is_active ? 'Active' : 'Inactive'), render: (r) => <ActiveBadge active={r.is_active} /> },
     ];

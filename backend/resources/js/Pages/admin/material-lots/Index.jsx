@@ -8,7 +8,7 @@ import { STATUS_STYLES, materialLotStatusLabel, materialLotFields, materialLotIn
 import { __ } from '../../../lib/i18n';
 
 export default function MaterialLotsIndex() {
-    const { materialNames = {}, sourceNames = {}, materials, sources, statuses } = usePage().props;
+    const { materialNames = {}, sourceNames = {}, holdable = [], materials, sources, statuses } = usePage().props;
 
     const drawer = useResourceDrawer();
 
@@ -74,7 +74,7 @@ export default function MaterialLotsIndex() {
         const list = [{ label: __('Edit'), icon: 'edit', onClick: () => drawer.edit(r) }];
 
         // Quality hold / release.
-        if (r.status === 'received' || r.status === 'released') {
+        if (r.status === 'received' || r.status === 'released' || (r.status === 'consumed' && holdable.includes(r.id))) {
             list.push({ label: __('Hold'), variant: 'warning', onClick: () => openHold(r) });
         } else if (r.status === 'quarantine') {
             list.push({ label: __('Release'), variant: 'primary', onClick: () => setReleaseFor(r) });

@@ -142,7 +142,7 @@ class LotPickingServiceTest extends TestCase
         $this->svc->pickForAllocation($this->allocation, $this->material, 100, 'fefo');
         $this->assertSame(MaterialLot::STATUS_CONSUMED, $lot->fresh()->status);
 
-        $this->svc->returnPicksForAllocation($this->allocation);
+        $this->svc->returnUnusedForAllocation($this->allocation, 0);
 
         $this->assertEqualsWithDelta(100.0, (float) $lot->fresh()->quantity_available, 0.0001);
         $this->assertSame(MaterialLot::STATUS_RELEASED, $lot->fresh()->status);

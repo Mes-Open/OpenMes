@@ -1,7 +1,7 @@
 import { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, router, usePage } from '@inertiajs/react';
 import { ICONS, ICON_LUCIDE, ADMIN_LINKS, ADMIN_GROUPS } from './adminNav';
-import { SUPERVISOR_LINKS, SUPERVISOR_GROUPS } from './supervisorNav';
+import { SUPERVISOR_LINKS, SUPERVISOR_GROUPS, withGrantedAdminTabs } from './supervisorNav';
 import { byOrder, groupMatch, mergeChildren, mergeGroups, mergeSupervisorItems, withoutHidden } from '../lib/navMerge';
 import { filterNavItems, flattenNavItems, groupVisible, searchResultKeys } from '../lib/navSearch';
 import LiveAlertCount from '../components/LiveAlertCount';
@@ -14,6 +14,7 @@ import { ToastProvider } from '@openmes/ui';
 import { LiveShapesProvider } from '../components/LiveShapesProvider';
 import { Hook } from '../lib/hooks';
 import { __, formatDate, formatTime } from '../lib/i18n';
+import { buildSummary } from '../lib/buildInfo';
 import { Breadcrumbs, Icon as UiIcon } from '@openmes/ui';
 
 // ── Module menu hooks ────────────────────────────────────────────────────────
@@ -310,6 +311,8 @@ function useNavTree() {
     // Which admin tabs this user may open (#144) — role grants and enabled
     // modules, resolved server-side.
     const allowedTabs = page.props.auth?.user?.accessibleTabs;
+    // The same grants as {key, label, url}, for the supervisor's "Admin panel" group.
+    const tabLinks = page.props.auth?.user?.accessibleTabLinks;
     // Optional feature modules this install has switched on.
     const enabledModules = page.props.enabledModules;
 
@@ -317,7 +320,14 @@ function useNavTree() {
         if ((! isAdmin && isSupervisor) || (isAdmin && viewAs === 'supervisor')) {
             return {
                 links: withoutHidden(withGrantedTabs(withEnabledModules(SUPERVISOR_LINKS, enabledModules), allowedTabs), moduleNav?.hidden),
-                groups: withoutHidden(withGrantedTabs(withEnabledModules(mergeSupervisorItems(SUPERVISOR_GROUPS, supervisorModuleItems(moduleNav)), enabledModules), allowedTabs), moduleNav?.hidden),
+                groups: withoutHidden(withGrantedAdminTabs(
+                    withGrantedTabs(withEnabledModules(mergeSupervisorItems(SUPERVISOR_GROUPS, supervisorModuleItems(moduleNav)), enabledModules), allowedTabs),
+                    tabLinks,
+                    // Hidden pages are dropped before the group is built, so its
+                    // own address never points at one (withoutHidden only drops
+                    // the children).
+                    { links: withEnabledModules(SUPERVISOR_LINKS, enabledModules), hidden: moduleNav?.hidden },
+                ), moduleNav?.hidden),
                 // The supervisor tree is gated by the route group's role
                 // middleware, not the admin access matrix. Only its entries that
                 // carry a `tab` key (an admin page granted in Settings → Access)
@@ -333,12 +343,12 @@ function useNavTree() {
             groups: withoutHidden(mergeModuleNav(moduleNav), moduleNav?.hidden),
             showTab: (key) => ! Array.isArray(allowedTabs) || ! key || allowedTabs.includes(key),
         };
-    }, [isAdmin, isSupervisor, viewAs, moduleNav, allowedTabs, enabledModules]);
+    }, [isAdmin, isSupervisor, viewAs, moduleNav, allowedTabs, tabLinks, enabledModules]);
 }
 
 export default function AppLayout({ children }) {
     const page = usePage();
-    const { auth, nav, csrf_token, appVersion, adminHooks = {} } = page.props;
+    const { auth, nav, csrf_token, appVersion, appBuild, adminHooks = {} } = page.props;
     // usePage().url is reactive across SPA navigation; strip the query string
     // so prefix matching for active-state works (e.g. /admin/work-orders?status=).
     const path = (page.url || '').split('?')[0];
@@ -396,6 +406,7 @@ export default function AppLayout({ children }) {
                         alertCount={alertCount}
                         csrfToken={csrf_token}
                         appVersion={appVersion}
+                        appBuild={appBuild}
                         path={path}
                         collapsed={collapsed}
                         mobileOpen={mobileOpen}
@@ -450,7 +461,7 @@ export default function AppLayout({ children }) {
                 {/* `relative` makes <main> the containing block of absolutely
                     positioned page content (e.g. `sr-only` text), so it stays
                     in this scroll area instead of stretching the document. */}
-                <main className="relative flex-1 overflow-auto">
+                <main className="om-main relative flex-1 overflow-auto">
                     {/* Whatever an installed module has to say on every admin
                         screen. Renders nothing when no module listens. */}
                     <Hook name="display.admin.layout" hooks={adminHooks} />
@@ -574,7 +585,7 @@ function DesktopClock({ collapsed, onToggleCollapsed, navTrail = [], showNavTrai
 }
 
 function Sidebar({
-    auth, alertCount, csrfToken, appVersion, path, collapsed, mobileOpen, showLabels,
+    auth, alertCount, csrfToken, appVersion, appBuild, path, collapsed, mobileOpen, showLabels,
     dark, onToggleCollapsed, onToggleDark, onCloseMobile,
 }) {
     const isAdmin = auth?.user?.roles?.includes('Admin');
@@ -619,8 +630,14 @@ function Sidebar({
                         <>
                             <img src="/logo_open_mes.png" alt="OpenMES" className="h-9 w-auto shrink-0" />
                             {appVersion && (
-                                <span className="shrink-0 rounded border border-om-line px-[5px] py-px font-mono text-[9px] text-om-faint">
+                                // The commit beside the version tells two builds of one
+                                // release apart (#248); the build date is in the tooltip.
+                                <span
+                                    className="shrink-0 rounded border border-om-line px-[5px] py-px font-mono text-[9px] text-om-faint"
+                                    title={buildSummary(appVersion, appBuild)}
+                                >
                                     {appVersion}
+                                    {appBuild?.commit && <> · {appBuild.commit.slice(0, 7)}</>}
                                 </span>
                             )}
                         </>

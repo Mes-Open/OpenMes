@@ -221,8 +221,14 @@ class MaterialLotController extends Controller
 
         try {
             $consumption = DB::transaction(function () use ($materialLot, $data, $quantity, $request) {
-                // consume() throws on overflow — bubble up as 422.
-                $materialLot->consume($quantity);
+                // Read again under the lock: a batch may have picked from it or
+                // given some back meanwhile, or a hold may have taken it out of
+                // use. consume() throws on overflow — bubble up as 422.
+                $lot = MaterialLot::query()->lockForUpdate()->findOrFail($materialLot->getKey());
+                if ($lot->status !== MaterialLot::STATUS_RELEASED) {
+                    throw new \DomainException(__('Lot is not available for consumption (status=:status).', ['status' => $lot->status]));
+                }
+                $lot->consume($quantity);
 
                 $row = BatchStepLotConsumption::create([
                     'batch_step_id' => $data['batch_step_id'],

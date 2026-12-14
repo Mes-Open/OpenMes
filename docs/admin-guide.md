@@ -18,6 +18,7 @@ This guide covers installation, configuration, and administration of OpenMES.
   - [Process Templates](#process-templates)
 - [Work Orders](#work-orders)
   - [Creating Orders Manually](#creating-orders-manually)
+  - [Cancelling and reopening](#cancelling-and-reopening)
   - [Importing data (Admin → Import)](#importing-data-admin--import)
 - [HR Management](#hr-management)
 - [System Settings](#system-settings)
@@ -142,6 +143,24 @@ Supervisors get both permissions the first time an installation is upgraded to t
 the roles keep whatever Settings → Access says. Admins always have both. An operator with either
 permission sees an **Inspections** tab in the operator interface.
 
+### Tab Access (Settings → Access)
+
+The table grants each role the tabs of the admin panel (`/admin/...`). Admin always has every tab.
+Keep in mind:
+
+- **The tab table does not touch the Supervisor and Operator screens.** Those come with the role.
+  Taking the *Import* or *Customers & order data* tab from Supervisor removes the admin-panel pages
+  only; a supervisor still imports orders and edits customers on their own screens (`/supervisor/...`).
+- **A tab is not read-only.** A role with a tab can do on its pages everything the role is otherwise
+  allowed to do — create, edit, delete — not only look. There is no view-only level.
+- **Creating and editing work orders needs a permission on top of the *Orders* tab.** Those come with
+  the role and are listed read-only below the table.
+
+The **Quality** table on the same page is different: it is not tied to any tab. The
+[quality permissions](#quality-permissions-inbound-inspections) open the operator's **Inspections**
+view, and with **Quality disposition** a person decides on inspected lots there — with no admin tab at
+all. Removing tabs does not restrict them; untick them in the Quality table.
+
 ### Assigning Lines
 
 Operators see only the lines they are assigned to. Assign lines:
@@ -220,6 +239,33 @@ When creating work orders, selecting a product type automatically selects the as
 3. Save — the order is created with status **Pending**
 
 A supervisor must accept the order before operators can work on it.
+
+### Cancelling and reopening
+
+Cancelling or rejecting an order keeps what its unfinished batches have used and returns
+the rest to stock and to its lots. It works the same from the order page, the status in
+the edit form, the bulk actions, the API, the ERP and machine messages. Finished batches do not change.
+
+- **Recorded usage** (**Materials → Record consumption**) is kept as it is, including
+  scrap. Record it before you cancel the order: it cannot be changed afterwards.
+- **Without a record,** material counts as used for the pieces that its step has passed
+  on, scrapped or holds for rework, and for pieces reported on the order itself. Material issued at the start of a batch belongs to the first step
+  started, so once that step is finished, all of it counts as used.
+- **Lots:** each picked lot keeps what its warehouse was charged for it or, if nothing
+  was charged, its share of what was used. It stays traceable.
+
+No step of a cancelled or rejected order can be started, finished or skipped.
+
+Cancelling a single batch (through the API) follows the same rules, but for good: a
+cancelled batch cannot be reopened. What it used is included in the order's release
+document.
+
+Reopening the order takes the returned material again, from the same lots where they
+still have it. It is refused when there is not enough material and negative stock is
+blocked, when the released lots cannot cover it, or when the material has been deleted.
+
+Orders and batches cancelled before this version are not changed. Any material those
+orders still hold stays reserved.
 
 ### Importing data (Admin → Import)
 

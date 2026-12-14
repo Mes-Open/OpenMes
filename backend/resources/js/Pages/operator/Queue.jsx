@@ -273,7 +273,7 @@ function ActiveWoCard({ wo, lineStatuses, workflowMode, doneStatusIds, onReport,
     const handleSelectChange = (v) => {
         const selectedId = v ? parseInt(v) : null;
         if (workflowMode === 'board_status' && selectedId !== null && doneStatusIds.map(Number).includes(selectedId)) {
-            if (wo.uses_step_ledger) { router.visit(`/operator/work-order/${wo.id}`); return; }
+            if (wo.output_on_steps) { router.visit(`/operator/work-order/${wo.id}`); return; }
             onDoneQty({ woId: wo.id, woNo: wo.order_no, statusId: selectedId });
             // revert — user will see the modal (Dropdown reverts to current value below)
             return;
@@ -709,7 +709,7 @@ export default function Queue() {
         const ids = [null, ...lineStatuses.map((s) => parseInt(s.id))];
         const nextId = ids[(ids.indexOf(currentId) + 1) % ids.length];
         if (workflowMode === 'board_status' && nextId !== null && doneStatusIds.map(Number).includes(nextId)) {
-            if (wo.uses_step_ledger) { router.visit(`/operator/work-order/${wo.id}`); return; }
+            if (wo.output_on_steps) { router.visit(`/operator/work-order/${wo.id}`); return; }
             openDoneQty({ woId: wo.id, woNo: wo.order_no, statusId: nextId });
             return;
         }

@@ -41,6 +41,8 @@ class BatchStep extends Model
         'passed_qty',
         'scrap_qty',
         'rework_held_qty',
+        // Pieces finishing the step passed on that no machine pulse has counted yet.
+        'finish_credit_qty',
         'workstation_id',
         'workstation_type_id',
         'estimated_duration_minutes',
@@ -71,6 +73,7 @@ class BatchStep extends Model
         return [
             'step_number' => 'integer',
             'passed_qty' => 'decimal:2',
+            'finish_credit_qty' => 'decimal:2',
             'scrap_qty' => 'decimal:2',
             'rework_held_qty' => 'decimal:2',
             'estimated_duration_minutes' => 'integer',
