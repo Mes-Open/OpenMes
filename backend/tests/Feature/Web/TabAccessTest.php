@@ -177,7 +177,7 @@ class TabAccessTest extends TestCase
         $this->actingAs($this->operator)->get(route('operator.select-line'))
             ->assertInertia(fn (AssertableInertia $page) => $page
                 ->where('auth.user.accessibleTabLinks', [
-                    ['key' => 'orders', 'label' => 'Orders', 'url' => '/admin/work-orders'],
+                    ['key' => 'orders', 'label' => 'Orders', 'url' => '/admin/work-orders', 'prefixes' => ['/admin/work-orders', '/admin/work-order-change-requests']],
                 ]));
     }
 

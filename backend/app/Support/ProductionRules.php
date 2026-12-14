@@ -22,6 +22,8 @@ final class ProductionRules
 
     public const WORKSTATION_ROUTING_ENABLED = 'workstation_routing_enabled';
 
+    public const BATCH_DELETION_ENABLED = 'batch_deletion_enabled';
+
     /**
      * Do steps route to the workstation they are assigned to, even one on
      * another line? Off, every order is worked on its own line only.
@@ -29,6 +31,15 @@ final class ProductionRules
     public static function workstationRoutingEnabled(): bool
     {
         return self::flag(self::WORKSTATION_ROUTING_ENABLED, false);
+    }
+
+    /**
+     * May an operator delete a batch nobody has started (#478)? Off by default:
+     * a plant turns it on in Settings → System → Production.
+     */
+    public static function batchDeletionEnabled(): bool
+    {
+        return self::flag(self::BATCH_DELETION_ENABLED, false);
     }
 
     /** May the batches of a work order add up to more than its planned quantity? */

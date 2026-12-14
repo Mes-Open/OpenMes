@@ -1554,6 +1554,13 @@
             "Operator": "deny",
             "no-role": "deny"
         },
+        "DELETE operator/batch/{batch}": {
+            "guest": "login",
+            "Admin": "allow",
+            "Supervisor": "allow",
+            "Operator": "allow",
+            "no-role": "deny"
+        },
         "DELETE packaging/eans/{ean}": {
             "guest": "login",
             "Admin": "allow",
@@ -2725,6 +2732,13 @@
             "no-role": "deny"
         },
         "GET admin/schedule/list": {
+            "guest": "login",
+            "Admin": "allow",
+            "Supervisor": "deny",
+            "Operator": "deny",
+            "no-role": "deny"
+        },
+        "GET admin/schedule/producible": {
             "guest": "login",
             "Admin": "allow",
             "Supervisor": "deny",

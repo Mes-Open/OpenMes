@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Api\V1;
 
+use App\Exceptions\InsufficientStockException;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Api\V1\ListWorkOrdersRequest;
 use App\Http\Requests\WorkOrder\ResumeWorkOrderRequest;
@@ -9,6 +10,7 @@ use App\Models\WorkOrder;
 use App\Services\WorkOrder\WorkOrderService;
 use App\Services\WorkOrder\WorkOrderStopService;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Support\Facades\DB;
 
 class WorkOrderController extends Controller
 {
@@ -149,12 +151,12 @@ class WorkOrderController extends Controller
     public function cancel(WorkOrder $workOrder): JsonResponse
     {
         $this->authorize('update', $workOrder);
-        if (in_array($workOrder->status, WorkOrder::TERMINAL_STATUSES, true)) {
-            return response()->json([
-                'message' => 'Cannot cancel a work order that is already in a terminal state.',
-            ], 422);
+        $error = $this->changeStatus($workOrder, WorkOrder::STATUS_CANCELLED,
+            fn (WorkOrder $order) => ! in_array($order->status, WorkOrder::TERMINAL_STATUSES, true),
+            'Cannot cancel a work order that is already in a terminal state.');
+        if ($error) {
+            return response()->json(['message' => $error], 422);
         }
-        $workOrder->update(['status' => WorkOrder::STATUS_CANCELLED]);
 
         return response()->json([
             'message' => 'Work order cancelled',
@@ -209,17 +211,38 @@ class WorkOrderController extends Controller
     {
         $this->authorize('update', $workOrder);
 
-        if (! in_array($workOrder->status, $allowedFrom, true)) {
-            return response()->json(['message' => $errorMessage], 422);
+        $error = $this->changeStatus($workOrder, $target,
+            fn (WorkOrder $order) => in_array($order->status, $allowedFrom, true), $errorMessage);
+        if ($error) {
+            return response()->json(['message' => $error], 422);
         }
-
-        \Illuminate\Support\Facades\DB::transaction(function () use ($workOrder, $target) {
-            WorkOrder::whereKey($workOrder->id)->lockForUpdate()->firstOrFail()->update(['status' => $target]);
-        });
 
         return response()->json([
             'message' => "Work order status set to {$target}",
             'data' => $workOrder->fresh(['line', 'productType']),
         ]);
+    }
+
+    /**
+     * Change the status, checked on the locked order, and its material with it.
+     *
+     * @param  \Closure(WorkOrder): bool  $allowed
+     * @return string|null why it was refused
+     */
+    private function changeStatus(WorkOrder $workOrder, string $target, \Closure $allowed, string $refusal): ?string
+    {
+        try {
+            return DB::transaction(function () use ($workOrder, $target, $allowed, $refusal) {
+                $locked = WorkOrder::whereKey($workOrder->id)->lockForUpdate()->firstOrFail();
+                if (! $allowed($locked)) {
+                    return $refusal;
+                }
+                WorkOrderService::changeStatus($locked, $target);
+
+                return null;
+            });
+        } catch (\DomainException|InsufficientStockException $e) {
+            return $e->getMessage();
+        }
     }
 }

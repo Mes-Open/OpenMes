@@ -240,7 +240,7 @@ class ShapeRegistry
         'lines_all' => [
             'table' => 'lines',
             'tabs' => ['production', 'alerts'],
-            'columns' => ['id', 'code', 'name', 'description', 'is_active', 'area_id', 'division_id', 'warehouse_id', 'view_template_id', 'default_operator_view', 'planning_efficiency_pct', 'custom_fields', 'created_at', 'updated_at'],
+            'columns' => ['id', 'code', 'name', 'description', 'is_active', 'area_id', 'division_id', 'warehouse_id', 'view_template_id', 'default_operator_view', 'planning_efficiency_pct', 'max_parallel_orders', 'custom_fields', 'created_at', 'updated_at'],
         ],
         'maintenance_events' => [
             'table' => 'maintenance_events',

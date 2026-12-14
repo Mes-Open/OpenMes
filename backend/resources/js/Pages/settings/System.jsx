@@ -3,6 +3,7 @@ import { useEffect, useId, useRef, useState } from 'react';
 import { Head, Link, router, useForm, usePage } from '@inertiajs/react';
 import { Button, Checkbox, Dropdown, InlineAlert, Switch, Tabs } from '@openmes/ui';
 import AppLayout from '../../layouts/AppLayout';
+import { buildSummary } from '../../lib/buildInfo';
 import useConfirm from '../../components/useConfirm';
 import { useToast } from '@openmes/ui';
 import { __, formatNumber } from '../../lib/i18n';
@@ -271,7 +272,7 @@ function ProductionTargetsCard({ targets }) {
 export default function System() {
     const toast = useToast();
     const { settings, availableLocales, timezones = {}, currencies = [], appUrl, modules = [], backups,
-        demoDatasets = [], loadedDemoDataset = null, hooks = {}, productionTargets = null } = usePage().props;
+        demoDatasets = [], loadedDemoDataset = null, hooks = {}, productionTargets = null, appVersion, appBuild } = usePage().props;
 
     // Tabs an installed module adds (display.settings.system.tabs): one per
     // contribution, keyed `ext-<slot>` so it is linkable as ?tab=ext-<slot>.
@@ -357,6 +358,7 @@ export default function System() {
         // Opt-in: the server always sends the stored choice (false when never asked).
         telemetry_enabled: settings.telemetry_enabled ?? false,
         force_sequential_steps: settings.force_sequential_steps ?? true,
+        batch_deletion_enabled: settings.batch_deletion_enabled ?? false,
         workstation_routing_enabled: settings.workstation_routing_enabled ?? false,
         backflush_on_pallet_creation: settings.backflush_on_pallet_creation ?? false,
         pallet_stock_documents: settings.pallet_stock_documents ?? 'off',
@@ -606,6 +608,9 @@ export default function System() {
                 <div>
                     <h1 className="text-[26px] font-semibold tracking-[-0.02em] text-om-ink">{__('System Settings')}</h1>
                     <p className="text-om-muted text-[12.5px] mt-0.5">{__('Global application configuration')}</p>
+                    {appVersion && (
+                        <p className="mt-1 font-mono text-[11px] text-om-faint">{buildSummary(appVersion, appBuild)}</p>
+                    )}
                 </div>
             </div>
 
@@ -805,6 +810,13 @@ export default function System() {
                                         onChange={(v) => setData('force_sequential_steps', v)}
                                         label={__('Force sequential steps')}
                                         help={__('Require production steps to be completed in defined order.')}
+                                    />
+
+                                    <SwitchRow
+                                        checked={data.batch_deletion_enabled}
+                                        onChange={(v) => setData('batch_deletion_enabled', v)}
+                                        label={__('Allow deleting batches')}
+                                        help={__('Operators may delete a batch nobody has started yet. It stays visible as deleted in the order and in traceability.')}
                                     />
 
                                     <SwitchRow

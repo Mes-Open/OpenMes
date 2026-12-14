@@ -348,15 +348,15 @@ class RecipeVisibilityTest extends TestCase
 
         $this->actingAs($this->supervisor(false))->get("/admin/work-orders/{$this->workOrder->id}")->assertOk()
             ->assertInertia(fn (Assert $page) => $page
-                ->where('workOrder.allocations.0.lots.0.lot_number', 'LOT-PICK')
-                ->has('workOrder.allocations.0.lots.0.lot_id')
-                ->missing('workOrder.allocations.0.lots.0.picked_qty')
-                ->missing('workOrder.allocations.0.allocated_qty'));
+                ->where('allocations.0.lots.0.lot_number', 'LOT-PICK')
+                ->has('allocations.0.lots.0.lot_id')
+                ->missing('allocations.0.lots.0.picked_qty')
+                ->missing('allocations.0.allocated_qty'));
 
         $this->actingAs($this->supervisor(true))->get("/admin/work-orders/{$this->workOrder->id}")->assertOk()
             ->assertInertia(fn (Assert $page) => $page
-                ->where('workOrder.allocations.0.lots.0.lot_number', 'LOT-PICK')
-                ->where('workOrder.allocations.0.lots.0.picked_qty', fn ($qty) => (float) $qty === 26.0));
+                ->where('allocations.0.lots.0.lot_number', 'LOT-PICK')
+                ->where('allocations.0.lots.0.picked_qty', fn ($qty) => (float) $qty === 26.0));
     }
 
     public function test_a_need_as_small_as_a_ten_thousandth_is_still_filled(): void
