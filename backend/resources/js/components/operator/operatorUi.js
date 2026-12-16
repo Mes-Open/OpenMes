@@ -20,8 +20,15 @@ const STATUS = {
     BLOCKED: { label: 'Blocked', text: 'text-om-blocked', dot: 'bg-om-blocked', pill: 'bg-om-blocked-bg text-om-blocked' },
     DONE: { label: 'Done', text: 'text-om-muted', dot: 'bg-om-done', pill: 'bg-om-chip text-om-muted' },
     CANCELLED: { label: 'Cancelled', text: 'text-om-faint', dot: 'bg-om-faintest', pill: 'bg-om-chip text-om-faint' },
+    // A batch deleted from the order screen (#478): cancelled, shown as deleted.
+    REMOVED: { label: 'Deleted batch', text: 'text-om-faint', dot: 'bg-om-faintest', pill: 'bg-om-blocked-bg text-om-blocked' },
     REJECTED: { label: 'Rejected', text: 'text-om-rejected', dot: 'bg-om-rejected', pill: 'bg-om-rejected-bg text-om-rejected' },
 };
+
+/** A batch's status for display: a deleted one (#478) reads "Deleted", not "Cancelled". */
+export function batchStatusKey(batch) {
+    return batch?.removed_at ? 'REMOVED' : batch?.status;
+}
 
 export function statusMeta(status) {
     const m = STATUS[status] ?? STATUS.PENDING;

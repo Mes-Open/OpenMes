@@ -107,13 +107,16 @@ class WorkOrderManagementController extends Controller
 
     public function show(WorkOrder $workOrder, CustomFieldService $customFields)
     {
-        $workOrder->load(['customer', 'line', 'productType', 'batches.steps.completedBy', 'issues.issueType', 'issues.reportedBy']);
+        $workOrder->load(['customer', 'line', 'productType', 'batches.steps.completedBy', 'batches.removedBy:id,name', 'issues.issueType', 'issues.reportedBy']);
 
         $batches = $workOrder->batches->map(function ($batch) {
             return [
                 'id' => $batch->id,
                 'batch_number' => $batch->batch_number,
                 'status' => $batch->status,
+                // Deleted from the operator screen (#478): shown as deleted.
+                'removed_at' => $batch->removed_at?->toISOString(),
+                'removed_by' => $batch->removedBy?->name,
                 'produced_qty' => $batch->produced_qty,
                 'target_qty' => $batch->target_qty,
                 'started_at' => $batch->started_at?->toISOString(),
@@ -249,7 +252,7 @@ class WorkOrderManagementController extends Controller
                     'price_currency' => $workOrder->effectivePriceCurrency(),
                 ],
                 'custom_fields' => $workOrder->custom_fields,
-                'process_snapshot' => $workOrder->process_snapshot,
+                'process_snapshot' => \App\Support\RecipeVisibility::snapshotForViewer($workOrder->process_snapshot),
                 'estimated_standard_production_minutes' => $workOrder->estimatedStandardProductionMinutes(),
                 'created_at' => $workOrder->created_at->toISOString(),
                 'completed_at' => $workOrder->completed_at?->toISOString(),
@@ -260,7 +263,8 @@ class WorkOrderManagementController extends Controller
                 'activity' => $this->activityFeed($workOrder),
             ],
             // Top level, next to stops and changeRequests: the panel reads it from there.
-            'allocations' => $allocations,
+            // Without quantities for a role kept from the recipe (#488).
+            'allocations' => \App\Support\RecipeVisibility::allocationRows($allocations->all()),
             'canReclassify' => $canReclassify,
             'materials' => $canReclassify
                 ? Material::where('is_active', true)->orderBy('code')->get(['id', 'code', 'name'])

@@ -224,7 +224,7 @@ function StickyLineCell({ line, load, lc }) {
 }
 
 function WeekLineRow({ line, ctx, days, shiftsPerDay, today, gridMinW, preview, setPreview }) {
-    const { items, lanes, N } = weeklyPlacements(ctx.data.workOrders.filter((o) => onLine(o, line.id)), days, shiftsPerDay, line.id, ctx.data.shifts);
+    const { items, lanes, N } = weeklyPlacements(ctx.data.workOrders.filter((o) => onLine(o, line.id)), days, shiftsPerDay, line.id, ctx.data.shifts, line.max_parallel_orders ?? 1);
     const load = lineLoad(ctx.data.workOrders, line.id, days, shiftsPerDay);
     const lc = loadColor(load);
     const maint = (ctx.data.maintenance || []).filter((m) => m.line_id === line.id && days.some((d) => d.date === m.scheduled_at_date));

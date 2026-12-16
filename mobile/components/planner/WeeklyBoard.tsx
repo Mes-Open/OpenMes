@@ -83,7 +83,7 @@ export function WeeklyBoard({
     () =>
       lines.map((line) => {
         const orders = workOrders.filter((wo) => onLine(wo, line.id));
-        const placed = weeklyPlacements(orders, days, shiftsPerDay, line.id);
+        const placed = weeklyPlacements(orders, days, shiftsPerDay, line.id, [], line.max_parallel_orders ?? 1);
         const maint = maintenanceEvents.filter(
           (m) => m.line_id === line.id && m.scheduled_at_date != null && m.scheduled_at_date in dayIndex,
         );

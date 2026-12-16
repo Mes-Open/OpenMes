@@ -95,13 +95,16 @@ class WorkOrderController extends Controller
 
     public function show(WorkOrder $workOrder)
     {
-        $workOrder->load(['line', 'productType', 'batches.workstation.line', 'batches.steps.workstation.line', 'issues.issueType', 'issues.reportedBy']);
+        $workOrder->load(['line', 'productType', 'batches.workstation.line', 'batches.steps.workstation.line', 'batches.removedBy:id,name', 'issues.issueType', 'issues.reportedBy']);
 
         $batches = $workOrder->batches->map(function ($batch) {
             return [
                 'id' => $batch->id,
                 'batch_number' => $batch->batch_number,
                 'status' => $batch->status,
+                // Deleted from the operator screen (#478): shown as deleted.
+                'removed_at' => $batch->removed_at?->toISOString(),
+                'removed_by' => $batch->removedBy?->name,
                 'produced_qty' => $batch->produced_qty,
                 'target_qty' => $batch->target_qty,
                 'started_at' => $batch->started_at?->toISOString(),
@@ -141,7 +144,7 @@ class WorkOrderController extends Controller
                 'priority' => $workOrder->priority,
                 'due_date' => $workOrder->due_date?->toDateString(),
                 'description' => $workOrder->description,
-                'process_snapshot' => $workOrder->process_snapshot,
+                'process_snapshot' => \App\Support\RecipeVisibility::snapshotForViewer($workOrder->process_snapshot),
                 'created_at' => $workOrder->created_at->toISOString(),
                 'line_name' => $workOrder->line?->name,
                 'product_type_name' => $workOrder->productType?->name,

@@ -21,6 +21,16 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
   The line filter narrows the whole card, and it can be switched off under *Dashboard
   Setup*. The work order report now calls produced ÷ planned **Plan attainment** instead
   of "Yield", so the two numbers are no longer confused (#343).
+- **The recipe can be hidden from a role.** A new permission in *Settings → Access → Recipe*,
+  *See recipe quantities*, held by every existing role after the upgrade. Taken from a role, its users
+  no longer get the quantities and proportions of materials: on the operator's order screen (bill of
+  materials, need / have / missing, "can build"), in the order queue, on the supervisor's and admin's
+  order pages, in the "how much can we make" hint, in the lot pick before a step and on the packing
+  station, and the BOM, material and allocation-preview API endpoints refuse or leave them out (the
+  material's stock history keeps receipts and adjustments, not what production took). They
+  are removed on the server, so they are not in the page data either, and stock messages name the
+  material without the quantity. The order still says which material, at which step and from which
+  lot; lots are chosen without quantities and the server fills them, in the order chosen (#344).
 - **The exact build next to the version.** A Docker image now records the commit it was built from
   and when, and the version badge shows the short commit (`v0.29.3 · 8f90f82`); *Settings → System*
   and the badge's tooltip give the full commit and the build date, and the ERP key check
@@ -28,12 +38,36 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
   directory (from a downloaded archive), the image has only the date; a successful in-app update
   removes the image's record, since the code running is then the release's. Only signed-in users
   see it (#248).
+- **A process template shows when its product is a semi-finished part.** The header has a
+  light blue tint and a *semi-finished* label. It also says which material it makes and
+  which products it goes into. A product is one when it is part of another active product
+  (as itself, or as a material it makes), or when it makes a material of the
+  *Semi-Finished Product* type. A product for sale that only makes a material to trace its
+  lots is not one.
 
 - **How much can we make?** When creating an order, the form now shows under *Planned Qty*
   how much of the product there is material for, after the planned orders have taken
   theirs, and which component runs out first. It uses the BOMs chosen in the form, and turns
   amber when the order asks for more. It never blocks saving. Products counted in pieces
   get a whole number.
+- **What we can make.** A new page under *Schedule* shows this for every active product:
+  how much available stock allows, how much is left for it after the planned orders, and
+  which component runs out first. The figures are the same as in the order form. Each
+  product is counted on its own: products can share materials, so the quantities don't add
+  up. A part kept as a material counts only as far as it is in stock. A part added to the
+  BOM as a product is checked only when a material has the same code. Otherwise its row
+  names it. Products without a figure say why, here and under *Planned Qty* in the order
+  form. The page needs the *Schedule* tab.
+- **A line can run several work orders at once in the planner.** The line form has a new
+  *Parallel work orders* field (`lines.max_parallel_orders`, default 1); on edit it shows
+  how many workstations the line has. The planner marks an overlap, and asks before saving
+  one (HTTP 409), only when more orders than this share a moment on the line. Orders that
+  touch end to start never count as running together. The default of 1 keeps the old rule
+  on every existing line. The conflict dialog now shows the server's reason. The field is
+  also in the line API (`POST`/`PATCH /api/v1/lines`) and on the planner board's lines.
+  The limit covers placing orders on the planner board; the finite scheduler
+  (auto-schedule, simulation) does not read it yet.
+  The line edit page now also loads the stored planning efficiency instead of showing 100.
 
 - **Change history on a process template.** *Change history* on the template page
   lists every change to the template, newest first. Each entry is a plain sentence
@@ -480,6 +514,16 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Fixed
 
+- **A batch created by mistake can be deleted.** A new switch in *Settings → System → Production*,
+  *Allow deleting batches* (off by default), gives a batch nobody has worked on yet a *Delete* button
+  with a confirmation on the operator's order screen. Nobody has worked on it means no step started,
+  finished or skipped, nothing produced, and nothing recorded against it (material, confirmations,
+  quality checks, serial units, issues, …); the order must not be closed or on hold, and no change
+  request may take effect from it. The batch is not hidden: it is cancelled and shown as *Deleted*,
+  with who deleted it and when, on the operator's, supervisor's and admin's order pages and in
+  traceability. Its number is not reused; its LOT is freed, so the batch can be made again with the
+  same LOT. No more work can be recorded on a cancelled batch (#478).
+
 - **A copy of a module no longer shows up as a second install.** Any directory under `modules/`
   with a `module.json` was listed, so an updater's rollback copy appeared in *Admin → Modules*
   as a second, enabled module with its own *Uninstall*. Only a directory named after its module
@@ -520,6 +564,10 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
   time out from the step's start and completion timestamps ("5 s", "3 min 12 s",
   "1 h 5 min") and still compares it with the estimate, which reads in the same units.
   The supervisor's work order page shows step times the same way.
+- **A packing material used in tiny amounts is no longer dropped.** A BOM line counted per
+  carton or per pallet was frozen into an order rounded to six decimals, so a gram of tape
+  per carton of 10 000 became nothing: the order took none of it, and it never limited how
+  much could be made. It is now kept exactly.
 
 - **A connectivity container could switch the web app into debug mode.** The backend and
   the optional `mqtt-listener`, `modbus-poller` and `queue-worker` containers share

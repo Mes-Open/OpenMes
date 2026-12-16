@@ -709,6 +709,7 @@ export default function AutoSchedule() {
                     <div className="flex flex-wrap items-center gap-2">
                         <Link href="/admin/schedule" className={NAV_LINK}><Icon name="calendar-range" size={14} />{__('Planner')}</Link>
                         <Link href="/admin/schedule/capacity" className={NAV_LINK}><Icon name="chart-no-axes-combined" size={14} />{__('Capacity')}</Link>
+                        <Link href="/admin/schedule/producible" className={NAV_LINK}><Icon name="calculator" size={14} />{__('What we can make')}</Link>
                         <Link href="/admin/schedule/changeover-rules" className={NAV_LINK}><Icon name="repeat" size={14} />{__('Changeover Rules')}</Link>
                     </div>
                 </div>

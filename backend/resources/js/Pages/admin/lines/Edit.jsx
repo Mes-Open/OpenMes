@@ -13,7 +13,7 @@ export default function LineEdit() {
             <ResourceForm
                 action={`/admin/lines/${line.id}`}
                 method="put"
-                fields={lineFields(warehouses, hooks)}
+                fields={lineFields(warehouses, hooks, line.workstations_count ?? null)}
                 initial={lineInitial(line, hooks)}
                 submitLabel="Save Changes"
                 cancelHref="/admin/lines"

@@ -54,6 +54,7 @@ class BatchService
         return DB::transaction(function () use ($step, $user, $picksByMaterial) {
             $step = $this->lockProductionStep($step);
             $this->guardCalledOff($step);
+            $this->guardCancelledBatch($step);
             $step->batch->workOrder->assertProductionAvailable();
             if (ProductionFlow::isTransfer() && ($blocker = $step->productionBlocker())) {
                 throw new \DomainException($blocker);
@@ -135,10 +136,12 @@ class BatchService
         if ($short === []) {
             return;
         }
-        $items = collect($short)->map(fn ($line) => trim(($line['material_code'] ?? $line['material_name'] ?? '?').' ('.__('missing :qty :unit', [
+        // How much is missing restates the recipe: only the materials for a user kept from it (#344).
+        $withQty = \App\Support\RecipeVisibility::canSee();
+        $items = collect($short)->map(fn ($line) => trim(($line['material_code'] ?? $line['material_name'] ?? '?').($withQty ? ' ('.__('missing :qty :unit', [
             'qty' => rtrim(rtrim(number_format((float) $line['missing_qty'], 3, '.', ''), '0'), '.'),
             'unit' => $line['unit_of_measure'] ?? '',
-        ]).')'))->implode(', ');
+        ]).')' : '')))->implode(', ');
 
         throw new \DomainException(__('Production hold: stock does not cover order :order. Missing: :items.', ['order' => $workOrder->order_no, 'items' => $items]));
     }
@@ -505,6 +508,7 @@ class BatchService
         return DB::transaction(function () use ($step, $user, $reason) {
             $step = $this->lockProductionStep($step);
             $this->guardCalledOff($step);
+            $this->guardCancelledBatch($step);
             $step->batch->workOrder->assertProductionAvailable();
             if (ProductionFlow::isTransfer() && ($blocker = $step->productionBlocker())) {
                 throw new \DomainException($blocker);
@@ -564,6 +568,7 @@ class BatchService
         return DB::transaction(function () use ($step, $user) {
             $step = $this->lockProductionStep($step, withVariants: true);
             $this->guardCalledOff($step);
+            $this->guardCancelledBatch($step);
             $step->batch->workOrder->assertProductionAvailable();
             if (ProductionFlow::isTransfer() && ($blocker = $step->productionBlocker())) {
                 throw new \DomainException($blocker);
@@ -788,6 +793,22 @@ class BatchService
 
         $workOrder = $batch->workOrder;
         $workOrder->update(['produced_qty' => $workOrder->producedByLiveBatches()]);
+    }
+
+    /**
+     * A cancelled batch — deleted from the order screen too (#478) — takes no
+     * more work. guardCalledOff() reads the batch as loaded; this reads it again
+     * with a lock, after the order lock lockProductionStep() takes: a deletion
+     * that committed while this waited is seen, and none can commit during the
+     * check (a snapshot read could still say PENDING).
+     */
+    private function guardCancelledBatch(BatchStep $step): void
+    {
+        $batch = Batch::whereKey($step->batch_id)->lockForUpdate()->firstOrFail(['id', 'batch_number', 'status']);
+
+        if ($batch->status === Batch::STATUS_CANCELLED) {
+            throw new \DomainException(__('Batch #:number is cancelled; no more work can be recorded on it.', ['number' => $batch->batch_number]));
+        }
     }
 
     /** Serialize transfer transitions across batches before reading the order rollup. */

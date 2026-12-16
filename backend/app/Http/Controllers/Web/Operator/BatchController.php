@@ -60,7 +60,7 @@ class BatchController extends Controller
         }
 
         return response()->json([
-            'materials' => $this->allocationService->pickPreviewForStep($batchStep),
+            'materials' => \App\Support\RecipeVisibility::pickPreview($this->allocationService->pickPreviewForStep($batchStep)),
         ]);
     }
 
@@ -108,7 +108,7 @@ class BatchController extends Controller
      * allocation service: [material_id => [['material_lot_id'=>, 'picked_qty'=>], ...]].
      *
      * @param  array<int, array{material_id: int, lots: array<int, array{material_lot_id: int, picked_qty: float}>}>  $picks
-     * @return array<int, array<int, array{material_lot_id: int, picked_qty: float}>>
+     * @return array<int, array<int, array{material_lot_id: int, picked_qty: float|null}>>
      */
     private function reshapePicks(array $picks): array
     {
@@ -121,7 +121,8 @@ class BatchController extends Controller
             foreach ($row['lots'] ?? [] as $lot) {
                 $out[$materialId][] = [
                     'material_lot_id' => (int) $lot['material_lot_id'],
-                    'picked_qty' => (float) $lot['picked_qty'],
+                    // Null when the lot was chosen without a quantity (#344): filled server-side.
+                    'picked_qty' => isset($lot['picked_qty']) && $lot['picked_qty'] !== '' ? (float) $lot['picked_qty'] : null,
                 ];
             }
         }
@@ -582,6 +583,28 @@ class BatchController extends Controller
                 return back()->with('error', __('Failed to create batch: :error', ['error' => $e->getMessage()]))->withInput();
             }
         });
+    }
+
+    /**
+     * Delete a batch nobody has started (#478): the way back from creating one
+     * by mistake. Same people and line as creating it.
+     */
+    public function destroy(Request $request, Batch $batch)
+    {
+        $workOrder = $batch->workOrder;
+
+        if (! $workOrder || ! app(OperatorWorkstationSelection::class)->servesWorkOrder($request, $workOrder)) {
+            return back()->with('error', __('This work order does not belong to the selected line.'));
+        }
+
+        try {
+            $this->workOrderService->deleteUntouchedBatch($batch, $request->user());
+        } catch (\DomainException $e) {
+            return back()->with('error', $e->getMessage());
+        }
+
+        return redirect()->route('operator.work-order.detail', $workOrder)
+            ->with('success', __('Batch #:number deleted.', ['number' => $batch->batch_number]));
     }
 
     public function confirmParameters(Request $request, Batch $batch)
