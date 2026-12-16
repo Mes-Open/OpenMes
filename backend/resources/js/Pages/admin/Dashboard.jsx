@@ -14,6 +14,7 @@ import OverviewGrid from '../../components/dashboard/overview/OverviewGrid';
 import useOverviewRefresh from '../../components/dashboard/overview/useOverviewRefresh';
 import { TIER_BADGE_STYLES, tierLabel } from './customers/fields';
 import { boolColumn } from '../../lib/syncedRow';
+import ProductionFlow from '../../components/dashboard/ProductionFlow';
 
 const WO_TERMINAL = ['DONE', 'CANCELLED', 'REJECTED'];
 
@@ -45,6 +46,7 @@ function DashboardBody({
     scrapStats,
     nonConformanceStats,
     topCustomers,
+    productionFlow,
     moduleWidgets = {},
     overview,
 }) {
@@ -142,6 +144,12 @@ function DashboardBody({
                     {showWidget('oee_overview') && oeeRecords.length > 0 && (
                         <Section order={order.oee_overview}>
                             <OeeOverview records={oeeRecords} lines={lines} />
+                        </Section>
+                    )}
+
+                    {showWidget('production_flow') && productionFlow && (
+                        <Section order={order.production_flow}>
+                            <ProductionFlow flow={productionFlow} lineId={selectedLineId} lines={lines} />
                         </Section>
                     )}
 
@@ -773,6 +781,7 @@ function buildOrder(widgetOrder) {
     const defaults = [
         'kpi_cards',
         'oee_overview',
+        'production_flow',
         'inbound_qc_overview',
         'materials_overview',
         'scrap_overview',

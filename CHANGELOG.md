@@ -9,6 +9,18 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Added
 
+- **Production flow on the dashboard.** A new card under *Last 30 days* shows four
+  numbers as one set:
+  - work in progress now: orders underway and batches by the step they are at or wait for;
+  - quality yield, (produced − scrap) ÷ produced, per line and per product. It is the
+    Scrap Reports maths, so yield and the scrap rate add up to 100 %;
+  - output per shift with a 30-day trend and pcs/h. A night shift counts for the day it
+    started, and the running shift matches *Output per hour*;
+  - lost downtime, with the main reasons.
+
+  The line filter narrows the whole card, and it can be switched off under *Dashboard
+  Setup*. The work order report now calls produced ÷ planned **Plan attainment** instead
+  of "Yield", so the two numbers are no longer confused (#343).
 - **The recipe can be hidden from a role.** A new permission in *Settings → Access → Recipe*,
   *See recipe quantities*, held by every existing role after the upgrade. Taken from a role, its users
   no longer get the quantities and proportions of materials: on the operator's order screen (bill of

@@ -10,6 +10,7 @@ use App\Models\Material;
 use App\Models\MaterialLot;
 use App\Models\OeeRecord;
 use App\Services\Dashboard\PlantOverviewService;
+use App\Services\Dashboard\ProductionFlowService;
 use App\Services\Production\OeeCalculationService;
 use App\Services\Scrap\ScrapReportService;
 use Illuminate\Http\Request;
@@ -68,6 +69,9 @@ class DashboardController extends Controller
             'scrapStats' => fn () => $this->scrapStats($enabledWidgets),
             'nonConformanceStats' => fn () => $this->nonConformanceStats($enabledWidgets),
             'topCustomers' => fn () => $this->topCustomers($enabledWidgets),
+            'productionFlow' => fn () => in_array('production_flow', $enabledWidgets, true)
+                ? app(ProductionFlowService::class)->summary()
+                : null,
             // Cards registered by enabled modules via WidgetRegistry, keyed by
             // zone (kpi | main | sidebar). Empty when no module registers any.
             'moduleWidgets' => fn () => app(\App\Services\WidgetRegistry::class)->all(),

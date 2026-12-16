@@ -2,15 +2,23 @@ import { useEffect, useState } from 'react';
 import { router } from '@inertiajs/react';
 
 /**
+ * The live props a background refresh asks for: the plant overview, and the
+ * production flow card, whose work in progress and running shift move with it.
+ */
+export const OVERVIEW_PROPS = ['overview', 'productionFlow'];
+
+/**
  * Whether an Inertia visit is this hook's own background reload: `reload()`
- * marks its visits `async`, and ours asks for the `overview` prop alone. The
+ * marks its visits `async`, and ours asks for exactly OVERVIEW_PROPS. The
  * `start` / `finish` events carry the visit's params as `detail.visit`.
  */
 export const isOverviewReload = (visit) =>
-    !!visit?.async && Array.isArray(visit.only) && visit.only.length === 1 && visit.only[0] === 'overview';
+    !!visit?.async && Array.isArray(visit.only)
+        && visit.only.length === OVERVIEW_PROPS.length
+        && OVERVIEW_PROPS.every((prop) => visit.only.includes(prop));
 
 /**
- * Keeps the dashboard's `overview` prop fresh: a partial reload every
+ * Keeps the dashboard's live props (OVERVIEW_PROPS) fresh: a partial reload every
  * `intervalMs`, only while the browser tab is visible, plus one straight away
  * when the tab comes back after being hidden for longer than that.
  *
@@ -36,7 +44,7 @@ export default function useOverviewRefresh(intervalMs = 60_000) {
             inFlight = true;
             lastAttempt = Date.now();
             router.reload({
-                only: ['overview'],
+                only: OVERVIEW_PROPS,
                 onSuccess: () => setLiveOk(true),
                 onHttpException: fail,
                 onNetworkError: fail,

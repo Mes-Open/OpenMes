@@ -35,6 +35,7 @@ This guide covers installation, configuration, and administration of OpenMES.
   - [Installing a Module from ZIP](#installing-a-module-from-zip)
 - [API Tokens](#api-tokens)
 - [Shifts](#shifts)
+- [Dashboard: Production Flow](#dashboard-production-flow)
 - [Audit Logs](#audit-logs)
 - [Maintenance](#maintenance)
 - [Updates](#updates)
@@ -649,6 +650,21 @@ Shifts define working hours for automatic shift-based reporting and module featu
 1. Go to **Admin → Schedule → Shifts**
 2. Create shifts with start time, end time, and name (e.g. "Day Shift", "Night Shift")
 3. Shifts are used by modules (e.g. Packaging) and reports
+
+---
+
+## Dashboard: Production Flow
+
+The **Production Flow** card on the dashboard (under *Last 30 days*) reads four numbers as one set. It counts active lines, the ones the line filter above the card lists, and that filter narrows all four. The card refreshes every minute with the plant overview. Switch it on or off in **Settings → Dashboard Setup**.
+
+| Number | What it counts | Agrees with |
+|---|---|---|
+| **Work in progress** (now) | Orders underway, and batches in progress, each at its stage: the step being worked on, or the step it waits for. *No open step* means every step is done but the batch has not been closed. | The order and operator screens |
+| **Quality yield** | (produced − scrap) ÷ produced: logged scrap over the output of batches completed in the window. Scrap is dated when it was logged and output when the batch closed, so in a window scrap can exceed output; yield then goes below zero and the card says so. | Scrap Reports and the *Scrap rate* tile: yield and scrap rate add up to 100 % |
+| **Output per shift** | Output per plant shift, from the order output record. A night shift belongs to the day it started. Shifts that overlap (a line's own shift over a plant-wide one) each get their whole bar, so output in the overlap counts in both. The average and pcs/h count finished shifts only. Output logged while no shift was scheduled is listed apart. | *Output per hour* for the running shift |
+| **Downtime** | Lost line time: stops clipped to the window, overlapping stops of one line counted once, planned stops left out. The total including planned stops is shown under it. | The *Downtime* section of the plant overview |
+
+Quality yield is not **plan attainment** (produced ÷ planned, shown on the work order report) and not **mass yield** (kg of product per kg of raw material).
 
 ---
 
