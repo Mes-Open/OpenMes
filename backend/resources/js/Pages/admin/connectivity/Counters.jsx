@@ -51,15 +51,22 @@ function Badge({ tone = 'neutral', children }) {
 }
 
 function Configuration({ counter, workstations, steps }) {
-    const form = useForm({ mode: counter.mode, kind: counter.kind, workstation_id: counter.workstation_id ?? '', batch_step_id: counter.batch_step_id ?? '', note: '' });
+    const form = useForm({ mode: counter.mode, kind: counter.kind, workstation_id: counter.workstation_id ?? '', follows_active_step: !!counter.follows_active_step, batch_step_id: counter.batch_step_id ?? '', note: '' });
     const options = steps.filter(s => s.workstation_id === Number(form.data.workstation_id));
     return <form aria-label={__('Counter configuration')} className="space-y-4" onSubmit={e => { e.preventDefault(); form.put(`${base}/${counter.id}`, { preserveScroll: true }); }}>
         <div className="grid md:grid-cols-2 gap-4">
             <Field label="Counter mode"><Dropdown className="w-full" value={form.data.mode} onChange={value => form.setData('mode', value)} options={Object.entries(MODES).map(([value, label]) => ({ value, label: __(label) }))} /></Field>
             <Field label="Count quality"><Dropdown className="w-full" value={form.data.kind} onChange={value => form.setData('kind', value)} options={Object.entries(KINDS).map(([value, label]) => ({ value, label: __(label) }))} /></Field>
             <Field label="Workstation"><Dropdown className="w-full" value={String(form.data.workstation_id)} onChange={value => form.setData({ ...form.data, workstation_id: value, batch_step_id: '' })} placeholder={__('Select workstation')} options={workstations.map(w => ({ value: String(w.id), label: w.name }))} /></Field>
-            <Field label="Assigned batch step"><Dropdown className="w-full" value={String(form.data.batch_step_id)} onChange={value => form.setData('batch_step_id', value)} options={[{ value: '', label: __('Unassigned') }, ...options.map(s => ({ value: String(s.id), label: s.label }))]} /></Field>
+            {!form.data.follows_active_step && <Field label="Assigned batch step"><Dropdown className="w-full" value={String(form.data.batch_step_id)} onChange={value => form.setData('batch_step_id', value)} options={[{ value: '', label: __('Unassigned') }, ...options.map(s => ({ value: String(s.id), label: s.label }))]} /></Field>}
         </div>
+        <label className="flex items-start gap-2 text-sm text-om-ink">
+            <input type="checkbox" className="mt-0.5" checked={form.data.follows_active_step} onChange={e => form.setData({ ...form.data, follows_active_step: e.target.checked, batch_step_id: '' })} />
+            <span>
+                {__('Follow the step in progress on this workstation')}
+                <span className="block text-xs text-om-muted">{__('Each reading counts on the step running on the workstation when it was taken, so the counter does not need reassigning for every order. Readings taken while no step, or more than one, is running wait for review.')}</span>
+            </span>
+        </label>
         <p className="text-xs text-om-muted">{__('After a configuration change, the next cumulative reading establishes the baseline. Earlier readings are never replayed automatically.')}</p>
         <Field label="Reason"><input className={input} required maxLength={1000} value={form.data.note} onChange={e => form.setData('note', e.target.value)} /></Field>
         <Errors errors={form.errors} />
@@ -185,7 +192,14 @@ export default function Counters() {
     const counter = counters.find(c => c.id === selectedId);
     const register = useForm({ source_type: 'tag', source_id: '' });
     const [review, setReview] = useState(null);
-    const assigned = steps.find(s => s.id === counter?.batch_step_id);
+    // A counter that follows the step in progress has no pinned step: show the one
+    // running on its workstation now, when there is exactly one (as the server decides).
+    const running = counter?.follows_active_step
+        ? steps.filter(s => s.workstation_id === counter.workstation_id && s.status === 'IN_PROGRESS')
+        : [];
+    const assigned = counter?.follows_active_step
+        ? (running.length === 1 ? running[0] : null)
+        : steps.find(s => s.id === counter?.batch_step_id);
 
     return <><Head title={__('Machine counters')} /><div className="p-6 space-y-6">
         <div className="flex flex-wrap items-start justify-between gap-3">
@@ -245,7 +259,7 @@ export default function Counters() {
                             <StatCard value={counter.pending_review_count ?? 0} label={__('Awaiting review')} />
                         </div>
                         <p className="text-sm text-om-muted">
-                            {__('Assigned batch step')}: <span className="text-om-ink">{assigned?.label ?? (counter.batch_step_id ? `#${counter.batch_step_id}` : __('Unassigned'))}</span>
+                            {__('Assigned batch step')}: <span className="text-om-ink">{counter.follows_active_step ? (assigned ? `${__('Follows the step in progress')}: ${assigned.label}` : __('Follows the step in progress')) : (assigned?.label ?? (counter.batch_step_id ? `#${counter.batch_step_id}` : __('Unassigned')))}</span>
                         </p>
                         {counter.reset_required && <p role="alert" className="rounded-md bg-om-blocked-bg text-om-blocked text-sm font-semibold px-3 py-2">{__('Reset review required')}</p>}
                         <p className="text-xs text-om-muted">{__(counter.configured_at ? 'Explicit counting is enabled for this channel.' : 'Legacy counting is active. Opening this page does not change machine behaviour. Enable explicit counting when this channel is ready.')}</p>
