@@ -60,8 +60,8 @@ class Material extends Model
             'is_active' => 'boolean',
             'is_manufactured' => 'boolean',
             'default_scrap_percentage' => 'decimal:2',
-            'stock_quantity' => 'decimal:3',
-            'reserved_quantity' => 'decimal:3',
+            'stock_quantity' => 'decimal:4',
+            'reserved_quantity' => 'decimal:4',
             'min_stock_level' => 'decimal:3',
             'unit_price' => 'decimal:4',
             'last_stock_sync_at' => 'datetime',
@@ -82,7 +82,7 @@ class Material extends Model
     /** Everything the plant holds: what is available plus what running batches have taken. */
     public function getOnHandQuantityAttribute(): float
     {
-        return round((float) $this->stock_quantity + (float) $this->reserved_quantity, 3);
+        return round((float) $this->stock_quantity + (float) $this->reserved_quantity, 4);
     }
 
     /**
@@ -95,7 +95,7 @@ class Material extends Model
      */
     public function stockFromImport(float $quantity): float
     {
-        return round($quantity - app(OpenOrderUsage::class)->taken($this->id), 3);
+        return round($quantity - app(OpenOrderUsage::class)->taken($this->id), 4);
     }
 
     public function materialType(): BelongsTo
@@ -208,6 +208,16 @@ class Material extends Model
     public function scopeManufactured(Builder $query): Builder
     {
         return $query->where('is_manufactured', true);
+    }
+
+    /**
+     * What a product's processes produce. Not only semi-finished parts have
+     * one: it can also be there to trace the lots of a finished product.
+     */
+    public function scopeProducedByProduct(Builder $query, int $productTypeId): Builder
+    {
+        return $query->manufactured()
+            ->whereHas('producingTemplate', fn ($template) => $template->where('product_type_id', $productTypeId));
     }
 
     /** Purchased components and raw materials. */

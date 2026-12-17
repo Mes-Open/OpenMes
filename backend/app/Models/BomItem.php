@@ -41,6 +41,20 @@ class BomItem extends Model
         'notes',
     ];
 
+    /**
+     * Serialised without its quantities for a user who may not read the recipe
+     * (#344) — every API or page that sends BOM lines goes through here. Code
+     * reading the attributes keeps them.
+     */
+    public function toArray(): array
+    {
+        $array = parent::toArray();
+
+        return \App\Support\RecipeVisibility::canSee()
+            ? $array
+            : array_diff_key($array, array_flip(\App\Support\RecipeVisibility::BOM_QUANTITY_KEYS));
+    }
+
     protected function casts(): array
     {
         return [
@@ -110,7 +124,8 @@ class BomItem extends Model
     /** The line's quantity expressed per finished unit - what planning, allocation and backflush work with. */
     public function perUnitQuantity(): float
     {
-        return round((float) $this->quantity_per_unit / $this->basisDivisor(), 6);
+        // Not rounded: a gram per carton of 10 000 is less than a millionth.
+        return (float) $this->quantity_per_unit / $this->basisDivisor();
     }
 
     /**

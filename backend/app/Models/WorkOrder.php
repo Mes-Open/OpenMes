@@ -165,6 +165,9 @@ class WorkOrder extends Model
     /** Terminal statuses - no further transitions */
     const TERMINAL_STATUSES = [self::STATUS_DONE, self::STATUS_REJECTED, self::STATUS_CANCELLED];
 
+    /** Closed without being finished. Nothing more is made until the order is reopened. */
+    const CALLED_OFF_STATUSES = [self::STATUS_REJECTED, self::STATUS_CANCELLED];
+
     /**
      * Statuses a blocking issue may move to BLOCKED. A PAUSED or CHANGE_HOLD
      * order is already stopped and resumes through WorkOrderStopService, which
@@ -227,6 +230,23 @@ class WorkOrder extends Model
         'completed_at',
         'tenant_id',
     ];
+
+    /**
+     * What leaves for the browser or an API client. A user who may not read the
+     * recipe (#344) gets the process snapshot without its BOM quantities. Only the
+     * serialised copy changes: code reading $this->process_snapshot keeps the
+     * full recipe, so allocation and consumption work as before.
+     */
+    public function toArray(): array
+    {
+        $array = parent::toArray();
+
+        if (array_key_exists('process_snapshot', $array) && ! \App\Support\RecipeVisibility::canSee()) {
+            $array['process_snapshot'] = \App\Support\RecipeVisibility::withoutQuantities($array['process_snapshot']);
+        }
+
+        return $array;
+    }
 
     protected function casts(): array
     {
@@ -530,6 +550,34 @@ class WorkOrder extends Model
     }
 
     /**
+     * Whether this order's output is recorded through its batch steps, so a
+     * quantity must not be added straight onto the order: always for a routed
+     * order in transfer flow, and in whole-batch flow as soon as a step of a
+     * live batch has started. Adding a quantity there closed the order while
+     * its batches were still mid-routing, and posted the receipt without the
+     * batches' lots. A routed order nobody has started stays countable by
+     * quantity, for lines that only count at the station.
+     */
+    public function recordsOutputOnSteps(): bool
+    {
+        if ($this->usesStepLedger()) {
+            return true;
+        }
+
+        // Pages that list orders already hold the batches and their steps:
+        // answer from those instead of a query per order.
+        if ($this->relationLoaded('batches') && $this->batches->every(fn (Batch $b) => $b->relationLoaded('steps'))) {
+            return $this->batches->contains(fn (Batch $b) => $b->status !== Batch::STATUS_CANCELLED
+                && $b->steps->contains(fn ($step) => $step->started_at !== null));
+        }
+
+        return $this->batches()
+            ->where('status', '!=', Batch::STATUS_CANCELLED)
+            ->whereHas('steps', fn ($q) => $q->whereNotNull('started_at'))
+            ->exists();
+    }
+
+    /**
      * Extra schedule segments beyond the primary placement — the order also
      * runs on these lines/dates (a multi-line staircase or concurrent runs).
      */
@@ -709,6 +757,12 @@ class WorkOrder extends Model
     /**
      * Check if this work order is complete.
      */
+    /** Transfer flow: what its batches have made, without cancelled ones. */
+    public function producedByLiveBatches(): float
+    {
+        return (float) $this->batches()->where('status', '!=', Batch::STATUS_CANCELLED)->sum('produced_qty');
+    }
+
     public function isComplete(): bool
     {
         $allowOverproduction = \App\Support\ProductionRules::allowOverproduction();

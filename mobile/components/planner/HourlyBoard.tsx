@@ -101,7 +101,7 @@ export function HourlyBoard({ board, canEdit, onHourlyChange, onSelect }: Props)
                 </Mono>
               </View>
               {board.lines.map((line) => {
-                const { totalLanes } = hourlyLanes(board.workOrders, line.id, dateStr);
+                const { totalLanes } = hourlyLanes(board.workOrders, line.id, dateStr, [], line.max_parallel_orders ?? 1);
                 return (
                   <View key={line.id} style={[styles.lblCell, { height: trackHeight(totalLanes) }]}>
                     <View style={styles.lblNameRow}>
@@ -132,7 +132,7 @@ export function HourlyBoard({ board, canEdit, onHourlyChange, onSelect }: Props)
                 </View>
 
                 {board.lines.map((line) => {
-                  const { items, totalLanes } = hourlyLanes(board.workOrders, line.id, dateStr);
+                  const { items, totalLanes } = hourlyLanes(board.workOrders, line.id, dateStr, [], line.max_parallel_orders ?? 1);
                   return (
                     <View key={line.id} style={[styles.track, { height: trackHeight(totalLanes) }]}>
                       {/* Hour gridlines */}

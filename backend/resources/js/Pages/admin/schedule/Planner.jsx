@@ -206,7 +206,9 @@ export default function Planner() {
             const r = await apiCall(`/admin/schedule/${orderId}`, 'PUT', body);
             if (r.status === 409 && !body.force_conflict) {
                 setSaving(false);
+                const { message } = await r.json().catch(() => ({}));
                 return await new Promise((resolve) => setConflict({
+                    message,
                     apply: () => resolve(savePlacement(orderId, { ...body, force_conflict: true })),
                     cancel: () => resolve(null),
                 }));
@@ -289,7 +291,8 @@ export default function Planner() {
         try {
             const r = await apiCall(`/admin/schedule/${wo.id}/resize`, 'PUT', body);
             if (r.status === 409) {
-                setConflict({ apply: () => onHourlyChange(wo, startMin, endMin, true) });
+                const { message } = await r.json().catch(() => ({}));
+                setConflict({ message, apply: () => onHourlyChange(wo, startMin, endMin, true) });
                 return;
             }
             const json = await r.json();
@@ -518,7 +521,7 @@ export default function Planner() {
 
     const moveForInsight = useCallback(async (insight, action, force = false) => {
         const json = await postInsight('/admin/schedule/insights/move', { insight_key: insight.key, work_order_id: action.work_order_id, ...(force ? { force_conflict: true } : {}) }, { reloadBoard: true });
-        if (json?.conflict) setConflict({ apply: () => moveForInsight(insight, action, true) });
+        if (json?.conflict) setConflict({ message: json.message, apply: () => moveForInsight(insight, action, true) });
     }, [postInsight]);
 
     const onInsightAction = useCallback((insight, action) => {
@@ -656,7 +659,7 @@ export default function Planner() {
                     }}
                 />
             )}
-            {conflict && <ConflictDialog onCancel={() => { conflict.cancel?.(); setConflict(null); }} onConfirm={() => { conflict.apply(); setConflict(null); }} />}
+            {conflict && <ConflictDialog message={conflict.message} onCancel={() => { conflict.cancel?.(); setConflict(null); }} onConfirm={() => { conflict.apply(); setConflict(null); }} />}
             {confirmBox && (
                 <ConfirmDialog open onClose={() => setConfirmBox(null)}
                     onConfirm={() => { const apply = confirmBox.apply; setConfirmBox(null); apply(); }}

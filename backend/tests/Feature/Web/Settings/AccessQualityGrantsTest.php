@@ -40,10 +40,13 @@ class AccessQualityGrantsTest extends TestCase
             ->assertOk()
             ->assertInertia(fn (Assert $page) => $page
                 ->component('settings/Access')
-                ->has('grants', 2)
+                // The two quality grants, then the recipe one (#344).
+                ->has('grants', 3)
                 ->where('grants.0.key', InspectionPermissions::PERFORM)
-                ->where('grantMatrix.Supervisor', InspectionPermissions::ALL)
-                ->where('grantMatrix.Operator', []));
+                ->where('grants.2.key', \App\Support\RecipeVisibility::PERMISSION)
+                ->where('grantMatrix.Supervisor', fn ($granted) => collect($granted)->sort()->values()->all()
+                    === collect([...InspectionPermissions::ALL, \App\Support\RecipeVisibility::PERMISSION])->sort()->values()->all())
+                ->where('grantMatrix.Operator', [\App\Support\RecipeVisibility::PERMISSION]));
     }
 
     public function test_admin_grants_a_role_the_inspector_permission_and_the_seeder_keeps_it(): void

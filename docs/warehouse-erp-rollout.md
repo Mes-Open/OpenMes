@@ -186,21 +186,27 @@ Order matters: an item must exist before a lot or a balance can reference it.
 
    Send the ERP's own figures, also while orders are open. The ERP learns what an order
    used from its release document, once the order is finished, so until then OpenMES
-   leaves out what that order's batches have taken: the running ones and the finished
-   ones. A balance leaves out the consumption already booked at that warehouse, a lot
-   what was picked from it, and `stock_quantity` in a material import both. If your ERP
-   hears of consumption earlier, or you enter a physical count, add back what open
-   orders have used before importing. Sync balances only once the ERP has booked the
-   release documents of finished orders: OpenMES no longer leaves those out. If an order
-   is reopened, OpenMES leaves out only batches that end after that. Reopening creates no
-   second release document, so book that usage in the ERP yourself, from the order's
-   `consumption` section (`GET /erp/work-orders/{id}?include=consumption`). If a batch was
-   still open when the order was finished, all of its usage is left out, also what the
-   release document already covered. Correct that in the ERP before the next sync.
+   leaves out what that order's running batches have taken and what its finished and
+   cancelled ones have used. A balance leaves out the consumption already booked at that
+   warehouse, a lot what was picked from it, and `stock_quantity` in a material import
+   both. If your ERP hears of consumption earlier, or you enter a physical count, add
+   back what open orders have used before importing. Sync balances only once the ERP has booked the
+   release documents of finished orders: OpenMES no longer leaves those out.
+
+   Some usage gets no release document. Book it in the ERP yourself, from the order's
+   `consumption` section (`GET /erp/work-orders/{id}?include=consumption`):
+   - **Cancelled and rejected orders:** OpenMES no longer leaves out what they used. If
+     you reopen one, reverse that booking first: its release document will cover
+     everything.
+   - **Reopened finished orders:** OpenMES leaves out only batches that end after that. If
+     a batch was still open when the order was finished, all of its usage is left out,
+     also what the release document already covered. Correct that in the ERP before the
+     next sync.
 4. **Reconcile.** The global `stock_quantity` a material shows must equal the sum of
    its per-warehouse totals, less what open orders have taken and not yet booked off a
-   warehouse. That is what running batches hold, and what finished ones used while there
-   was no warehouse to book it at (what the ERP already knows is not counted):
+   warehouse. That is what running batches hold, and what finished and cancelled ones
+   used while there was no warehouse to book it at (what the ERP already knows is not
+   counted):
 
    ```bash
    docker compose exec -T postgres psql -U openmmes_user -d openmmes -c "
@@ -221,11 +227,10 @@ Order matters: an item must exist before a lot or a balance can reference it.
                                                  ELSE GREATEST(a.allocated_qty, a.consumed_qty + a.scrap_qty)
                                             END AS taken) u
                   JOIN batches b ON b.id = a.batch_id AND b.deleted_at IS NULL
-                   AND b.status <> 'CANCELLED'
                   JOIN work_orders w ON w.id = b.work_order_id AND w.deleted_at IS NULL
                    AND w.status NOT IN ('DONE', 'REJECTED', 'CANCELLED')
                  WHERE u.taken - a.location_deducted_qty >= 0.0005
-                   AND ((a.status = 'allocated' AND b.status <> 'DONE')
+                   AND ((a.status = 'allocated' AND b.status NOT IN ('DONE', 'CANCELLED'))
                     OR (a.status = 'consumed'
                         AND (w.completed_at >= a.consumed_at) IS NOT TRUE
                         AND NOT EXISTS (

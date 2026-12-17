@@ -26,6 +26,23 @@ function Icon({ d, className = 'w-5 h-5' }) {
     );
 }
 
+/** Why the product is a semi-finished part: the materials it makes, and what it goes into. */
+function semiFinishedText({ materials, used_in: usedIn }) {
+    const SHOWN = 3;
+    const list = (items) => {
+        // An import without names uses the code as the name.
+        const names = items.map(({ code, name }) => (!code || code === name ? name : `${code} ${name}`));
+        return names.length > SHOWN
+            ? __(':names and :count more', { names: names.slice(0, SHOWN).join(', '), count: names.length - SHOWN })
+            : names.join(', ');
+    };
+
+    return [
+        materials.length > 0 && __('Makes material: :materials.', { materials: list(materials) }),
+        usedIn.length > 0 && __('Goes into: :products.', { products: list(usedIn) }),
+    ].filter(Boolean).join(' ');
+}
+
 /* ------------------------------------------------------------------ */
 /* Shared "optional / variant" controls for the add & edit step forms.   */
 /* ------------------------------------------------------------------ */
@@ -1183,7 +1200,7 @@ function StepBomChoice({ step, otherSteps, choiceRef }) {
 
 /* ------------------------------------------------------------------ */
 export default function ProcessTemplatesShow() {
-    const { productType, processTemplate, workstations = [], processSegments = [], workstationTypes = [], errors = {}, hooks = {} } = usePage().props;
+    const { productType, processTemplate, semiFinished = null, workstations = [], processSegments = [], workstationTypes = [], errors = {}, hooks = {} } = usePage().props;
 
     const steps = processTemplate.steps ?? [];
     // Who an edit reaches: orders in progress keep their snapshot, orders not
@@ -1380,13 +1397,16 @@ export default function ProcessTemplatesShow() {
                     rule. The work-order list is the reference; its table starts
                     borderless for the same reason. */}
                 <div className="bg-om-panel border-b border-om-line2 overflow-hidden">
-                    {/* Header bar */}
-                    <div className="flex items-center gap-3 px-5 py-3.5 bg-om-card border-b border-om-line2 flex-wrap">
+                    {/* Header bar, tinted for a semi-finished part */}
+                    <div className={`flex items-center gap-3 px-5 py-3.5 border-b flex-wrap ${semiFinished ? 'bg-om-accepted-bg border-om-accepted/30' : 'bg-om-card border-om-line2'}`}>
                         <h1 className="text-lg font-bold text-om-ink">{processTemplate.name}</h1>
                         {processTemplate.is_active ? (
                             <span className="px-2.5 py-0.5 bg-om-running-bg text-om-running rounded-full font-mono text-[10px] uppercase tracking-wide">{__("Active")}</span>
                         ) : (
                             <span className="px-2.5 py-0.5 bg-om-chip text-om-muted rounded-full font-mono text-[10px] uppercase tracking-wide">{__("Inactive")}</span>
+                        )}
+                        {semiFinished && (
+                            <span className="px-2.5 py-0.5 border border-om-accepted text-om-accepted rounded-full font-mono text-[10px] uppercase tracking-wide">{__("semi-finished")}</span>
                         )}
                         <span className="px-2 py-0.5 border border-om-line2 text-om-muted rounded font-mono text-[10px]">v{processTemplate.version}</span>
                         <span className="font-mono text-[11px] text-om-muted">
@@ -1396,13 +1416,13 @@ export default function ProcessTemplatesShow() {
                         <button
                             type="button"
                             onClick={() => setEditingTemplate(true)}
-                            className="text-[12.5px] font-medium text-om-ink border border-om-line2 rounded-om-sm px-3 py-2 hover:bg-om-chip"
+                            className="text-[12.5px] font-medium text-om-ink bg-om-card border border-om-line2 rounded-om-sm px-3 py-2 hover:bg-om-chip"
                         >
                             {__("Edit")}
                         </button>
                         <a
                             href={`/admin/product-types/${productType.id}/process-templates/${processTemplate.id}/bom${selectedStep ? `?step_id=${selectedStep.id}` : ''}`}
-                            className="text-[12.5px] font-medium text-om-ink border border-om-line2 rounded-om-sm px-3 py-2 hover:bg-om-chip"
+                            className="text-[12.5px] font-medium text-om-ink bg-om-card border border-om-line2 rounded-om-sm px-3 py-2 hover:bg-om-chip"
                         >
                             {__("BOM")}
                         </a>
@@ -1427,6 +1447,7 @@ export default function ProcessTemplatesShow() {
                         >
                             + {__("Add Step")}
                         </button>
+                        {semiFinished && <p className="basis-full text-[12px] text-om-muted">{semiFinishedText(semiFinished)}</p>}
                     </div>
 
                     {/* Rail + graph + detail */}

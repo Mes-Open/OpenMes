@@ -82,7 +82,8 @@ class WorkOrderController extends Controller
             ->orderBy('due_date', 'asc')
             ->get();
 
-        $activeWorkOrders->each(fn (WorkOrder $order) => $order->setAttribute('uses_step_ledger', $order->usesStepLedger()));
+        $activeWorkOrders->each(fn (WorkOrder $order) => $order->setAttribute('uses_step_ledger', $order->usesStepLedger())
+            ->setAttribute('output_on_steps', $order->recordsOutputOnSteps()));
 
         $completedWorkOrders = WorkOrder::availableForProduction()->where('line_id', $lineId)
             ->where('status', WorkOrder::STATUS_DONE)
@@ -126,7 +127,8 @@ class WorkOrderController extends Controller
             $workstationNotStarted = $selection->notStartedAt($queueSource, $selectedWorkstation);
             // Routed orders come from their own query: flag them like the line's.
             $workstationQueue->merge($workstationNotStarted)
-                ->each(fn (WorkOrder $order) => $order->setAttribute('uses_step_ledger', $order->usesStepLedger()));
+                ->each(fn (WorkOrder $order) => $order->setAttribute('uses_step_ledger', $order->usesStepLedger())
+                    ->setAttribute('output_on_steps', $order->recordsOutputOnSteps()));
         }
 
         // Load available workstations for this line (for the workstation filter dropdown)
@@ -201,7 +203,11 @@ class WorkOrderController extends Controller
             if ($workflowMode === 'board_status') {
                 $newStatus = LineStatus::find($validated['line_status_id']);
                 if ($newStatus && $newStatus->is_done_status) {
-                    if ($workOrder->usesStepLedger()) {
+                    // Its material has gone back: it has to be reopened first.
+                    if (in_array($workOrder->status, WorkOrder::CALLED_OFF_STATUSES, true)) {
+                        return back()->with('error', __('Production is stopped for this work order.'));
+                    }
+                    if ($workOrder->recordsOutputOnSteps()) {
                         return back()->with('error', __('Record production on the work order steps.'));
                     }
                     $updates['status'] = WorkOrder::STATUS_DONE;
@@ -296,6 +302,7 @@ class WorkOrderController extends Controller
             'batches.steps.checklistCompletions.checkedBy',
             'batches.steps.outputValues.recordedBy',
             'batches.workstation',
+            'batches.removedBy:id,name',
             'batches.processConfirmations.confirmedBy',
             'batches.qualityChecks.samples',
             'batches.qualityChecks.checkedBy',
@@ -346,6 +353,11 @@ class WorkOrderController extends Controller
         $allocation = app(\App\Services\Material\MaterialAllocationService::class);
         $materialShortages = $allocation->shortagesForWorkOrders(collect([$workOrder]))[$workOrder->id] ?? [];
         $materialLines = $this->materialLines($allocation->previewForWorkOrder($workOrder), $materialShortages);
+        // Without the recipe permission (#344) the material list keeps what and
+        // whether it is short, not how much the order needs.
+        $recipeVisible = \App\Support\RecipeVisibility::canSee();
+        $materialShortages = \App\Support\RecipeVisibility::materialRows($materialShortages);
+        $materialLines = \App\Support\RecipeVisibility::materialRows($materialLines);
 
         $workOrder->scrapEntries->each(fn ($entry) => $entry->setAttribute('can_classify', $request->user()->can('update', $entry)));
 
@@ -406,7 +418,10 @@ class WorkOrderController extends Controller
 
         $lotManualEntry = \App\Services\Lot\BatchLotRules::manualEntryAllowed();
 
-        return Inertia::render('operator/WorkOrderDetail', compact('batchableQty', 'lotManualEntry', 'hooks', 'workOrder', 'issueTypes', 'scrapReasons', 'workstations', 'defaultWorkstationId', 'line', 'labelTemplates', 'processPhotos', 'stepPhotos', 'stepMedia', 'stepChecklists', 'stepOutputs', 'issueCustomFields', 'engineeringDocuments', 'materialShortages', 'materialLines', 'flowMode', 'selectedWorkstation', 'serialUnits', 'syncLineId'));
+        // Settings → System → Production: may a batch nobody has started be deleted (#478)?
+        $batchDeletionEnabled = \App\Support\ProductionRules::batchDeletionEnabled();
+
+        return Inertia::render('operator/WorkOrderDetail', compact('recipeVisible', 'batchableQty', 'batchDeletionEnabled', 'lotManualEntry', 'hooks', 'workOrder', 'issueTypes', 'scrapReasons', 'workstations', 'defaultWorkstationId', 'line', 'labelTemplates', 'processPhotos', 'stepPhotos', 'stepMedia', 'stepChecklists', 'stepOutputs', 'issueCustomFields', 'engineeringDocuments', 'materialShortages', 'materialLines', 'flowMode', 'selectedWorkstation', 'serialUnits', 'syncLineId'));
     }
 
     /**
@@ -441,7 +456,7 @@ class WorkOrderController extends Controller
         $batch = ($selectedWorkstationId
             ? $openBatches->first(fn (Batch $b) => $b->steps->contains(fn (BatchStep $s) => (int) $s->workstation_id === (int) $selectedWorkstationId
                 && in_array($s->status, [BatchStep::STATUS_READY, BatchStep::STATUS_IN_PROGRESS], true)))
-            : null) ?? $openBatches->first() ?? $workOrder->batches->last();
+            : null) ?? $openBatches->first() ?? $workOrder->batches->whereNull('removed_at')->last();
 
         $instructions = $this->workInstructions($workOrder);
         $transfer = \App\Support\ProductionFlow::isTransfer();

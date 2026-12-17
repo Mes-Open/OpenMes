@@ -2,14 +2,18 @@
 
 namespace App\Services\WorkOrder;
 
+use App\Exceptions\InsufficientStockException;
 use App\Models\Batch;
 use App\Models\BatchStep;
 use App\Models\ProcessTemplate;
 use App\Models\ProductType;
+use App\Models\User;
 use App\Models\WorkOrder;
+use App\Services\Material\MaterialAllocationService;
 use App\Support\ProductionFlow;
 use App\Support\ProductionRules;
 use Carbon\Carbon;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection as EloquentCollection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
@@ -110,8 +114,71 @@ class WorkOrderService
      */
     public static function applyTransition(WorkOrder $workOrder, string $action): array
     {
-        return DB::transaction(function () use ($workOrder, $action) {
-            return self::applyTransitionLocked(WorkOrder::whereKey($workOrder->id)->lockForUpdate()->firstOrFail(), $action);
+        try {
+            return DB::transaction(function () use ($workOrder, $action) {
+                return self::applyTransitionLocked(WorkOrder::whereKey($workOrder->id)->lockForUpdate()->firstOrFail(), $action);
+            });
+        } catch (\DomainException|InsufficientStockException $e) {
+            return ['ok' => false, 'message' => $e->getMessage()];
+        }
+    }
+
+    /**
+     * Save an order's new status and move its material along with it: calling
+     * the order off puts back what its unfinished batches have not used, and
+     * reopening it takes that again. The material goes first: saving the status
+     * tells the outside world (webhooks), so nothing may refuse it after that.
+     *
+     * Call it in a transaction, with the order locked. The status it has already
+     * moves nothing.
+     *
+     * @param  array<string, mixed>  $changes  saved along with the status
+     *
+     * @throws \DomainException|InsufficientStockException when the material cannot follow, or the order
+     *                                                     would be finished without being reopened; the status must then be rolled back.
+     */
+    public static function changeStatus(WorkOrder $workOrder, string $status, array $changes = []): void
+    {
+        $materials = app(MaterialAllocationService::class);
+
+        if ($status !== $workOrder->status) {
+            $calledOff = in_array($workOrder->status, WorkOrder::CALLED_OFF_STATUSES, true);
+
+            if ($calledOff && $status === WorkOrder::STATUS_DONE) {
+                throw new \DomainException(__('Production is stopped for this work order.'));
+            }
+
+            if (in_array($status, WorkOrder::CALLED_OFF_STATUSES, true)) {
+                $materials->releaseForOrder($workOrder);
+            } elseif (! in_array($status, WorkOrder::TERMINAL_STATUSES, true)) {
+                // Whatever the order was before: only what was put back is taken.
+                $materials->takeAgainForOrder($workOrder);
+
+                // Batches cancelled meanwhile no longer count.
+                if ($calledOff && ProductionFlow::isTransfer()
+                    && $workOrder->batches()->where('status', Batch::STATUS_CANCELLED)->where('produced_qty', '>', 0)->exists()) {
+                    $changes += ['produced_qty' => $workOrder->producedByLiveBatches()];
+                }
+            }
+        }
+
+        $workOrder->update(['status' => $status] + $changes);
+    }
+
+    /**
+     * Finish an order with the quantity it made. Checked again on the locked
+     * order, as it may be called off at the same moment.
+     */
+    public static function complete(WorkOrder $workOrder, float $producedQty): bool
+    {
+        return DB::transaction(function () use ($workOrder, $producedQty) {
+            $locked = WorkOrder::whereKey($workOrder->id)->lockForUpdate()->firstOrFail();
+
+            return $locked->status === WorkOrder::STATUS_IN_PROGRESS && $locked->update([
+                'status' => WorkOrder::STATUS_DONE,
+                'produced_qty' => $producedQty,
+                'completed_at' => now(),
+            ]);
         });
     }
 
@@ -130,7 +197,7 @@ class WorkOrderService
             return ['ok' => false, 'message' => $rule['error']];
         }
 
-        $workOrder->update(['status' => $rule['to']]);
+        self::changeStatus($workOrder, $rule['to']);
 
         return ['ok' => true, 'message' => __($rule['success'], ['order' => $workOrder->order_no])];
     }
@@ -140,8 +207,10 @@ class WorkOrderService
      *
      * Orders the transition is illegal for are skipped rather than failing the
      * whole request — a selection spanning mixed statuses is the normal case, and
-     * the caller is told how many were skipped. The whole batch is one
-     * transaction, so a mid-way failure leaves nothing half-applied.
+     * the caller is told how many were skipped. So is an order whose material
+     * cannot follow, and the caller is told why. Each order is a transaction of
+     * its own: their materials are locked as they come, and held together they
+     * could deadlock with someone else's.
      *
      * @param  list<int>  $ids
      * @return string the message to flash back
@@ -150,20 +219,35 @@ class WorkOrderService
     {
         $rule = self::transitions()[$action];
 
-        [$total, $applied] = DB::transaction(function () use ($ids, $rule, $action) {
-            $orders = WorkOrder::whereIn('id', $ids)->orderBy('id')->lockForUpdate()->get();
-            $eligible = $orders->filter(fn (WorkOrder $w) => self::canTransition($w, $action));
-            // Individual updates preserve model events and live notifications.
-            $eligible->each(fn (WorkOrder $w) => $w->update(['status' => $rule['to']]));
+        $applied = $skipped = 0;
+        $refused = [];
 
-            return [$orders->count(), $eligible->count()];
-        });
+        // Individual updates preserve model events and live notifications.
+        foreach (WorkOrder::whereIn('id', $ids)->orderBy('id')->pluck('order_no', 'id') as $id => $orderNo) {
+            try {
+                DB::transaction(function () use ($id, $rule, $action, &$applied, &$skipped) {
+                    $order = WorkOrder::whereKey($id)->lockForUpdate()->first();
+                    if ($order === null || ! self::canTransition($order, $action)) {
+                        $skipped++;
 
-        $skipped = $total - $applied;
+                        return;
+                    }
+                    self::changeStatus($order, $rule['to']);
+                    $applied++;
+                });
+            } catch (\DomainException|InsufficientStockException $e) {
+                $refused[] = $orderNo.': '.$e->getMessage();
+            }
+        }
+
         $message = __($rule['bulk'], ['count' => $applied]);
 
         if ($skipped > 0) {
             $message .= ' '.__(':count skipped (not applicable in their current status).', ['count' => $skipped]);
+        }
+
+        foreach ($refused as $reason) {
+            $message .= ' '.$reason;
         }
 
         return $message;
@@ -383,8 +467,17 @@ class WorkOrderService
      */
     public function buildProcessSnapshot(?int $productTypeId, array $templateIds = []): ?array
     {
-        $templates = $this->resolveBomTemplates($productTypeId, $templateIds);
+        return $this->snapshotOf($this->resolveBomTemplates($productTypeId, $templateIds));
+    }
 
+    /**
+     * {@see buildProcessSnapshot()} of templates already resolved.
+     *
+     * @param  EloquentCollection<int, ProcessTemplate>  $templates
+     * @return array<string, mixed>|null
+     */
+    private function snapshotOf(EloquentCollection $templates): ?array
+    {
         if ($templates->isEmpty()) {
             return null;
         }
@@ -410,6 +503,63 @@ class WorkOrderService
         ])->values()->all();
 
         return $snapshot;
+    }
+
+    /**
+     * The BOM an order of each product gets when none is chosen, as
+     * {@see buildProcessSnapshot()} builds it, for many products at once.
+     *
+     * @param  list<int>  $productTypeIds
+     * @return array<int, list<array<string, mixed>>|null> by product type id. A
+     *                                                     product without a process is absent, and null means a component
+     *                                                     has been deleted, so no order can be created with that BOM.
+     */
+    public function defaultBoms(array $productTypeIds): array
+    {
+        $templates = $this->defaultTemplates()
+            ->whereIn('product_type_id', $productTypeIds)
+            ->get()
+            ->unique('product_type_id')
+            ->load(['bomItems.material.materialType', 'bomItems.productType', 'bomItems.templateStep']);
+
+        return $templates->mapWithKeys(fn (ProcessTemplate $template) => [
+            $template->product_type_id => $this->hasDeletedMaterial($template) ? null : $this->mergeBoms([$template->bomSnapshot()]),
+        ])->all();
+    }
+
+    /**
+     * The BOM an order of a product would be created with from this choice
+     * of BOMs, as {@see buildProcessSnapshot()} builds it. `process` is false
+     * when no process applies, and `bom` null when a material in it has been
+     * deleted, so no order can be created with it.
+     *
+     * @param  array<int, int|string>  $templateIds
+     * @return array{process: bool, bom: list<array<string, mixed>>|null}
+     */
+    public function chosenBom(?int $productTypeId, array $templateIds = []): array
+    {
+        $templates = $this->resolveBomTemplates($productTypeId, $templateIds)->load('bomItems.material');
+        if ($templates->isEmpty()) {
+            return ['process' => false, 'bom' => null];
+        }
+        if ($templates->contains(fn (ProcessTemplate $template) => $this->hasDeletedMaterial($template))) {
+            return ['process' => true, 'bom' => null];
+        }
+
+        // From the templates just checked, so a material deleted meanwhile is not read.
+        return ['process' => true, 'bom' => $this->snapshotOf($templates)['bom'] ?? []];
+    }
+
+    /** A material line whose material has been deleted. Its BOM items load. */
+    private function hasDeletedMaterial(ProcessTemplate $template): bool
+    {
+        return $template->bomItems->contains(fn ($item) => ! $item->product_type_id && $item->material === null);
+    }
+
+    /** Active templates, the one a product's orders use by default first. */
+    private function defaultTemplates(): Builder
+    {
+        return ProcessTemplate::query()->where('is_active', true)->orderByDesc('version');
     }
 
     /**
@@ -451,10 +601,7 @@ class WorkOrderService
             return new EloquentCollection;
         }
 
-        $active = ProcessTemplate::where('product_type_id', $productTypeId)
-            ->where('is_active', true)
-            ->orderBy('version', 'desc')
-            ->first();
+        $active = $this->defaultTemplates()->where('product_type_id', $productTypeId)->first();
 
         return new EloquentCollection($active ? [$active] : []);
     }
@@ -782,8 +929,10 @@ class WorkOrderService
             WorkOrder::whereKey($workOrder->getKey())->lockForUpdate()->first();
             $workOrder->refresh();
 
-            // Calculate next batch number
-            $lastBatch = $workOrder->batches()->reorder('batch_number', 'desc')->first();
+            // Calculate next batch number. Deleted batches count too: their number
+            // is still taken (unique per order), and reusing it would also make
+            // the trash and the audit trail ambiguous.
+            $lastBatch = $workOrder->batches()->withTrashed()->reorder('batch_number', 'desc')->first();
             $batchNumber = $lastBatch ? $lastBatch->batch_number + 1 : 1;
 
             // Create batch
@@ -808,6 +957,61 @@ class WorkOrderService
             }
 
             return $batch;
+        });
+    }
+
+    /**
+     * Delete a batch nobody has worked on yet (#478) — undoing one created by
+     * mistake. It is not hidden: it is cancelled and marked as deleted, by whom
+     * and when, so lists and traceability keep showing it as "Deleted"; its
+     * number is not reused. Its LOT is freed, so the batch can be created again
+     * with the same LOT (the old value stays in the audit trail). Everything
+     * that skips a cancelled batch (planned quantity, open batches, completion)
+     * skips it too. Refused on a closed or held order, and for a batch an open
+     * change request is to take effect from.
+     *
+     * @throws \DomainException when deleting is switched off, or the batch has been worked on
+     */
+    public function deleteUntouchedBatch(Batch $batch, User $user): void
+    {
+        if (! \App\Support\ProductionRules::batchDeletionEnabled()) {
+            throw new \DomainException(__('Deleting batches is turned off in Settings → System → Production.'));
+        }
+
+        DB::transaction(function () use ($batch, $user) {
+            // The order first, as createBatch() and the step services lock it.
+            $order = WorkOrder::whereKey($batch->work_order_id)->lockForUpdate()->firstOrFail();
+            $locked = Batch::whereKey($batch->getKey())->lockForUpdate()->firstOrFail();
+
+            if (in_array($order->status, [...WorkOrder::TERMINAL_STATUSES, WorkOrder::STATUS_PAUSED, WorkOrder::STATUS_CHANGE_HOLD], true)) {
+                throw new \DomainException(__('Work order :order is :status — its batches cannot be deleted.', [
+                    'order' => $order->order_no,
+                    'status' => __(ucfirst(strtolower(str_replace('_', ' ', $order->status)))),
+                ]));
+            }
+
+            $pendingChange = \App\Models\WorkOrderChangeRequest::where('effective_from_batch_id', $locked->id)
+                ->whereIn('status', [
+                    \App\Enums\ChangeRequestStatus::Draft->value,
+                    \App\Enums\ChangeRequestStatus::Submitted->value,
+                    \App\Enums\ChangeRequestStatus::Approved->value,
+                ])
+                ->exists();
+            if ($pendingChange) {
+                throw new \DomainException(__('A change request is to take effect from batch #:number, so it cannot be deleted.', ['number' => $locked->batch_number]));
+            }
+
+            if (! $locked->isUntouched()) {
+                throw new \DomainException(__('Batch #:number has already been worked on, so it cannot be deleted.', ['number' => $locked->batch_number]));
+            }
+
+            $locked->update([
+                'status' => Batch::STATUS_CANCELLED,
+                'removed_at' => now(),
+                'removed_by_id' => $user->id,
+                'lot_number' => null,
+                'lot_assigned_at' => null,
+            ]);
         });
     }
 
