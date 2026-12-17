@@ -62,6 +62,7 @@ export const CONTRACT = {
 
     // ── Layout ──
     '@core/layouts/AppLayout': '__OPENMES__.core.AppLayout',
+    '@core/layouts/OperatorLayout': '__OPENMES__.core.OperatorLayout',
 
     // ── The CRUD engine most module pages are built on ──
     '@core/components/ResourceForm': '__OPENMES__.core.ResourceForm',
