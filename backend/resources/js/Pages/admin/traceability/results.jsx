@@ -257,6 +257,7 @@ function QualityControls({ checks = [] }) {
 /** Reverse trace: the finished orders and units this component ended up in. */
 function RecallImpact({ recall }) {
     const workOrders = recall.work_orders ?? [];
+    const regraded = recall.reclassified_lots ?? [];
     const totals = recall.totals ?? { work_orders: 0, finished_serials: 0 };
     return (
         <Card
@@ -268,6 +269,18 @@ function RecallImpact({ recall }) {
                 </div>
             }
         >
+            {regraded.length > 0 && (
+                <div className="mb-4">
+                    <Field label={`${__('Reclassified into')} (${regraded.length})`}>
+                        <RefChips
+                            items={regraded.map((l) => ({
+                                id: l.lot_number,
+                                title: [l.material, `${__('Available')}: ${qty(l.quantity_available)}`].filter(Boolean).join(' · '),
+                            }))}
+                        />
+                    </Field>
+                </div>
+            )}
             {workOrders.length === 0 ? (
                 <Empty>{__('No downstream consumption recorded yet.')}</Empty>
             ) : (
@@ -423,6 +436,14 @@ export function MaterialLotResult({ forward, backward, recall, units = [] }) {
                             <p className="mb-3 text-[13px] text-om-muted">
                                 {__('Produced by batch')} #{backward.source_batch?.batch_number ?? backward.source_batch_id}
                                 {backward.source_batch?.lot_number && <> (<Ref id={backward.source_batch.lot_number} />)</>}
+                            </p>
+                            <IngredientTree node={backward} />
+                        </>
+                    ) : backward.reclassified_from ? (
+                        <>
+                            <p className="mb-3 text-[13px] text-om-muted">
+                                {__('Reclassified from lot')} <Ref id={backward.reclassified_from.lot_number} />
+                                {backward.reclassified_from.material && <> ({backward.reclassified_from.material})</>}
                             </p>
                             <IngredientTree node={backward} />
                         </>

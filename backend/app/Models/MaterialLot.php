@@ -63,6 +63,7 @@ class MaterialLot extends Model
         'inspection_id',
         'issue_id',
         'source_batch_id',
+        'reclassified_from_lot_id',
         'created_by_id',
         'tenant_id',
         'extra_data',
@@ -149,6 +150,18 @@ class MaterialLot extends Model
     public function createdBy(): BelongsTo
     {
         return $this->belongsTo(User::class, 'created_by_id');
+    }
+
+    /** The lot this one was regraded out of by a reclassification (#99), if any. */
+    public function reclassifiedFrom(): BelongsTo
+    {
+        return $this->belongsTo(self::class, 'reclassified_from_lot_id');
+    }
+
+    /** Lots regraded out of this one by a reclassification (#99). */
+    public function reclassifiedInto(): HasMany
+    {
+        return $this->hasMany(self::class, 'reclassified_from_lot_id');
     }
 
     public function sublots(): HasMany

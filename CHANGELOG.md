@@ -514,6 +514,15 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Fixed
 
+- **Reclassified material keeps its lot.** Reclassifying a quantity out of a lot to another
+  material (a regrade, from the work order's materials panel or the API) took it off the lot
+  but added it to the target as stock no lot accounted for: it could not be picked by lot,
+  and a recall of the source lot did not reach it. When the target material is tracked by
+  lot, the quantity now lands in a new lot of it, numbered after the source lot
+  (`L-100-R12`), with the source lot's supplier references, dates, warehouse and quality
+  status (a lot on hold stays on hold). A recall of the source lot lists the regraded lots
+  and the orders that used them, and the backward trace of a regraded lot leads to the lot
+  it came from. Reclassifications done before this version are not changed.
 - **A batch created by mistake can be deleted.** A new switch in *Settings → System → Production*,
   *Allow deleting batches* (off by default), gives a batch nobody has worked on yet a *Delete* button
   with a confirmation on the operator's order screen. Nobody has worked on it means no step started,
