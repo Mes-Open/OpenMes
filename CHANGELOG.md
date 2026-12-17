@@ -514,6 +514,10 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Fixed
 
+- **The dashboard opens on lines whose pieces take more than a week.** OEE could not store an ideal
+  cycle longer than 9,999 minutes, so once such a piece was finished the admin dashboard and the OEE
+  calculation stopped with a server error.
+
 - **A batch created by mistake can be deleted.** A new switch in *Settings → System → Production*,
   *Allow deleting batches* (off by default), gives a batch nobody has worked on yet a *Delete* button
   with a confirmation on the operator's order screen. Nobody has worked on it means no step started,
