@@ -192,7 +192,14 @@ export default function Counters() {
     const counter = counters.find(c => c.id === selectedId);
     const register = useForm({ source_type: 'tag', source_id: '' });
     const [review, setReview] = useState(null);
-    const assigned = steps.find(s => s.id === counter?.batch_step_id);
+    // A counter that follows the step in progress has no pinned step: show the one
+    // running on its workstation now, when there is exactly one (as the server decides).
+    const running = counter?.follows_active_step
+        ? steps.filter(s => s.workstation_id === counter.workstation_id && s.status === 'IN_PROGRESS')
+        : [];
+    const assigned = counter?.follows_active_step
+        ? (running.length === 1 ? running[0] : null)
+        : steps.find(s => s.id === counter?.batch_step_id);
 
     return <><Head title={__('Machine counters')} /><div className="p-6 space-y-6">
         <div className="flex flex-wrap items-start justify-between gap-3">
@@ -252,7 +259,7 @@ export default function Counters() {
                             <StatCard value={counter.pending_review_count ?? 0} label={__('Awaiting review')} />
                         </div>
                         <p className="text-sm text-om-muted">
-                            {__('Assigned batch step')}: <span className="text-om-ink">{counter.follows_active_step ? __('Follows the step in progress') : (assigned?.label ?? (counter.batch_step_id ? `#${counter.batch_step_id}` : __('Unassigned')))}</span>
+                            {__('Assigned batch step')}: <span className="text-om-ink">{counter.follows_active_step ? (assigned ? `${__('Follows the step in progress')}: ${assigned.label}` : __('Follows the step in progress')) : (assigned?.label ?? (counter.batch_step_id ? `#${counter.batch_step_id}` : __('Unassigned')))}</span>
                         </p>
                         {counter.reset_required && <p role="alert" className="rounded-md bg-om-blocked-bg text-om-blocked text-sm font-semibold px-3 py-2">{__('Reset review required')}</p>}
                         <p className="text-xs text-om-muted">{__(counter.configured_at ? 'Explicit counting is enabled for this channel.' : 'Legacy counting is active. Opening this page does not change machine behaviour. Enable explicit counting when this channel is ready.')}</p>
