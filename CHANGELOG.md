@@ -31,6 +31,23 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
   are removed on the server, so they are not in the page data either, and stock messages name the
   material without the quantity. The order still says which material, at which step and from which
   lot; lots are chosen without quantities and the server fills them, in the order chosen (#344).
+- **Machine data is tied to the work order it was recorded for.** A machine is assigned to a
+  workstation, and every machine event it reports (telemetry such as temperature or
+  pressure, alarms, state changes, counter pulses) is now stored with the work order, batch
+  and step that were running on that workstation at the moment the machine reported it. The
+  machine does not need to know any order IDs.
+  - The reported time decides, so readings a gateway buffered during a network outage land
+    on the order that was running when they were taken.
+  - When nothing was running (changeover, downtime) or several orders ran at once on the
+    same workstation, the event keeps only its workstation instead of a guessed order.
+  - Events recorded before this version keep no order.
+- **A production counter can follow the step in progress.** In *Connectivity → Counters* a
+  counter can be set to count on whichever step is running on its workstation, instead of
+  being pinned to one batch step and reassigned by hand for every order. Readings taken while
+  no step, or more than one, is running wait for review as before. A workstation can have one
+  such good-count channel, and a step with its own pinned channel is left to that channel so
+  no part is counted twice.
+
 - **The exact build next to the version.** A Docker image now records the commit it was built from
   and when, and the version badge shows the short commit (`v0.29.3 · 8f90f82`); *Settings → System*
   and the badge's tooltip give the full commit and the build date, and the ERP key check

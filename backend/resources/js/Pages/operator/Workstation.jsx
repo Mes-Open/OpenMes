@@ -419,7 +419,7 @@ function InfoModal({ info, onClose }) {
                     </InfoRow>
                     {info.description && info.description !== '-' && (
                         <div>
-                            <p className="font-mono text-[9.5px] uppercase tracking-[0.08em] text-om-faint mb-1">Description</p>
+                            <p className="font-mono text-[9.5px] uppercase tracking-[0.08em] text-om-faint mb-1">{__('Description')}</p>
                             <p className="text-sm text-om-ink bg-om-panel border border-om-line2 rounded-om-sm p-2">{info.description}</p>
                         </div>
                     )}

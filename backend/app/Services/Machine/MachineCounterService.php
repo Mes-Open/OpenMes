@@ -85,7 +85,12 @@ class MachineCounterService
             if ($counter->machine_tag_id && $connection->modbusConnection && $data['mode'] !== 'cumulative') {
                 $this->fail('The built-in Modbus poller requires cumulative counting. Use an event-aware gateway for pulse or increment counts.');
             }
-            $step = empty($data['batch_step_id']) ? null : BatchStep::findOrFail($data['batch_step_id']);
+            $follows = (bool) ($data['follows_active_step'] ?? false);
+            if ($follows && $data['kind'] === 'good' && MachineCounter::where('workstation_id', $ws->id)->where('kind', 'good')
+                ->where('follows_active_step', true)->whereNotNull('configured_at')->whereKeyNot($counter->id)->exists()) {
+                $this->fail('This workstation already has a good-count channel that follows the step in progress.');
+            }
+            $step = $follows || empty($data['batch_step_id']) ? null : BatchStep::findOrFail($data['batch_step_id']);
             if ($step) {
                 $this->validateTarget($counter, $step, $ws->id);
                 // Serialize competing assignments using the same order -> step lock order as ingestion.
@@ -95,10 +100,10 @@ class MachineCounterService
                     $this->fail('This step already has a good-count channel. Unassign it before connecting another source.');
                 }
             }
-            $before = $counter->only(['mode', 'kind', 'workstation_id', 'batch_step_id']);
+            $before = $counter->only(['mode', 'kind', 'workstation_id', 'batch_step_id', 'follows_active_step']);
             $counter->fill([
                 'mode' => $data['mode'], 'kind' => $data['kind'], 'workstation_id' => $ws->id,
-                'batch_step_id' => $step?->id,
+                'batch_step_id' => $step?->id, 'follows_active_step' => $follows,
             ]);
             if (! $counter->isDirty() && $counter->configured_at && $counter->source_fingerprint === $this->fingerprint($counter)) {
                 return;
@@ -170,12 +175,13 @@ class MachineCounterService
                     $counter->last_read_at = $at;
                 }
                 if ($status === null) {
-                    [$applied, $status] = $this->apply($counter, $counter->step, $delta);
+                    $target = $this->targetStep($counter, $at);
+                    [$applied, $status] = $this->apply($counter, $target, $delta);
                 }
             }
             $counter->save();
             $reading = $counter->readings()->create([
-                'batch_step_id' => $counter->batch_step_id, 'event_id' => $eventId !== '' && strlen($eventId ?? '') <= 160 ? $eventId : null,
+                'batch_step_id' => isset($target) ? $target?->id : $counter->batch_step_id, 'event_id' => $eventId !== '' && strlen($eventId ?? '') <= 160 ? $eventId : null,
                 'payload' => ['value' => $value, 'kind' => $counter->kind, 'mode' => $counter->mode, 'workstation_id' => $counter->workstation_id],
                 'raw_value' => $raw, 'delta' => $delta, 'applied_qty' => $applied, 'status' => $status, 'observed_at' => $at,
             ]);
@@ -234,6 +240,33 @@ class MachineCounterService
                 'observed_at' => now(), 'batch_step_id' => isset($step) ? $step->id : null, 'applied_qty' => $applied,
                 'payload' => ['reading_id' => $reading->id], 'reviewed_by_id' => $userId, 'reviewed_at' => now(), 'review_note' => $data['note']]);
         });
+    }
+
+    /**
+     * The step a reading counts on: the pinned one, or, for a counter that
+     * follows the step in progress, the one running on its workstation when
+     * the reading was taken. A followed step that already has its own pinned
+     * good-count channel is left to that channel, so a part is never counted
+     * twice.
+     */
+    private function targetStep(MachineCounter $counter, Carbon $at): ?BatchStep
+    {
+        if (! $counter->follows_active_step) {
+            return $counter->step;
+        }
+        if (! $counter->workstation_id) {
+            return null;
+        }
+        $context = app(ProductionContextResolver::class)->at($counter->workstation_id, $at);
+        if (! $context) {
+            return null;
+        }
+        if ($counter->kind === 'good' && MachineCounter::where('batch_step_id', $context['batch_step_id'])
+            ->where('kind', 'good')->whereKeyNot($counter->id)->exists()) {
+            return null;
+        }
+
+        return BatchStep::find($context['batch_step_id']);
     }
 
     private function apply(MachineCounter $counter, ?BatchStep $step, float $delta): array

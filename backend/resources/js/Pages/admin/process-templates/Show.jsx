@@ -464,7 +464,7 @@ function AddStepForm({ productType, processTemplate, processSegments, workstatio
                         className="w-full"
                     />
                     <p className="text-xs text-om-muted mt-1">
-                        Picking a segment pre-fills name, instruction and duration. You can still override after.
+                        {__('Picking a segment pre-fills name, instruction and duration. You can still override after.')}
                     </p>
                 </div>
             )}
@@ -599,7 +599,7 @@ function EditStepForm({ step, productType, processTemplate, processSegments, wor
                         className="w-full"
                     />
                     <p className="text-xs text-om-muted mt-1">
-                        Step-level values override segment defaults; if blank, segment values apply.
+                        {__('Step-level values override segment defaults; if blank, segment values apply.')}
                     </p>
                 </div>
             )}

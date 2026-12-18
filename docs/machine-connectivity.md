@@ -47,7 +47,8 @@ adapter that feeds the ingestor.
 | `MachineTag` | Maps a protocol address (Modbus register, OPC UA node id, MQTT JSONPath) to a `signal_type` and an optional `transform`. |
 | `MachineSignalIngestor` | The single entry point. Applies the transform, routes by signal type (`state`, `good_count`, `reject_count`, `cycle_complete`, `telemetry`, `alarm`). |
 | `WorkstationStateMachine` | Opens/closes time-sliced `WorkstationState` rows and auto-creates/closes `ProductionDowntime` when entering/leaving `STOPPED`/`FAULT`. |
-| `MachineEvent` | Append-only event store (correlation id, microsecond timestamp, `synced_to_cloud` for edge sync). |
+| `MachineEvent` | Append-only event store (correlation id, microsecond timestamp, `synced_to_cloud` for edge sync). Each event from a workstation carries the work order, batch and step running there when it was reported. |
+| `ProductionContextResolver` | Finds the work order, batch and step running on a workstation at a given moment. |
 | `MachineMonitorService` | Read model for the live monitor: current state, today's availability, good/reject counts. |
 | `RuntimeMonitor` | Tracks whether each connection's background runtime is alive (see below). |
 
@@ -60,6 +61,31 @@ A tag declares what its value *means*:
 - `cycle_complete` → treated as a good-count pulse.
 - `telemetry` → numeric value stored on the current state's metadata (temperature, pressure…). Use `scale`/`offset`.
 - `alarm` → truthy value records an alarm event.
+
+### Machine data on the work order
+
+A machine is assigned to a workstation, not to an order, and does not need to
+know any order IDs. When a machine event is recorded (telemetry, alarm, state
+change, counter pulse), OpenMES looks up the batch step that was running on the
+event's workstation **at the time the machine reported it** and stores its
+`work_order_id`, `batch_id` and `batch_step_id` on the event.
+
+- A step runs from its `started_at` up to (not including) its `completed_at`.
+  A step without its own workstation runs on its batch's workstation.
+- The reported time decides, not the time of arrival: readings a gateway
+  buffered during an outage land on the step that was running when they were
+  taken.
+- When no step was running (changeover, downtime), or more than one was
+  (parallel orders on one station), the event keeps only its workstation. The
+  order is never guessed.
+
+A production counter can **follow the step in progress** instead of being pinned
+to one batch step (*Connectivity → Counters*, "Follow the step in progress on
+this workstation"). Each reading then counts on the step running when it was
+taken, so the counter does not need reassigning for every order. Readings taken
+while no step, or more than one, is running wait for review. A workstation has
+at most one following good-count channel, and a step with its own pinned
+good-count channel is left to that channel.
 
 ---
 

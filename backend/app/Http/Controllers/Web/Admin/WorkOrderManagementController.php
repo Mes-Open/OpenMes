@@ -647,7 +647,7 @@ class WorkOrderManagementController extends Controller
     public function complete(Request $request, WorkOrder $workOrder)
     {
         if ($workOrder->status !== WorkOrder::STATUS_IN_PROGRESS) {
-            return redirect()->back()->with('error', 'Only IN_PROGRESS work orders can be completed.');
+            return redirect()->back()->with('error', __('Only IN_PROGRESS work orders can be completed.'));
         }
 
         $validated = $request->validate([
@@ -655,7 +655,7 @@ class WorkOrderManagementController extends Controller
         ]);
 
         if (! WorkOrderService::complete($workOrder, (float) $validated['produced_qty'])) {
-            return redirect()->back()->with('error', 'Only IN_PROGRESS work orders can be completed.');
+            return redirect()->back()->with('error', __('Only IN_PROGRESS work orders can be completed.'));
         }
 
         return redirect()->back()->with('success', __('Work order :order completed with :quantity produced.', ['order' => $workOrder->order_no, 'quantity' => $validated['produced_qty']]));

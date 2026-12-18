@@ -100,7 +100,7 @@ function BatchRow({ batch, processSnapshot, workstationTypeNames = {}, onAssign 
                 onClick={() => setOpen((o) => !o)}
             >
                 <div className="flex items-center gap-3">
-                    <span className="font-semibold text-om-ink">Batch #{batch.batch_number}</span>
+                    <span className="font-semibold text-om-ink">{__('Batch #:number', { number: batch.batch_number })}</span>
                     <StatusPill
                         status={batch.removed_at ? 'blocked' : (BATCH_PILL_STATUS[batch.status] ?? 'pending')}
                         label={batch.removed_at ? __('Deleted batch') : batch.status.replace('_', ' ')}
@@ -161,8 +161,8 @@ function BatchRow({ batch, processSnapshot, workstationTypeNames = {}, onAssign 
                     />
                     {batch.started_at && (
                         <p className="text-xs text-om-faint pt-1">
-                            Started: {fmtDateTime(batch.started_at)}
-                            {batch.completed_at ? ` · Completed: ${fmtDateTime(batch.completed_at)}` : ''}
+                            {__('Started')}: {fmtDateTime(batch.started_at)}
+                            {batch.completed_at ? ` · ${__('Completed')}: ${fmtDateTime(batch.completed_at)}` : ''}
                         </p>
                     )}
                 </div>
@@ -313,13 +313,13 @@ export default function SupervisorWorkOrderShow() {
                         {status === 'PENDING' && (
                             <>
                                 <Button variant="primary" onClick={() => post('accept')}>
-                                    Accept
+                                    {__('Accept')}
                                 </Button>
                                 <Button
                                     variant="danger"
                                     onClick={() => confirm({ title: __('Reject this work order?') }, () => post('reject'))}
                                 >
-                                    Reject
+                                    {__('Reject')}
                                 </Button>
                             </>
                         )}
@@ -328,16 +328,16 @@ export default function SupervisorWorkOrderShow() {
                                 variant="danger"
                                 onClick={() => confirm({ title: __('Reject this work order?') }, () => post('reject'))}
                             >
-                                Reject
+                                {__('Reject')}
                             </Button>
                         )}
                         {status === 'IN_PROGRESS' && (
                             <>
                                 <Button variant="secondary" onClick={() => post('pause')}>
-                                    Pause
+                                    {__('Pause')}
                                 </Button>
                                 <Button variant="accent" onClick={() => setShowDoneModal(true)}>
-                                    Done
+                                    {__('Done')}
                                 </Button>
                             </>
                         )}
@@ -345,7 +345,7 @@ export default function SupervisorWorkOrderShow() {
                             approved change has been applied and answers with the reason (#182). */}
                         {['PAUSED', 'CHANGE_HOLD'].includes(status) && (
                             <Button variant="primary" onClick={() => post('resume')}>
-                                Resume
+                                {__('Resume')}
                             </Button>
                         )}
 
@@ -354,7 +354,7 @@ export default function SupervisorWorkOrderShow() {
                                 variant="primary"
                                 onClick={() => confirm({ title: __('Reopen this work order?') }, () => post('reopen'))}
                             >
-                                Reopen
+                                {__('Reopen')}
                             </Button>
                         ) : (
                             <>
