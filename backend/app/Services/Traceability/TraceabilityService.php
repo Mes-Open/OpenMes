@@ -153,7 +153,7 @@ class TraceabilityService
             // A quantity regraded out of a recalled lot is the same material under
             // another code: whatever consumed it is affected too, and what is still
             // in stock has to be found.
-            $frontier = $this->withReclassifiedLots($frontier, $visitedLotIds, $reclassified);
+            $frontier = $this->withReclassifiedLots($frontier, $visitedLotIds, $reclassified, $truncated);
 
             foreach ($frontier as $id) {
                 $visitedLotIds[$id] = true;
@@ -268,13 +268,16 @@ class TraceabilityService
     /**
      * The lot ids plus every lot regraded out of them by a reclassification,
      * transitively. Newly found lots are collected in $found for the result.
+     * The walk stops after MAX_DEPTH hops; if lots were still waiting to be
+     * followed at that point, $truncated is set so the recall is not shown as
+     * complete when it is not.
      *
      * @param  array<int, int>  $ids
      * @param  array<int, bool>  $visited
      * @param  array<int, MaterialLot>  $found
      * @return array<int, int>
      */
-    private function withReclassifiedLots(array $ids, array $visited, array &$found): array
+    private function withReclassifiedLots(array $ids, array $visited, array &$found, bool &$truncated): array
     {
         $all = array_fill_keys($ids, true);
         $next = $ids;
@@ -294,6 +297,12 @@ class TraceabilityService
                 $found[$child->id] = $child;
                 $next[] = $child->id;
             }
+        }
+
+        // Out of hops with lots still to follow: only a real child left
+        // unwalked makes the result incomplete.
+        if (! empty($next) && MaterialLot::withTrashed()->whereIn('reclassified_from_lot_id', $next)->exists()) {
+            $truncated = true;
         }
 
         return array_keys($all);

@@ -274,4 +274,60 @@ class ReclassificationLotLineageTest extends TestCase
         $this->assertSame('L-100', $node['ingredients'][0]['lot']['lot_number']);
         $this->assertSame('SUP-77', $node['ingredients'][0]['supplier_lot_no']);
     }
+
+    /**
+     * Builds a chain of lots, each regraded out of the one before, and returns
+     * them in order (the source lot first).
+     *
+     * @return array<int, MaterialLot>
+     */
+    private function regradeChain(int $links): array
+    {
+        $chain = [$this->sourceLot()];
+        for ($i = 1; $i <= $links; $i++) {
+            $chain[] = MaterialLot::factory()->create([
+                'lot_number' => 'L-100-R'.$i,
+                'material_id' => $this->target->id,
+                'status' => MaterialLot::STATUS_RELEASED,
+                'quantity_received' => 10,
+                'quantity_available' => 10,
+                'unit_of_measure' => 'kg',
+                'reclassified_from_lot_id' => $chain[$i - 1]->id,
+            ]);
+        }
+
+        return $chain;
+    }
+
+    public function test_recall_through_a_chain_longer_than_the_walk_says_it_is_incomplete(): void
+    {
+        $chain = $this->regradeChain(12);
+
+        $recall = app(TraceabilityService::class)->recallImpact(collect([$chain[0]->fresh()]));
+
+        $this->assertTrue($recall['truncated']);
+        $this->assertLessThan(12, count($recall['reclassified_lots']));
+    }
+
+    public function test_recall_through_a_chain_that_fits_the_walk_is_complete(): void
+    {
+        $chain = $this->regradeChain(10);
+
+        $wo = WorkOrder::factory()->create(['order_no' => 'WO-CHAIN-END']);
+        $batch = Batch::factory()->create(['work_order_id' => $wo->id]);
+        $step = BatchStep::factory()->create(['batch_id' => $batch->id, 'step_number' => 1]);
+        BatchStepLotConsumption::create([
+            'batch_step_id' => $step->id,
+            'material_lot_id' => end($chain)->id,
+            'quantity_consumed' => 5,
+            'consumed_at' => now(),
+            'recorded_by_id' => $this->supervisor->id,
+        ]);
+
+        $recall = app(TraceabilityService::class)->recallImpact(collect([$chain[0]->fresh()]));
+
+        $this->assertFalse($recall['truncated']);
+        $this->assertCount(10, $recall['reclassified_lots']);
+        $this->assertSame(['WO-CHAIN-END'], array_column($recall['work_orders'], 'order_no'));
+    }
 }

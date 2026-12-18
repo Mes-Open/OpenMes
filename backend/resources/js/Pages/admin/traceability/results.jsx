@@ -309,9 +309,10 @@ function RecallImpact({ recall }) {
                             )}
                         </li>
                     ))}
-                    {recall.truncated && <li className="pt-2 text-[12px] text-om-downtime">{__('Trace truncated (max depth reached).')}</li>}
                 </ul>
             )}
+            {/* Shown even with no orders listed: a cut-off walk may have missed them. */}
+            {recall.truncated && <p className="mt-3 text-[12px] text-om-downtime">{__('Trace truncated (max depth reached).')}</p>}
         </Card>
     );
 }
