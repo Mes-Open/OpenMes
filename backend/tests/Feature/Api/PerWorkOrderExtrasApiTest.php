@@ -112,6 +112,7 @@ class PerWorkOrderExtrasApiTest extends TestCase
     {
         Storage::fake('local');
         $wo = WorkOrder::factory()->create();
+        $this->operator->lines()->attach($wo->line_id);
 
         $r = $this->authOperator()->post('/api/v1/attachments', [
             'entity_type' => 'work_order',
@@ -147,8 +148,10 @@ class PerWorkOrderExtrasApiTest extends TestCase
     public function test_uploader_can_delete_own_attachment(): void
     {
         Storage::fake('local');
+        $wo = WorkOrder::factory()->create();
+        $this->operator->lines()->attach($wo->line_id);
         $a = Attachment::create([
-            'entity_type' => 'work_order', 'entity_id' => 1,
+            'entity_type' => 'work_order', 'entity_id' => $wo->id,
             'original_name' => 'a.jpg', 'storage_path' => 'attachments/a.jpg',
             'uploaded_by_id' => $this->operator->id,
         ]);

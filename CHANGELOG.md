@@ -7,6 +7,17 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+### Security
+
+- **Issue and attachment access over the API now follows the web screens.**
+  - Issues are listed and opened only within the user's own plant; operators see the issues
+    of their assigned lines and the ones they reported.
+  - Acknowledging, editing, resolving and closing an issue, recording its disposition and
+    managing its corrective actions now need the same permissions as on the Issues page
+    (Supervisor or Admin by default).
+  - Attachments can be listed, downloaded, uploaded and deleted only by users who can see
+    the work order, batch, issue or maintenance event they belong to.
+
 ### Added
 
 - **Production flow on the dashboard.** A new card under *Last 30 days* shows four
