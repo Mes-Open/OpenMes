@@ -3262,15 +3262,15 @@
             "guest": "deny",
             "Admin": "allow",
             "Supervisor": "allow",
-            "Operator": "allow",
-            "no-role": "allow"
+            "Operator": "deny",
+            "no-role": "deny"
         },
         "GET api/v1/attachments/{attachment}/download": {
             "guest": "deny",
             "Admin": "allow",
             "Supervisor": "allow",
-            "Operator": "allow",
-            "no-role": "allow"
+            "Operator": "deny",
+            "no-role": "deny"
         },
         "GET api/v1/audit-logs": {
             "guest": "deny",
@@ -3743,29 +3743,29 @@
             "Admin": "allow",
             "Supervisor": "allow",
             "Operator": "allow",
-            "no-role": "allow"
+            "no-role": "deny"
         },
         "GET api/v1/issues/stats/line": {
             "payload": true,
             "guest": "deny",
             "Admin": "allow",
             "Supervisor": "allow",
-            "Operator": "allow",
-            "no-role": "allow"
+            "Operator": "deny",
+            "no-role": "deny"
         },
         "GET api/v1/issues/{issue}": {
             "guest": "deny",
             "Admin": "allow",
             "Supervisor": "allow",
-            "Operator": "allow",
-            "no-role": "allow"
+            "Operator": "deny",
+            "no-role": "deny"
         },
         "GET api/v1/issues/{issue}/actions": {
             "guest": "deny",
             "Admin": "allow",
             "Supervisor": "allow",
-            "Operator": "allow",
-            "no-role": "allow"
+            "Operator": "deny",
+            "no-role": "deny"
         },
         "GET api/v1/label-templates": {
             "guest": "deny",
@@ -5597,10 +5597,10 @@
         },
         "PATCH api/v1/issues/{issue}": {
             "guest": "deny",
-            "Admin": "error",
-            "Supervisor": "error",
-            "Operator": "error",
-            "no-role": "error"
+            "Admin": "allow",
+            "Supervisor": "allow",
+            "Operator": "deny",
+            "no-role": "deny"
         },
         "PATCH api/v1/label-templates/{labelTemplate}": {
             "payload": true,
@@ -7064,7 +7064,7 @@
             "guest": "deny",
             "Admin": "allow",
             "Supervisor": "allow",
-            "Operator": "allow",
+            "Operator": "deny",
             "no-role": "deny"
         },
         "POST api/v1/batch-step-documents/{batchStepDocument}/validate": {
@@ -7496,38 +7496,38 @@
             "guest": "deny",
             "Admin": "allow",
             "Supervisor": "allow",
-            "Operator": "allow",
-            "no-role": "allow"
+            "Operator": "deny",
+            "no-role": "deny"
         },
         "POST api/v1/issues/{issue}/acknowledge": {
             "guest": "deny",
             "Admin": "allow",
             "Supervisor": "allow",
-            "Operator": "allow",
-            "no-role": "allow"
+            "Operator": "deny",
+            "no-role": "deny"
         },
         "POST api/v1/issues/{issue}/actions": {
             "payload": true,
             "guest": "deny",
             "Admin": "allow",
             "Supervisor": "allow",
-            "Operator": "allow",
-            "no-role": "allow"
+            "Operator": "deny",
+            "no-role": "deny"
         },
         "POST api/v1/issues/{issue}/close": {
             "guest": "deny",
             "Admin": "allow-422",
             "Supervisor": "allow-422",
-            "Operator": "allow-422",
-            "no-role": "allow-422"
+            "Operator": "deny",
+            "no-role": "deny"
         },
         "POST api/v1/issues/{issue}/resolve": {
             "payload": true,
             "guest": "deny",
             "Admin": "allow",
             "Supervisor": "allow",
-            "Operator": "allow",
-            "no-role": "allow"
+            "Operator": "deny",
+            "no-role": "deny"
         },
         "POST api/v1/issues/{issue}/rework-operations": {
             "payload": true,
@@ -9422,16 +9422,16 @@
             "guest": "deny",
             "Admin": "allow",
             "Supervisor": "allow",
-            "Operator": "allow",
-            "no-role": "allow"
+            "Operator": "deny",
+            "no-role": "deny"
         },
         "PUT api/v1/issues/{issue}/disposition": {
             "payload": true,
             "guest": "deny",
             "Admin": "allow",
             "Supervisor": "allow",
-            "Operator": "allow",
-            "no-role": "allow"
+            "Operator": "deny",
+            "no-role": "deny"
         },
         "PUT api/v1/schedule/operations/{operation}": {
             "payload": true,
