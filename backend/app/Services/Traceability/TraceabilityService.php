@@ -142,11 +142,18 @@ class TraceabilityService
         $frontier = $sourceLots->pluck('id')->filter()->unique()->values()->all();
         $truncated = false;
 
+        $reclassified = []; // lot_id => MaterialLot regraded out of a recalled lot
+
         for ($depth = 0; ! empty($frontier); $depth++) {
             if ($depth >= self::MAX_DEPTH) {
                 $truncated = true;
                 break;
             }
+
+            // A quantity regraded out of a recalled lot is the same material under
+            // another code: whatever consumed it is affected too, and what is still
+            // in stock has to be found.
+            $frontier = $this->withReclassifiedLots($frontier, $visitedLotIds, $reclassified, $truncated);
 
             foreach ($frontier as $id) {
                 $visitedLotIds[$id] = true;
@@ -242,6 +249,12 @@ class TraceabilityService
                 'material' => $lot->material?->name,
                 'supplier_lot_no' => $lot->supplier_lot_no,
             ])->values()->all(),
+            'reclassified_lots' => collect($reclassified)->values()->map(fn (MaterialLot $lot) => [
+                'lot_number' => $lot->lot_number,
+                'material' => $lot->material?->name,
+                'status' => $lot->status,
+                'quantity_available' => (float) $lot->quantity_available,
+            ])->all(),
             'work_orders' => $workOrders,
             'truncated' => $truncated,
             'totals' => [
@@ -250,6 +263,49 @@ class TraceabilityService
                 'quantity_consumed' => round(array_sum(array_column($workOrders, 'quantity_consumed')), 4),
             ],
         ];
+    }
+
+    /**
+     * The lot ids plus every lot regraded out of them by a reclassification,
+     * transitively. Newly found lots are collected in $found for the result.
+     * The walk stops after MAX_DEPTH hops; if lots were still waiting to be
+     * followed at that point, $truncated is set so the recall is not shown as
+     * complete when it is not.
+     *
+     * @param  array<int, int>  $ids
+     * @param  array<int, bool>  $visited
+     * @param  array<int, MaterialLot>  $found
+     * @return array<int, int>
+     */
+    private function withReclassifiedLots(array $ids, array $visited, array &$found, bool &$truncated): array
+    {
+        $all = array_fill_keys($ids, true);
+        $next = $ids;
+
+        for ($hop = 0; ! empty($next) && $hop < self::MAX_DEPTH; $hop++) {
+            $children = MaterialLot::withTrashed()
+                ->with('material:id,name')
+                ->whereIn('reclassified_from_lot_id', $next)
+                ->get();
+
+            $next = [];
+            foreach ($children as $child) {
+                if (isset($all[$child->id]) || isset($visited[$child->id])) {
+                    continue;
+                }
+                $all[$child->id] = true;
+                $found[$child->id] = $child;
+                $next[] = $child->id;
+            }
+        }
+
+        // Out of hops with lots still to follow: only a real child left
+        // unwalked makes the result incomplete.
+        if (! empty($next) && MaterialLot::withTrashed()->whereIn('reclassified_from_lot_id', $next)->exists()) {
+            $truncated = true;
+        }
+
+        return array_keys($all);
     }
 
     /**
@@ -372,6 +428,7 @@ class TraceabilityService
             'source_container_no' => $lot->source_container_no,
             'inspection_id' => $lot->inspection_id,
             'source_batch_id' => $lot->source_batch_id,
+            'reclassified_from' => null,
             'ingredients' => [],
             'truncated' => false,
         ];
@@ -390,6 +447,16 @@ class TraceabilityService
                     ->map(fn (MaterialLot $ingredient) => $this->backwardTraceLot($ingredient, $depth + 1))
                     ->values()
                     ->all();
+            }
+        } elseif ($lot->reclassified_from_lot_id) {
+            // Regraded out of another lot: that lot is where it came from.
+            $parent = MaterialLot::withTrashed()->with('material:id,name,code')->find($lot->reclassified_from_lot_id);
+            if ($parent) {
+                $node['reclassified_from'] = [
+                    'lot_number' => $parent->lot_number,
+                    'material' => $parent->material?->name,
+                ];
+                $node['ingredients'] = [$this->backwardTraceLot($parent, $depth + 1)];
             }
         }
 

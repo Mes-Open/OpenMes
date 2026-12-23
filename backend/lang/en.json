@@ -8326,5 +8326,7 @@
     "This line has :count workstation.|This line has :count workstations.": "This line has :count workstation.|This line has :count workstations.",
     "This time slot would put more than :count work orders on this line at the same time.": "This time slot would put more than :count work orders on this line at the same time.",
     "Schedule it anyway, or pick a different slot.": "Schedule it anyway, or pick a different slot.",
-    "Only IN_PROGRESS work orders can be completed.": "Only IN_PROGRESS work orders can be completed."
+    "Only IN_PROGRESS work orders can be completed.": "Only IN_PROGRESS work orders can be completed.",
+    "Reclassified into": "Reclassified into",
+    "Reclassified from lot": "Reclassified from lot"
 }

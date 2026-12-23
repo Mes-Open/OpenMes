@@ -8326,5 +8326,7 @@
     "This line has :count workstation.|This line has :count workstations.": "Liczba stanowisk na tej linii: :count.|Liczba stanowisk na tej linii: :count.|Liczba stanowisk na tej linii: :count.",
     "This time slot would put more than :count work orders on this line at the same time.": "W tym przedziale czasu na tej linii byłoby za dużo zleceń naraz (limit: :count).",
     "Schedule it anyway, or pick a different slot.": "Zaplanuj mimo to lub wybierz inny slot.",
-    "Only IN_PROGRESS work orders can be completed.": "Można zakończyć tylko zlecenia w toku (IN_PROGRESS)."
+    "Only IN_PROGRESS work orders can be completed.": "Można zakończyć tylko zlecenia w toku (IN_PROGRESS).",
+    "Reclassified into": "Przeklasyfikowano do",
+    "Reclassified from lot": "Przeklasyfikowano z partii"
 }
