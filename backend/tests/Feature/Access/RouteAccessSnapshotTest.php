@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Feature\Access;
 
+use App\Models\Attachment;
 use App\Models\BatchStep;
 use App\Models\BatchStepOutputValue;
 use App\Models\DowntimeReason;
@@ -19,6 +20,7 @@ use App\Models\SerialUnit;
 use App\Models\TemplateStep;
 use App\Models\User;
 use App\Models\Worker;
+use App\Models\WorkOrder;
 use App\Models\Workstation;
 use App\Sync\ShapeRegistry;
 use Illuminate\Contracts\Routing\UrlRoutable;
@@ -144,8 +146,6 @@ class RouteAccessSnapshotTest extends TestCase
         'GET admin/maintenance-events/{maintenance_event}',
         // Inline validation; an empty body reads a missing array key.
         'POST admin/lines/{line}/view-template',
-        // UpdateIssueRequest is not imported in Api\V1\IssueController.
-        'PATCH api/v1/issues/{issue}',
         // A session (SPA cookie) user has a TransientToken, which cannot be deleted.
         'POST api/auth/refresh',
     ];
@@ -500,6 +500,14 @@ class RouteAccessSnapshotTest extends TestCase
             $uri === 'api/collections/{name}' => ['params' => ['name' => $this->coreShapes()[0]]],
             str_ends_with($uri, 'batch-step-outputs/{batchStepOutputValue}/file') => ['params' => [
                 'batchStepOutputValue' => $this->variant(BatchStepOutputValue::class, ['file_path' => 'step-outputs/snapshot.png']),
+            ]],
+            // Access follows the record the file hangs on, so it needs a real one.
+            str_starts_with($uri, 'api/v1/attachments/{attachment}') => ['params' => [
+                'attachment' => $this->variant(Attachment::class, [
+                    'entity_type' => 'work_order',
+                    'entity_id' => $this->recordFor(WorkOrder::class)?->getKey(),
+                    'storage_path' => 'attachments/'.$this->storedFile('attachments/snapshot.txt'),
+                ]),
             ]],
             str_starts_with($uri, 'api/v1/system/settings/{key}') => ['params' => ['key' => $this->systemSetting()]],
             str_ends_with($uri, 'import/samples/{entity}'),

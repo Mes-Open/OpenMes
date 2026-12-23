@@ -4,7 +4,6 @@ namespace App\Http\Controllers\Api\V1;
 
 use App\Http\Controllers\Controller;
 use App\Models\Attachment;
-use App\Models\WorkOrder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Storage;
@@ -20,11 +19,8 @@ class AttachmentController extends Controller
             'entity_id' => ['required', 'integer'],
         ]);
 
-        // Authorize access to the parent entity to prevent IDOR
-        if ($request->entity_type === 'work_order') {
-            $workOrder = WorkOrder::findOrFail($request->entity_id);
-            $this->authorize('view', $workOrder);
-        }
+        // Access follows the record the files hang on (see AttachmentPolicy).
+        $this->authorize('viewAny', [Attachment::class, $request->input('entity_type'), $request->integer('entity_id')]);
 
         $attachments = Attachment::where('entity_type', $request->entity_type)
             ->where('entity_id', $request->entity_id)
@@ -39,18 +35,19 @@ class AttachmentController extends Controller
     {
         $this->authorize('view', $attachment);
         $attachment->load('uploadedBy');
+
         return response()->json(['data' => $attachment]);
     }
 
     public function store(Request $request): JsonResponse
     {
-        $this->authorize('create', Attachment::class);
-
         $request->validate([
             'entity_type' => ['required', 'string', Rule::in(['work_order', 'issue', 'batch', 'maintenance_event'])],
             'entity_id' => ['required', 'integer'],
             'file' => ['required', 'file', 'max:20480', 'mimes:jpg,jpeg,png,gif,webp,pdf,doc,docx,xls,xlsx,csv,txt,zip'], // 20 MB
         ]);
+
+        $this->authorize('create', [Attachment::class, $request->input('entity_type'), $request->integer('entity_id')]);
 
         $file = $request->file('file');
         $path = $file->store('attachments');
@@ -76,6 +73,7 @@ class AttachmentController extends Controller
         $this->authorize('delete', $attachment);
         Storage::delete($attachment->storage_path);
         $attachment->delete();
+
         return response()->json(['message' => 'Attachment deleted']);
     }
 
@@ -83,7 +81,7 @@ class AttachmentController extends Controller
     {
         $this->authorize('view', $attachment);
 
-        if (!Storage::exists($attachment->storage_path)) {
+        if (! Storage::exists($attachment->storage_path)) {
             return response()->json(['message' => 'File no longer exists on storage.'], 404);
         }
 

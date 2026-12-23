@@ -20,6 +20,7 @@ class IssueTest extends TestCase
     use RefreshDatabase;
 
     protected User $user;
+    protected User $supervisor;
     protected Line $line;
     protected WorkOrder $workOrder;
     protected IssueType $blockingIssueType;
@@ -35,6 +36,10 @@ class IssueTest extends TestCase
         $this->user->assignRole('Operator');
         $this->line = Line::factory()->create();
         $this->user->lines()->attach($this->line);
+
+        // Handling an issue (acknowledge / resolve / close) is a supervisor's job.
+        $this->supervisor = User::factory()->create();
+        $this->supervisor->assignRole('Supervisor');
 
         $productType = ProductType::factory()->create();
         $processTemplate = ProcessTemplate::factory()->create([
@@ -132,7 +137,7 @@ class IssueTest extends TestCase
             'reported_by_id' => $this->user->id,
         ]);
 
-        $response = $this->actingAs($this->user, 'sanctum')
+        $response = $this->actingAs($this->supervisor, 'sanctum')
             ->postJson("/api/v1/issues/{$issue->id}/acknowledge");
 
         $response->assertStatus(200);
@@ -140,7 +145,7 @@ class IssueTest extends TestCase
         $this->assertDatabaseHas('issues', [
             'id' => $issue->id,
             'status' => 'ACKNOWLEDGED',
-            'assigned_to_id' => $this->user->id,
+            'assigned_to_id' => $this->supervisor->id,
         ]);
 
         $issue->refresh();
@@ -159,7 +164,7 @@ class IssueTest extends TestCase
 
         $this->workOrder->update(['status' => 'BLOCKED']);
 
-        $response = $this->actingAs($this->user, 'sanctum')
+        $response = $this->actingAs($this->supervisor, 'sanctum')
             ->postJson("/api/v1/issues/{$issue->id}/resolve", [
                 'resolution_notes' => 'Fixed the problem',
             ]);
@@ -199,7 +204,7 @@ class IssueTest extends TestCase
         $this->workOrder->update(['status' => 'BLOCKED']);
 
         // Resolve first issue
-        $this->actingAs($this->user, 'sanctum')
+        $this->actingAs($this->supervisor, 'sanctum')
             ->postJson("/api/v1/issues/{$issue1->id}/resolve", [
                 'resolution_notes' => 'Fixed',
             ]);
@@ -211,7 +216,7 @@ class IssueTest extends TestCase
         ]);
 
         // Resolve second issue
-        $this->actingAs($this->user, 'sanctum')
+        $this->actingAs($this->supervisor, 'sanctum')
             ->postJson("/api/v1/issues/{$issue2->id}/resolve", [
                 'resolution_notes' => 'Also fixed',
             ]);
@@ -232,7 +237,7 @@ class IssueTest extends TestCase
             'status' => 'RESOLVED',
         ]);
 
-        $response = $this->actingAs($this->user, 'sanctum')
+        $response = $this->actingAs($this->supervisor, 'sanctum')
             ->postJson("/api/v1/issues/{$issue->id}/close");
 
         $response->assertStatus(200);
@@ -255,7 +260,7 @@ class IssueTest extends TestCase
             'status' => 'OPEN',
         ]);
 
-        $response = $this->actingAs($this->user, 'sanctum')
+        $response = $this->actingAs($this->supervisor, 'sanctum')
             ->postJson("/api/v1/issues/{$issue->id}/close");
 
         $response->assertStatus(422);
