@@ -3,7 +3,6 @@
 namespace Tests\Feature\Api;
 
 use App\Models\Batch;
-use App\Models\BatchStep;
 use App\Models\Issue;
 use App\Models\IssueType;
 use App\Models\Line;
@@ -180,23 +179,7 @@ class WorkOrderTransitionsTest extends TestCase
         $this->assertEquals(Batch::STATUS_CANCELLED, $batch->fresh()->status);
     }
 
-    public function test_admin_can_delete_pending_batch_with_no_started_steps(): void
-    {
-        $wo = $this->makeWO();
-        $batch = Batch::factory()->create(['work_order_id' => $wo->id, 'status' => Batch::STATUS_PENDING]);
-
-        $this->authAdmin()->deleteJson("/api/v1/batches/{$batch->id}")->assertStatus(200);
-        $this->assertSoftDeleted('batches', ['id' => $batch->id]);
-    }
-
-    public function test_cannot_delete_batch_with_started_steps(): void
-    {
-        $wo = $this->makeWO();
-        $batch = Batch::factory()->create(['work_order_id' => $wo->id, 'status' => Batch::STATUS_PENDING]);
-        BatchStep::factory()->create(['batch_id' => $batch->id, 'status' => BatchStep::STATUS_IN_PROGRESS]);
-
-        $this->authAdmin()->deleteJson("/api/v1/batches/{$batch->id}")->assertStatus(422);
-    }
+    // Deleting a batch: see BatchDeleteApiTest.
 
     // ── Issue delete ───────────────────────────────────────────────────────
 

@@ -61,7 +61,7 @@ class Batch extends Model
         'udi_code',
         'scrap_qty',
         'notes',
-        // Deleted from the operator screen (#478): cancelled, kept visible as "Deleted".
+        // Deleted by a user (#478): cancelled, kept visible as "Deleted".
         'removed_at',
         'removed_by_id',
     ];
@@ -159,7 +159,25 @@ class Batch extends Model
             && ! SerialUnit::where('batch_id', $this->id)->exists();
     }
 
-    /** Who deleted it from the operator screen (#478) — still named after their account is deleted. */
+    /**
+     * Refuse to record anything on a deleted batch (#478). Run it inside the
+     * transaction that writes the record: it locks the order, then the batch, in
+     * the order deleting does, so a deletion cannot slip in between.
+     *
+     * @throws \DomainException when the batch has been deleted (message meant for the user)
+     */
+    public function guardNotDeleted(): void
+    {
+        WorkOrder::withoutGlobalScopes()->whereKey($this->work_order_id)->lockForUpdate()->first(['id']);
+        $current = self::withoutGlobalScopes()->whereKey($this->getKey())->lockForUpdate()
+            ->first(['id', 'batch_number', 'removed_at']);
+
+        if ($current?->removed_at !== null) {
+            throw new \DomainException(__('Batch #:number has been deleted; nothing can be recorded on it.', ['number' => $current->batch_number]));
+        }
+    }
+
+    /** Who deleted it (#478) — still named after their account is deleted. */
     public function removedBy(): BelongsTo
     {
         return $this->belongsTo(User::class, 'removed_by_id')->withTrashed();

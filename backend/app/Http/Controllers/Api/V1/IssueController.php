@@ -99,7 +99,11 @@ class IssueController extends Controller
 
         $data['reported_by_id'] = $request->user()->id;
 
-        $issue = $this->issueService->createIssue($data);
+        try {
+            $issue = $this->issueService->createIssue($data);
+        } catch (\DomainException $e) {
+            return response()->json(['message' => $e->getMessage()], 422);
+        }
 
         return response()->json([
             'data' => $issue,

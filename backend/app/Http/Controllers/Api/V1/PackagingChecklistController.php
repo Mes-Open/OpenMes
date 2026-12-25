@@ -39,7 +39,7 @@ class PackagingChecklistController extends Controller
                 'message' => 'Packaging checklist submitted',
                 'data' => $checklist->fresh(),
             ], 201);
-        } catch (\RuntimeException $e) {
+        } catch (\RuntimeException|\DomainException $e) {
             return response()->json(['message' => $e->getMessage()], 422);
         }
     }

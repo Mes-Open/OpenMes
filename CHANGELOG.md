@@ -560,6 +560,17 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
   with who deleted it and when, on the operator's, supervisor's and admin's order pages and in
   traceability. Its number is not reused; its LOT is freed, so the batch can be made again with the
   same LOT. No more work can be recorded on a cancelled batch (#478).
+- **Deleting a batch over the API follows the same rules as on the screen.**
+  `DELETE /api/v1/batches/{id}` had looser rules of its own: it ignored the setting, held or closed
+  orders and anything recorded on the batch, and it hid the batch. It also refused a batch whose
+  first step was ready to start. It now needs *Allow deleting batches* to be on, and otherwise
+  returns `422` with the reason; the deleted batch stays listed as cancelled, with who deleted it
+  and when, and its LOT is freed (#478).
+- **A deleted batch takes no more confirmations or checks.** Process confirmations, quality checks,
+  packaging checklists, instruction acknowledgements and, over the API, step documents and
+  issues on a step were still accepted on it. They are now refused with the reason. The operator
+  queues (the mobile app's, and the routing graph on the web station) no longer show a cancelled or
+  deleted batch as the one to work on (#478).
 
 - **A copy of a module no longer shows up as a second install.** Any directory under `modules/`
   with a `module.json` was listed, so an updater's rollback copy appeared in *Admin → Modules*

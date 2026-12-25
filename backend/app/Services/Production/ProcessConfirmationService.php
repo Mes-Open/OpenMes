@@ -6,6 +6,7 @@ use App\Models\Batch;
 use App\Models\BatchStep;
 use App\Models\ProcessConfirmation;
 use App\Models\User;
+use Illuminate\Support\Facades\DB;
 
 class ProcessConfirmationService
 {
@@ -14,15 +15,19 @@ class ProcessConfirmationService
      */
     public function confirm(Batch $batch, User $user, string $type = ProcessConfirmation::TYPE_PARAMETERS, ?BatchStep $step = null, ?string $notes = null, ?string $value = null): ProcessConfirmation
     {
-        return ProcessConfirmation::create([
-            'batch_id' => $batch->id,
-            'batch_step_id' => $step?->id,
-            'confirmed_by' => $user->id,
-            'confirmed_at' => now(),
-            'confirmation_type' => $type,
-            'notes' => $notes ?? 'Process parameters confirmed as per formula.',
-            'value' => $value,
-        ]);
+        return DB::transaction(function () use ($batch, $user, $type, $step, $notes, $value) {
+            $batch->guardNotDeleted();
+
+            return ProcessConfirmation::create([
+                'batch_id' => $batch->id,
+                'batch_step_id' => $step?->id,
+                'confirmed_by' => $user->id,
+                'confirmed_at' => now(),
+                'confirmation_type' => $type,
+                'notes' => $notes ?? 'Process parameters confirmed as per formula.',
+                'value' => $value,
+            ]);
+        });
     }
 
     /**

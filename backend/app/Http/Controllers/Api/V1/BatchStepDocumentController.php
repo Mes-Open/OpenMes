@@ -8,6 +8,7 @@ use App\Models\BatchStep;
 use App\Models\BatchStepDocument;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 
 /**
  * Shop-floor document control: attach mandatory/validatable documents to a step
@@ -32,15 +33,24 @@ class BatchStepDocumentController extends Controller
             'uploaded_by_id' => $request->user()->id,
         ];
 
-        if ($request->hasFile('file')) {
-            $file = $request->file('file');
-            $data['file_path'] = $file->store('batch-step-documents');
-            $data['original_name'] = $file->getClientOriginalName();
-            $data['mime_type'] = $file->getClientMimeType();
-            $data['file_size'] = $file->getSize();
-        }
+        try {
+            $document = DB::transaction(function () use ($request, $batchStep, $data) {
+                // Before the file is stored, so a refusal leaves nothing behind.
+                $batchStep->batch->guardNotDeleted();
 
-        $document = BatchStepDocument::create($data);
+                if ($request->hasFile('file')) {
+                    $file = $request->file('file');
+                    $data['file_path'] = $file->store('batch-step-documents');
+                    $data['original_name'] = $file->getClientOriginalName();
+                    $data['mime_type'] = $file->getClientMimeType();
+                    $data['file_size'] = $file->getSize();
+                }
+
+                return BatchStepDocument::create($data);
+            });
+        } catch (\DomainException $e) {
+            return response()->json(['message' => $e->getMessage()], 422);
+        }
 
         return response()->json([
             'message' => __('Document attached.'),

@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Enums\IssueDisposition;
 use App\Models\Batch;
+use App\Models\BatchStep;
 use App\Models\Issue;
 use App\Models\Line;
 use App\Models\ScrapEntry;
@@ -28,10 +29,16 @@ class IssueService
 
     /**
      * Create a new issue and optionally block the work order.
+     *
+     * @throws \DomainException when it names a step of a deleted batch (#478)
      */
     public function createIssue(array $data): Issue
     {
         return DB::transaction(function () use ($data) {
+            if (isset($data['batch_step_id'])) {
+                BatchStep::find($data['batch_step_id'])?->batch?->guardNotDeleted();
+            }
+
             // Set reported_at timestamp
             $data['reported_at'] = now();
             $data['status'] = Issue::STATUS_OPEN;

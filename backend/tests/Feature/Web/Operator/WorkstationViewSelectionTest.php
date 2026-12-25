@@ -128,6 +128,22 @@ class WorkstationViewSelectionTest extends TestCase
             ->assertInertia(fn (AssertableInertia $page) => $page->has('workOrders.0.routing', 0));
     }
 
+    public function test_the_routing_graph_skips_a_cancelled_or_deleted_batch(): void
+    {
+        \App\Support\ProductionFlow::set(\App\Support\ProductionFlow::TRANSFER);
+        $live = $this->atStationB->batches()->first();
+        $live->update(['status' => Batch::STATUS_IN_PROGRESS, 'batch_number' => 2]);
+        $deleted = Batch::factory()->create([
+            'work_order_id' => $this->atStationB->id, 'batch_number' => 1,
+            'status' => Batch::STATUS_CANCELLED, 'removed_at' => now(),
+        ]);
+        BatchStep::factory()->create(['batch_id' => $deleted->id, 'step_number' => 1]);
+
+        $this->workstationView('?workstation='.$this->stationB->id)
+            ->assertInertia(fn (AssertableInertia $page) => $page
+                ->where('workOrders.0.routing.0.batch_id', $live->id));
+    }
+
     public function test_without_a_selection_the_whole_line_is_shown(): void
     {
         $this->workstationView()

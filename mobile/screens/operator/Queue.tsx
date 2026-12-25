@@ -82,9 +82,10 @@ function boardStatusFor(wo: WorkOrder, lineStatuses: LineStatus[]): LineStatus |
   return lineStatuses.find((s) => s.id === wo.line_status_id) ?? null;
 }
 
-/** A WO is "ready" at a workstation when a batch has a PENDING/IN_PROGRESS step there. */
+/** A WO is "ready" at a workstation when a batch (not a cancelled one) has a PENDING/IN_PROGRESS step there. */
 function currentStepAt(wo: WorkOrder, workstationId: number) {
   for (const b of wo.batches ?? []) {
+    if (b.status === 'CANCELLED') continue; // cancelled or deleted: its steps keep their status
     const step = (b.steps ?? []).find(
       (s) =>
         s.workstation_id != null &&

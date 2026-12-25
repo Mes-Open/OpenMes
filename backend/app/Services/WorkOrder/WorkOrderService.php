@@ -1001,6 +1001,10 @@ class WorkOrderService
                 throw new \DomainException(__('A change request is to take effect from batch #:number, so it cannot be deleted.', ['number' => $locked->batch_number]));
             }
 
+            if ($locked->status === Batch::STATUS_CANCELLED) {
+                throw new \DomainException(__('Batch #:number is already cancelled or deleted.', ['number' => $locked->batch_number]));
+            }
+
             if (! $locked->isUntouched()) {
                 throw new \DomainException(__('Batch #:number has already been worked on, so it cannot be deleted.', ['number' => $locked->batch_number]));
             }

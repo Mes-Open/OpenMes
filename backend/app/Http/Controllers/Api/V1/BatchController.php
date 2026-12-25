@@ -181,28 +181,19 @@ class BatchController extends Controller
     }
 
     /**
-     * Delete a batch (only when PENDING and no started steps).
+     * Delete a batch nobody has worked on yet, by the same rules as the operator
+     * screen (#478): only when the plant allows it, and the batch stays listed
+     * as cancelled, with who deleted it and when.
      */
-    public function destroy(Batch $batch): JsonResponse
+    public function destroy(Request $request, Batch $batch): JsonResponse
     {
         $this->authorize('delete', $batch->workOrder);
 
-        if ($batch->status !== Batch::STATUS_PENDING) {
-            return response()->json([
-                'message' => 'Only PENDING batches can be deleted.',
-            ], 422);
+        try {
+            $this->workOrderService->deleteUntouchedBatch($batch, $request->user());
+        } catch (\DomainException $e) {
+            return response()->json(['message' => $e->getMessage()], 422);
         }
-
-        $hasStarted = $batch->steps()
-            ->whereNotIn('status', [\App\Models\BatchStep::STATUS_PENDING])
-            ->exists();
-        if ($hasStarted) {
-            return response()->json([
-                'message' => 'Cannot delete batch with started steps.',
-            ], 422);
-        }
-
-        $batch->delete();
 
         return response()->json(['message' => 'Batch deleted']);
     }

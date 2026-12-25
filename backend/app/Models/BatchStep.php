@@ -10,6 +10,7 @@ use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Support\Facades\DB;
 
 class BatchStep extends Model
 {
@@ -302,12 +303,18 @@ class BatchStep extends Model
      * when nothing has been recorded yet, so two concurrent acknowledgements
      * can't overwrite each other's audit stamp. Mirrors
      * BatchStepDocument::markValidated().
+     *
+     * @throws \DomainException when the batch has been deleted (#478)
      */
     public function markReadConfirmed(User $user): void
     {
-        static::whereKey($this->getKey())
-            ->whereNull('confirmed_at')
-            ->update(['confirmed_at' => now(), 'confirmed_by' => $user->id]);
+        DB::transaction(function () use ($user) {
+            $this->batch->guardNotDeleted();
+
+            static::whereKey($this->getKey())
+                ->whereNull('confirmed_at')
+                ->update(['confirmed_at' => now(), 'confirmed_by' => $user->id]);
+        });
 
         $this->refresh();
     }

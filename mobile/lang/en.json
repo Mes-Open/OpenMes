@@ -4664,5 +4664,7 @@
     "Downtime by type": "Downtime by type",
     "By reason": "By reason",
     "Finished work orders": "Finished work orders",
-    "Linked work order": "Linked work order"
+    "Linked work order": "Linked work order",
+    "The batch stays listed as cancelled and its LOT is freed. Only allowed while nobody has worked on it.": "The batch stays listed as cancelled and its LOT is freed. Only allowed while nobody has worked on it.",
+    "This will mark the batch as CANCELLED. Continue?": "This will mark the batch as CANCELLED. Continue?"
 }

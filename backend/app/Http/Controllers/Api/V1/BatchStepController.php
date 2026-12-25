@@ -108,7 +108,14 @@ class BatchStepController extends Controller
             ], 422);
         }
 
-        $batchStep->markReadConfirmed($request->user());
+        try {
+            $batchStep->markReadConfirmed($request->user());
+        } catch (\DomainException $e) {
+            return response()->json([
+                'message' => $e->getMessage(),
+                'errors' => ['step' => [$e->getMessage()]],
+            ], 422);
+        }
 
         return response()->json([
             'message' => 'Instructions acknowledged',
