@@ -1310,15 +1310,15 @@
             "guest": "deny",
             "Admin": "allow",
             "Supervisor": "allow",
-            "Operator": "allow",
-            "no-role": "allow"
+            "Operator": "deny",
+            "no-role": "deny"
         },
         "DELETE api/v1/employee-activity-custom-types/{employeeActivityCustomType}": {
             "guest": "deny",
             "Admin": "allow",
-            "Supervisor": "allow",
-            "Operator": "allow",
-            "no-role": "allow"
+            "Supervisor": "deny",
+            "Operator": "deny",
+            "no-role": "deny"
         },
         "DELETE api/v1/engineering-documents/{engineeringDocument}": {
             "guest": "deny",
@@ -3522,8 +3522,8 @@
             "guest": "deny",
             "Admin": "allow",
             "Supervisor": "allow",
-            "Operator": "allow",
-            "no-role": "allow"
+            "Operator": "deny",
+            "no-role": "deny"
         },
         "GET api/v1/engineering-documents": {
             "guest": "deny",
@@ -5545,15 +5545,15 @@
             "guest": "deny",
             "Admin": "allow",
             "Supervisor": "allow",
-            "Operator": "allow",
-            "no-role": "allow"
+            "Operator": "deny",
+            "no-role": "deny"
         },
         "PATCH api/v1/employee-activity-custom-types/{employeeActivityCustomType}": {
             "guest": "deny",
             "Admin": "allow",
-            "Supervisor": "allow",
-            "Operator": "allow",
-            "no-role": "allow"
+            "Supervisor": "deny",
+            "Operator": "deny",
+            "no-role": "deny"
         },
         "PATCH api/v1/erp/webhooks/{webhookId}": {
             "unresolved": [
@@ -7314,16 +7314,16 @@
             "guest": "deny",
             "Admin": "allow-422",
             "Supervisor": "allow-422",
-            "Operator": "allow-422",
-            "no-role": "allow-422"
+            "Operator": "deny",
+            "no-role": "deny"
         },
         "POST api/v1/employee-activity-custom-types": {
             "payload": true,
             "guest": "deny",
             "Admin": "allow",
-            "Supervisor": "allow",
-            "Operator": "allow",
-            "no-role": "allow"
+            "Supervisor": "deny",
+            "Operator": "deny",
+            "no-role": "deny"
         },
         "POST api/v1/engineering-documents": {
             "payload": true,
