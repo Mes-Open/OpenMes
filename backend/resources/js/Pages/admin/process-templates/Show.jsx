@@ -269,6 +269,7 @@ function Isa95StepFields({ data, setData, workstationTypes = [] }) {
                     label={__('Setup time (minutes)')}
                     type="number"
                     min="0"
+                    step="0.001"
                     value={data.setup_time_minutes}
                     onChange={(v) => setData('setup_time_minutes', v)}
                     placeholder={__('fixed, per run')}
@@ -279,7 +280,7 @@ function Isa95StepFields({ data, setData, workstationTypes = [] }) {
                     label={__('Run time per unit (minutes)')}
                     type="number"
                     min="0"
-                    step="0.01"
+                    step="0.001"
                     value={data.run_time_per_unit_minutes}
                     onChange={(v) => setData('run_time_per_unit_minutes', v)}
                     placeholder={__('× quantity')}
@@ -514,6 +515,7 @@ function AddStepForm({ productType, processTemplate, processSegments, workstatio
                         label={__('Estimated Duration (minutes)')}
                         type="number"
                         min="0"
+                        step="0.001"
                         value={data.estimated_duration_minutes}
                         onChange={(v) => setData('estimated_duration_minutes', v)}
                         placeholder={__('e.g., 15')}
@@ -647,6 +649,7 @@ function EditStepForm({ step, productType, processTemplate, processSegments, wor
                         label={__('Estimated Duration (minutes)')}
                         type="number"
                         min="0"
+                        step="0.001"
                         value={data.estimated_duration_minutes}
                         onChange={(v) => setData('estimated_duration_minutes', v)}
                     />

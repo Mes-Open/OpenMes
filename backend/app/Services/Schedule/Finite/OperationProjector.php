@@ -95,13 +95,15 @@ class OperationProjector
         $perUnit = $step['run_time_per_unit_minutes'] ?? null;
 
         if ($setup !== null || $perUnit !== null) {
-            $setupMinutes = (int) round((float) ($setup ?? 0));
+            $setupMinutes = (int) ceil((float) ($setup ?? 0));
             $runMinutes = (int) ceil((float) ($perUnit ?? 0) * $qty);
 
             return $setupMinutes + $runMinutes > 0 ? [$setupMinutes, $runMinutes] : [null, null];
         }
 
-        $estimate = (int) ($step['estimated_duration_minutes'] ?? 0);
+        // The plan runs on whole minutes; a fractional estimate rounds up, so a
+        // 0.5-minute step still takes a slot instead of vanishing.
+        $estimate = (int) ceil((float) ($step['estimated_duration_minutes'] ?? 0));
 
         return $estimate > 0 ? [null, $estimate] : [null, null];
     }

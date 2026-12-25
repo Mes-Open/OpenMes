@@ -27,9 +27,9 @@ use App\Models\User;
 use App\Models\WorkOrder;
 use App\Models\WorkOrderPlacement;
 use App\Models\Workstation;
+use Database\Seeders\Concerns\SeedsDemoAccounts;
 use Illuminate\Database\Seeder;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Hash;
 use Spatie\Permission\Models\Role;
 
 /**
@@ -60,6 +60,7 @@ use Spatie\Permission\Models\Role;
 class PanelFurnitureDemoSeeder extends Seeder
 {
     use \Database\Seeders\Concerns\PlansStartedWorkInThePast;
+    use SeedsDemoAccounts;
 
     public function run(): void
     {
@@ -369,15 +370,14 @@ class PanelFurnitureDemoSeeder extends Seeder
 
         $users = [];
 
-        $supervisor = User::updateOrCreate(
+        $supervisor = $this->demoUser(
             ['username' => 'daniel.fenwick'],
             [
                 'name' => 'Daniel Fenwick',
                 'email' => 'daniel.fenwick@ashcroftpanel.local',
-                'password' => Hash::make('Supervisor1!'),
                 'account_type' => 'user',
-                'force_password_change' => false,
-            ]
+            ],
+            'Supervisor',
         );
         if ($supervisorRole && ! $supervisor->hasRole('Supervisor')) {
             $supervisor->assignRole($supervisorRole);
@@ -394,15 +394,14 @@ class PanelFurnitureDemoSeeder extends Seeder
         ];
 
         foreach ($operatorDefs as $def) {
-            $user = User::updateOrCreate(
+            $user = $this->demoUser(
                 ['username' => $def['username']],
                 [
                     'name' => $def['name'],
                     'email' => $def['email'],
-                    'password' => Hash::make('Operator1!'),
                     'account_type' => 'user',
-                    'force_password_change' => false,
-                ]
+                ],
+                'Operator',
             );
             if ($operatorRole && ! $user->hasRole('Operator')) {
                 $user->assignRole($operatorRole);

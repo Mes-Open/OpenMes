@@ -8328,5 +8328,10 @@
     "Schedule it anyway, or pick a different slot.": "Schedule it anyway, or pick a different slot.",
     "Only IN_PROGRESS work orders can be completed.": "Only IN_PROGRESS work orders can be completed.",
     "Reclassified into": "Reclassified into",
-    "Reclassified from lot": "Reclassified from lot"
+    "Reclassified from lot": "Reclassified from lot",
+    "Example accounts created": "Example accounts created",
+    "Shown once — copy them now": "Shown once — copy them now",
+    "I have saved these": "I have saved these",
+    "These passwords are shown only now": "These passwords are shown only now",
+    "Each account must set a new password at first sign-in. Save or share these credentials before closing — they cannot be shown again.": "Each account must set a new password at first sign-in. Save or share these credentials before closing — they cannot be shown again."
 }
