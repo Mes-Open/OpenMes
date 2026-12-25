@@ -567,8 +567,8 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
   returns `422` with the reason; the deleted batch stays listed as cancelled, with who deleted it
   and when, and its LOT is freed (#478).
 - **A deleted batch takes no more confirmations or checks.** Process confirmations, quality checks,
-  packaging checklists and, over the API, problems reported on a step were still accepted on it.
-  They are now refused with the reason. The operator
+  packaging checklists, instruction acknowledgements and, over the API, step documents and
+  issues on a step were still accepted on it. They are now refused with the reason. The operator
   queues (the mobile app's, and the routing graph on the web station) no longer show a cancelled or
   deleted batch as the one to work on (#478).
 

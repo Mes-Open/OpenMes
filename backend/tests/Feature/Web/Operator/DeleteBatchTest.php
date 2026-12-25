@@ -212,7 +212,11 @@ class DeleteBatchTest extends TestCase
         ] as $route => $payload) {
             $this->actingAsOperator()->post(route($route, $batch), $payload)->assertSessionHas('error', $refusal);
         }
+        $step = $batch->steps()->where('step_number', 1)->firstOrFail();
+        $step->update(['requires_confirmation' => true]);
+        $this->actingAsOperator()->post(route('operator.batch-step.confirm-instructions', $step))->assertSessionHas('error', $refusal);
 
+        $this->assertNull($step->fresh()->confirmed_at);
         $this->assertDatabaseCount('process_confirmations', 0);
         $this->assertDatabaseCount('quality_checks', 0);
         $this->assertDatabaseCount('packaging_checklists', 0);

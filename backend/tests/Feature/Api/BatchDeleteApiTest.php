@@ -12,7 +12,9 @@ use App\Services\WorkOrder\WorkOrderService;
 use App\Support\ProductionRules;
 use Database\Seeders\RolesAndPermissionsSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Testing\TestResponse;
 use Laravel\Sanctum\Sanctum;
 use Tests\TestCase;
@@ -149,7 +151,22 @@ class BatchDeleteApiTest extends TestCase
         $this->postJson("/api/v1/batch-steps/{$step->id}/problem", ['issue_type_id' => $type->id, 'title' => 'Jam'])
             ->assertUnprocessable()
             ->assertJsonPath('errors.issue.0', $refusal);
+        // The general issue endpoint can name the step too.
+        $this->postJson('/api/v1/issues', [
+            'work_order_id' => $batch->work_order_id, 'batch_step_id' => $step->id, 'issue_type_id' => $type->id, 'title' => 'Jam',
+        ])->assertUnprocessable()->assertJsonPath('message', $refusal);
+        $step->update(['requires_confirmation' => true]);
+        $this->postJson("/api/v1/batch-steps/{$step->id}/confirm-instructions")
+            ->assertUnprocessable()
+            ->assertJsonPath('errors.step.0', $refusal);
+        Storage::fake();
+        $this->postJson("/api/v1/batch-steps/{$step->id}/documents", [
+            'name' => 'SOP', 'file' => UploadedFile::fake()->create('sop.pdf', 10, 'application/pdf'),
+        ])->assertUnprocessable()->assertJsonPath('message', $refusal);
 
+        $this->assertNull($step->fresh()->confirmed_at);
+        $this->assertDatabaseCount('batch_step_documents', 0);
+        $this->assertSame([], Storage::allFiles());
         $this->assertDatabaseCount('process_confirmations', 0);
         $this->assertDatabaseCount('quality_checks', 0);
         $this->assertDatabaseCount('packaging_checklists', 0);
@@ -167,6 +184,17 @@ class BatchDeleteApiTest extends TestCase
         foreach (self::records() as $path => $payload) {
             $this->postJson("/api/v1/batches/{$batch->id}/{$path}", $payload)->assertCreated();
         }
+
+        $step = $batch->steps()->where('step_number', 1)->firstOrFail();
+        $step->update(['requires_confirmation' => true]);
+        $this->postJson("/api/v1/batch-steps/{$step->id}/confirm-instructions")->assertOk();
+        $this->postJson("/api/v1/batch-steps/{$step->id}/documents", ['name' => 'SOP'])->assertCreated();
+        $this->postJson('/api/v1/issues', [
+            'work_order_id' => $batch->work_order_id,
+            'batch_step_id' => $step->id,
+            'issue_type_id' => IssueType::factory()->create()->id,
+            'title' => 'Scratched',
+        ])->assertCreated();
     }
 
     /** @return array<string, array<string, mixed>> path under the batch => a valid body */

@@ -228,7 +228,11 @@ class BatchController extends Controller
             return back()->with('error', __('This step does not require read-confirmation.'));
         }
 
-        $batchStep->markReadConfirmed($request->user());
+        try {
+            $batchStep->markReadConfirmed($request->user());
+        } catch (\DomainException $e) {
+            return back()->with('error', $e->getMessage());
+        }
 
         return back()->with('success', __('Instructions acknowledged.'));
     }

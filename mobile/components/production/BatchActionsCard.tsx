@@ -1,6 +1,7 @@
 import { Alert, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { FontAwesome } from '@expo/vector-icons';
+import { useTranslation } from 'react-i18next';
 
 import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
@@ -18,6 +19,7 @@ interface Props {
 
 export function BatchActionsCard({ batch }: Props) {
   const router = useRouter();
+  const { t } = useTranslation();
 
   const cancel = useCancelBatch(batch.id, batch.work_order_id);
   const release = useReleaseBatch(batch.id, batch.work_order_id);
@@ -28,9 +30,9 @@ export function BatchActionsCard({ batch }: Props) {
   const isTerminal = batch.status === 'DONE' || batch.status === 'CANCELLED';
 
   const confirmAction = (title: string, message: string, action: () => void) => {
-    Alert.alert(title, message, [
-      { text: 'Cancel', style: 'cancel' },
-      { text: title, style: 'destructive', onPress: action },
+    Alert.alert(t(title), t(message), [
+      { text: t('Cancel'), style: 'cancel' },
+      { text: t(title), style: 'destructive', onPress: action },
     ]);
   };
 
@@ -48,7 +50,7 @@ export function BatchActionsCard({ batch }: Props) {
             leftIcon={<FontAwesome name="industry" size={14} color="#fff" />}
             onPress={() =>
               release.mutate('for_production', {
-                onError: (e: Error) => Alert.alert('Release failed', e.message),
+                onError: (e: Error) => Alert.alert(t('Release failed'), e.message),
               })
             }
             loading={release.isPending}
@@ -59,7 +61,7 @@ export function BatchActionsCard({ batch }: Props) {
             leftIcon={<FontAwesome name="truck" size={14} color="#fff" />}
             onPress={() =>
               release.mutate('for_sale', {
-                onError: (e: Error) => Alert.alert('Release failed', e.message),
+                onError: (e: Error) => Alert.alert(t('Release failed'), e.message),
               })
             }
             loading={release.isPending}
@@ -78,7 +80,7 @@ export function BatchActionsCard({ batch }: Props) {
               'This will mark the batch as CANCELLED. Continue?',
               () =>
                 cancel.mutate(undefined, {
-                  onError: (e: Error) => Alert.alert('Cancel failed', e.message),
+                  onError: (e: Error) => Alert.alert(t('Cancel failed'), e.message),
                 }),
             )
           }
@@ -98,7 +100,7 @@ export function BatchActionsCard({ batch }: Props) {
               () =>
                 del.mutate(undefined, {
                   onSuccess: () => router.back(),
-                  onError: (e: Error) => Alert.alert('Delete failed', e.message),
+                  onError: (e: Error) => Alert.alert(t('Delete failed'), e.message),
                 }),
             )
           }

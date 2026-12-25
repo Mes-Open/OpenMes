@@ -8330,5 +8330,7 @@
     "Reclassified into": "Reclassified into",
     "Reclassified from lot": "Reclassified from lot",
     "Batch #:number is already cancelled or deleted.": "Batch #:number is already cancelled or deleted.",
-    "Batch #:number has been deleted; nothing can be recorded on it.": "Batch #:number has been deleted; nothing can be recorded on it."
+    "Batch #:number has been deleted; nothing can be recorded on it.": "Batch #:number has been deleted; nothing can be recorded on it.",
+    "The batch stays listed as cancelled and its LOT is freed. Only allowed while nobody has worked on it.": "The batch stays listed as cancelled and its LOT is freed. Only allowed while nobody has worked on it.",
+    "This will mark the batch as CANCELLED. Continue?": "This will mark the batch as CANCELLED. Continue?"
 }

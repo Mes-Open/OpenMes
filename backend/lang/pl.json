@@ -8330,5 +8330,7 @@
     "Reclassified into": "Przeklasyfikowano do",
     "Reclassified from lot": "Przeklasyfikowano z partii",
     "Batch #:number is already cancelled or deleted.": "Partia #:number jest już anulowana albo usunięta.",
-    "Batch #:number has been deleted; nothing can be recorded on it.": "Partia #:number została usunięta; nie można już nic przy niej zapisać."
+    "Batch #:number has been deleted; nothing can be recorded on it.": "Partia #:number została usunięta; nie można już nic przy niej zapisać.",
+    "The batch stays listed as cancelled and its LOT is freed. Only allowed while nobody has worked on it.": "Partia zostanie na liście jako anulowana, a jej LOT będzie znów wolny. Można to zrobić tylko, dopóki nikt przy niej nie pracował.",
+    "This will mark the batch as CANCELLED. Continue?": "Partia zostanie oznaczona jako anulowana. Kontynuować?"
 }

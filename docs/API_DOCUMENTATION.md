@@ -627,7 +627,8 @@ Returns `422` with the reason when deleting is switched off, when anything was d
 recorded on the batch, when it is already cancelled or deleted, when the order is closed or
 on hold, or when a change request is to take effect from the batch. A batch somebody has
 worked on can only be cancelled. Confirmations, quality
-checks, packaging checklists and step problems sent for a deleted batch return `422` too.
+checks, packaging checklists, instruction acknowledgements, step documents and issues on a
+step sent for a deleted batch return `422` too.
 
 ---
 
