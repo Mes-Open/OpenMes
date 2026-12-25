@@ -7,6 +7,8 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+## [0.31.0] - 2026-12-25
+
 ### Security
 
 - **Issue and attachment access over the API now follows the web screens.**
