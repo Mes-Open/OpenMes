@@ -34,8 +34,9 @@ final class ProductionRules
     }
 
     /**
-     * May an operator delete a batch nobody has started (#478)? Off by default:
-     * a plant turns it on in Settings → System → Production.
+     * May a batch nobody has started be deleted (#478), on the operator screen
+     * or over the API? Off by default: a plant turns it on in Settings → System
+     * → Production.
      */
     public static function batchDeletionEnabled(): bool
     {

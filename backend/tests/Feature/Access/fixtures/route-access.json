@@ -1259,7 +1259,7 @@
         },
         "DELETE api/v1/batches/{batch}": {
             "guest": "deny",
-            "Admin": "allow",
+            "Admin": "allow-422",
             "Supervisor": "deny",
             "Operator": "deny",
             "no-role": "deny"

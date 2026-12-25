@@ -5,6 +5,7 @@ namespace App\Services\Production;
 use App\Models\Batch;
 use App\Models\PackagingChecklist;
 use App\Models\User;
+use Illuminate\Support\Facades\DB;
 
 class PackagingChecklistService
 {
@@ -17,16 +18,20 @@ class PackagingChecklistService
             throw new \RuntimeException(__('Packaging checklist already submitted for this batch.'));
         }
 
-        return PackagingChecklist::create([
-            'batch_id' => $batch->id,
-            'checked_by' => $user->id,
-            'checked_at' => now(),
-            'udi_readable' => $data['udi_readable'] ?? false,
-            'packaging_condition' => $data['packaging_condition'] ?? false,
-            'labels_readable' => $data['labels_readable'] ?? false,
-            'label_matches_product' => $data['label_matches_product'] ?? false,
-            'notes' => $data['notes'] ?? null,
-        ]);
+        return DB::transaction(function () use ($batch, $user, $data) {
+            $batch->guardNotDeleted();
+
+            return PackagingChecklist::create([
+                'batch_id' => $batch->id,
+                'checked_by' => $user->id,
+                'checked_at' => now(),
+                'udi_readable' => $data['udi_readable'] ?? false,
+                'packaging_condition' => $data['packaging_condition'] ?? false,
+                'labels_readable' => $data['labels_readable'] ?? false,
+                'label_matches_product' => $data['label_matches_product'] ?? false,
+                'notes' => $data['notes'] ?? null,
+            ]);
+        });
     }
 
     /**

@@ -611,6 +611,24 @@ goes back to stock, by the same rules as for a whole order (see
 cannot be reopened. Returns `422` when the batch is already finished or cancelled, or
 when its location does not hold what the batch used and negative stock is blocked.
 
+#### Delete Batch
+
+```http
+DELETE /api/v1/batches/{id}
+Authorization: Bearer <token>
+```
+
+Undoes a batch created by mistake. Requires the right to delete work orders, and *Allow
+deleting batches* in *Settings → System → Production* (off by default). The batch is not
+hidden: it stays in the order's batches as `CANCELLED`, with `removed_at` and
+`removed_by_id` set. Its number is not reused and its LOT is freed.
+
+Returns `422` with the reason when deleting is switched off, when anything was done or
+recorded on the batch, when it is already cancelled or deleted, when the order is closed or
+on hold, or when a change request is to take effect from the batch. A batch somebody has
+worked on can only be cancelled. Confirmations, quality
+checks, packaging checklists and step problems sent for a deleted batch return `422` too.
+
 ---
 
 ### Batch Steps

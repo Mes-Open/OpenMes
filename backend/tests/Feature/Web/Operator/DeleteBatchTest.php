@@ -195,6 +195,29 @@ class DeleteBatchTest extends TestCase
         $this->assertNull($batch->fresh()->removed_at);
     }
 
+    public function test_the_operator_screen_records_nothing_on_a_deleted_batch(): void
+    {
+        $batch = $this->batch();
+        $this->deleteBatch($batch)->assertSessionHas('success');
+        $refusal = 'Batch #1 has been deleted; nothing can be recorded on it.';
+
+        foreach ([
+            'operator.batch.confirm' => ['confirmation_type' => 'parameters'],
+            'operator.batch.quality-check' => ['samples' => [
+                ['sample_number' => 1, 'parameter_name' => 'Look', 'parameter_type' => 'pass_fail', 'is_passed' => true],
+            ]],
+            'operator.batch.packaging-checklist' => [
+                'udi_readable' => true, 'packaging_condition' => true, 'labels_readable' => true, 'label_matches_product' => true,
+            ],
+        ] as $route => $payload) {
+            $this->actingAsOperator()->post(route($route, $batch), $payload)->assertSessionHas('error', $refusal);
+        }
+
+        $this->assertDatabaseCount('process_confirmations', 0);
+        $this->assertDatabaseCount('quality_checks', 0);
+        $this->assertDatabaseCount('packaging_checklists', 0);
+    }
+
     public function test_deleting_frees_the_lot_for_the_batch_made_again(): void
     {
         $batch = $this->batch('LOT-RETRY-1');

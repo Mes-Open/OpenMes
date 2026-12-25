@@ -50,15 +50,19 @@ class QualityCheckController extends Controller
             }
         }
 
-        $check = $this->service->performCheck(
-            $batch,
-            $request->user(),
-            $validated['samples'],
-            $validated['production_quantity'] ?? null,
-            $template,
-            $validated['notes'] ?? null,
-            $pallet,
-        );
+        try {
+            $check = $this->service->performCheck(
+                $batch,
+                $request->user(),
+                $validated['samples'],
+                $validated['production_quantity'] ?? null,
+                $template,
+                $validated['notes'] ?? null,
+                $pallet,
+            );
+        } catch (\DomainException $e) {
+            return response()->json(['message' => $e->getMessage()], 422);
+        }
 
         return response()->json([
             'message' => 'Quality check recorded',

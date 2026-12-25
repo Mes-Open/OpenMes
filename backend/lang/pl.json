@@ -8328,5 +8328,7 @@
     "Schedule it anyway, or pick a different slot.": "Zaplanuj mimo to lub wybierz inny slot.",
     "Only IN_PROGRESS work orders can be completed.": "Można zakończyć tylko zlecenia w toku (IN_PROGRESS).",
     "Reclassified into": "Przeklasyfikowano do",
-    "Reclassified from lot": "Przeklasyfikowano z partii"
+    "Reclassified from lot": "Przeklasyfikowano z partii",
+    "Batch #:number is already cancelled or deleted.": "Partia #:number jest już anulowana albo usunięta.",
+    "Batch #:number has been deleted; nothing can be recorded on it.": "Partia #:number została usunięta; nie można już nic przy niej zapisać."
 }

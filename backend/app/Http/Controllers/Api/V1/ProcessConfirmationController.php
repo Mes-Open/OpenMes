@@ -32,25 +32,25 @@ class ProcessConfirmationController extends Controller
 
         $step = isset($validated['batch_step_id']) ? BatchStep::find($validated['batch_step_id']) : null;
 
-        if ($validated['confirmation_type'] === ProcessConfirmation::TYPE_DRYING) {
-            if (! $validated['value'] || ! is_numeric($validated['value'])) {
-                return response()->json(['message' => 'Drying hours value is required.'], 422);
-            }
+        $drying = $validated['confirmation_type'] === ProcessConfirmation::TYPE_DRYING;
 
-            try {
-                $confirmation = $this->service->confirmDrying($batch, $request->user(), (int) $validated['value'], $step);
-            } catch (\RuntimeException $e) {
-                return response()->json(['message' => $e->getMessage()], 422);
-            }
-        } else {
-            $confirmation = $this->service->confirm(
-                $batch,
-                $request->user(),
-                $validated['confirmation_type'],
-                $step,
-                $validated['notes'] ?? null,
-                $validated['value'] ?? null,
-            );
+        if ($drying && (empty($validated['value']) || ! is_numeric($validated['value']))) {
+            return response()->json(['message' => 'Drying hours value is required.'], 422);
+        }
+
+        try {
+            $confirmation = $drying
+                ? $this->service->confirmDrying($batch, $request->user(), (int) $validated['value'], $step)
+                : $this->service->confirm(
+                    $batch,
+                    $request->user(),
+                    $validated['confirmation_type'],
+                    $step,
+                    $validated['notes'] ?? null,
+                    $validated['value'] ?? null,
+                );
+        } catch (\RuntimeException|\DomainException $e) {
+            return response()->json(['message' => $e->getMessage()], 422);
         }
 
         return response()->json([

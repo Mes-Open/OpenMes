@@ -99,9 +99,10 @@ class WorkstationController extends Controller
         foreach ($workOrders as $order) {
             $targets = collect();
             // The routing graph of the batch being worked (the first one not
-            // finished, else the last): step status per node, for the row's
-            // fold-out graph.
-            $current = $order->batches->first(fn ($b) => $b->status !== Batch::STATUS_DONE) ?? $order->batches->last();
+            // finished, else the last; never a cancelled one): step status per
+            // node, for the row's fold-out graph.
+            $live = $order->batches->where('status', '!=', Batch::STATUS_CANCELLED);
+            $current = $live->first(fn ($b) => $b->status !== Batch::STATUS_DONE) ?? $live->last();
             $order->setAttribute('routing', $order->uses_step_ledger && $current ? $current->steps->sortBy('step_number')->values()->map(fn ($step) => [
                 'id' => $step->id,
                 'batch_id' => $current->id,

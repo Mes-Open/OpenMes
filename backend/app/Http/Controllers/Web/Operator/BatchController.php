@@ -623,7 +623,7 @@ class BatchController extends Controller
             }
 
             return back()->with('success', __('Process confirmed successfully.'));
-        } catch (\RuntimeException $e) {
+        } catch (\RuntimeException|\DomainException $e) {
             return back()->with('error', $e->getMessage());
         }
     }
@@ -660,7 +660,11 @@ class BatchController extends Controller
             }
         }
 
-        $check = $this->qcService->performCheck($batch, $request->user(), $samples, $request->input('production_quantity'), null, null, $pallet);
+        try {
+            $check = $this->qcService->performCheck($batch, $request->user(), $samples, $request->input('production_quantity'), null, null, $pallet);
+        } catch (\DomainException $e) {
+            return back()->with('error', $e->getMessage());
+        }
 
         return back()->with($check->all_passed ? 'success' : 'warning',
             $check->all_passed ? __('Quality check passed.') : __('Quality check recorded — some samples failed.'));
@@ -687,7 +691,7 @@ class BatchController extends Controller
 
             return back()->with($checklist->fresh()->all_passed ? 'success' : 'warning',
                 $checklist->fresh()->all_passed ? __('Packaging checklist passed.') : __('Packaging checklist — some items failed.'));
-        } catch (\RuntimeException $e) {
+        } catch (\RuntimeException|\DomainException $e) {
             return back()->with('error', $e->getMessage());
         }
     }

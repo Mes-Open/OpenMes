@@ -94,7 +94,7 @@ export function BatchActionsCard({ batch }: Props) {
           onPress={() =>
             confirmAction(
               'Delete batch',
-              'This permanently removes the batch. Only allowed when no steps have started.',
+              'The batch stays listed as cancelled and its LOT is freed. Only allowed while nobody has worked on it.',
               () =>
                 del.mutate(undefined, {
                   onSuccess: () => router.back(),

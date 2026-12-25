@@ -10,6 +10,7 @@ use App\Services\IssueService;
 use App\Services\WorkOrder\BatchService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 
 class BatchStepController extends Controller
 {
@@ -133,14 +134,18 @@ class BatchStepController extends Controller
             $batch = $batchStep->batch;
             $workOrder = $batch->workOrder;
 
-            $issue = $this->issueService->createIssue([
-                'work_order_id' => $workOrder->id,
-                'batch_step_id' => $batchStep->id,
-                'issue_type_id' => $validated['issue_type_id'],
-                'title' => $validated['title'],
-                'description' => $validated['description'] ?? null,
-                'reported_by_id' => $request->user()->id,
-            ]);
+            $issue = DB::transaction(function () use ($batch, $batchStep, $workOrder, $validated, $request) {
+                $batch->guardNotDeleted();
+
+                return $this->issueService->createIssue([
+                    'work_order_id' => $workOrder->id,
+                    'batch_step_id' => $batchStep->id,
+                    'issue_type_id' => $validated['issue_type_id'],
+                    'title' => $validated['title'],
+                    'description' => $validated['description'] ?? null,
+                    'reported_by_id' => $request->user()->id,
+                ]);
+            });
 
             return response()->json([
                 'message' => 'Issue reported successfully',

@@ -8328,5 +8328,7 @@
     "Schedule it anyway, or pick a different slot.": "Schedule it anyway, or pick a different slot.",
     "Only IN_PROGRESS work orders can be completed.": "Only IN_PROGRESS work orders can be completed.",
     "Reclassified into": "Reclassified into",
-    "Reclassified from lot": "Reclassified from lot"
+    "Reclassified from lot": "Reclassified from lot",
+    "Batch #:number is already cancelled or deleted.": "Batch #:number is already cancelled or deleted.",
+    "Batch #:number has been deleted; nothing can be recorded on it.": "Batch #:number has been deleted; nothing can be recorded on it."
 }

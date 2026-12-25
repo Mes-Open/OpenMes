@@ -27,6 +27,8 @@ class QualityCheckService
         ?Pallet $pallet = null,
     ): QualityCheck {
         return DB::transaction(function () use ($batch, $user, $samples, $productionQuantity, $template, $notes, $pallet) {
+            $batch->guardNotDeleted();
+
             $allPassed = collect($samples)->every(fn ($s) => $s['is_passed'] ?? true);
 
             $check = QualityCheck::create([
