@@ -7,6 +7,18 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+## [0.31.1] - 2026-12-26
+
+### Fixed
+
+- **The Windows and macOS desktop builds work again.** Two front-end files had names that
+  differed only in letter case (`ProductionFlow.jsx` and `productionFlow.js`). On the
+  case-insensitive file systems of Windows and macOS the dashboard's import picked the wrong
+  one, so the 0.31.0 desktop installers for those systems could not be built. The helper
+  files are renamed (`productionFlowScope.js`, `engineeringDocumentsMeta.js`), and a new test
+  fails when two source paths differ only in case. Nothing changes for web, Docker, Linux or
+  Android installations.
+
 ## [0.31.0] - 2026-12-25
 
 ### Security

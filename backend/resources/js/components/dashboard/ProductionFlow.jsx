@@ -1,6 +1,6 @@
 import { useMemo } from 'react';
 import { __, durationLabel, formatDate, formatNumber, formatTime } from '../../lib/i18n';
-import { scopeFlow } from './productionFlow';
+import { scopeFlow } from './productionFlowScope';
 
 const DASH = '—';
 const LIST_LIMIT = 5;

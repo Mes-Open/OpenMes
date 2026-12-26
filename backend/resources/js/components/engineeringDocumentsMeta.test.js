@@ -6,7 +6,7 @@ import {
     isInteractive,
     lifecycleMeta,
     packageMeta,
-} from './engineeringDocuments';
+} from './engineeringDocumentsMeta';
 
 describe('packageMeta / lifecycleMeta', () => {
     it('resolves known package types', () => {
