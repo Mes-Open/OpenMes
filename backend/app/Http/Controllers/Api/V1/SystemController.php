@@ -94,8 +94,32 @@ class SystemController extends Controller
         if (! $request->user()->hasRole('Admin')) {
             return response()->json(['message' => 'Forbidden'], 403);
         }
-        $manager->enable($name);
-        $manager->applyToRunningServer();
+
+        $module = $manager->discover()->firstWhere('name', $name);
+        if (! $module) {
+            return response()->json(['message' => __('Module ":name" not found.', ['name' => $name])], 404);
+        }
+
+        // The same checks and steps as on the Modules page: the running server
+        // picks the module up at once, so its tables have to be there.
+        $requiresCore = $module['requires_core'] ?? null;
+        if (! $manager->coreSatisfies($requiresCore)) {
+            return response()->json(['message' => __(
+                'Module ":name" requires OpenMES :required; this installation is :current.',
+                ['name' => $name, 'required' => $requiresCore, 'current' => config('version.current')],
+            )], 422);
+        }
+
+        try {
+            $manager->enableAndInstall($name);
+        } catch (\Throwable $e) {
+            report($e);
+
+            return response()->json(['message' => __(
+                'Module ":name" could not be installed: :msg',
+                ['name' => $name, 'msg' => $e->getMessage()],
+            )], 422);
+        }
 
         return response()->json(['message' => "Module {$name} enabled"]);
     }
@@ -105,6 +129,12 @@ class SystemController extends Controller
         if (! $request->user()->hasRole('Admin')) {
             return response()->json(['message' => 'Forbidden'], 403);
         }
+
+        // Also one still listed as enabled whose files are gone from the disk.
+        if (! $manager->discover()->contains('name', $name) && ! in_array($name, $manager->enabledNames(), true)) {
+            return response()->json(['message' => __('Module ":name" not found.', ['name' => $name])], 404);
+        }
+
         $manager->disable($name);
         $manager->applyToRunningServer();
 

@@ -74,8 +74,10 @@ class ModuleLifecycleTest extends TestCase
             ->postJson("/api/v1/system/modules/ExampleShowcase/{$action}")
             ->assertOk();
         $this->terminateRequest();
+        // Once per change, not after every later request the same worker serves.
+        $this->terminateRequest();
 
-        $reloader->shouldHaveReceived('reload');
+        $reloader->shouldHaveReceived('reload')->once();
     }
 
     public function test_the_reload_does_not_go_through_artisan(): void

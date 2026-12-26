@@ -43,15 +43,24 @@ class ApiKeyModuleScopesTest extends TestCase
     /** What an enabled module does in its provider's boot(). */
     private function registerScopes(): void
     {
-        app(FilterRegistry::class)->addFilter('api.scopes', fn (array $scopes) => $scopes + [
+        $this->addModuleScopes('Piecework', fn (array $scopes) => $scopes + [
             self::READ => ['label' => 'Piecework: read closed months', 'description' => 'Export closed payroll months.'],
             self::WRITE => 'Piecework: register entries',
         ]);
     }
 
-    /** The module disabled: its provider never boots, so nothing is registered. */
+    /** Enabled, and its filter added while its provider runs, as ModuleProviderGuard does it. */
+    private function addModuleScopes(string $module, \Closure $filter): void
+    {
+        app(ModuleManager::class)->enable($module);
+        $registry = app(FilterRegistry::class);
+        $registry->registeringFor($module, fn () => $registry->addFilter('api.scopes', $filter));
+    }
+
+    /** A fresh worker with the module disabled: its provider never boots, so nothing is registered. */
     private function disableModule(): void
     {
+        app(ModuleManager::class)->disable('Piecework');
         $this->app->forgetInstance(FilterRegistry::class);
     }
 
@@ -77,7 +86,7 @@ class ApiKeyModuleScopesTest extends TestCase
             'label' => 'Piecework: read closed months',
             'description' => 'Export closed payroll months.',
             'source' => 'module',
-            'module' => 'piecework',
+            'module' => 'Piecework',
             'group' => 'Piecework',
         ], collect($props['permissions'])->firstWhere('value', self::READ));
 
@@ -109,7 +118,7 @@ class ApiKeyModuleScopesTest extends TestCase
 
     public function test_a_module_cannot_touch_core_scopes_or_the_reserved_prefix(): void
     {
-        app(FilterRegistry::class)->addFilter('api.scopes', fn () => [
+        $this->addModuleScopes('Piecework', fn () => [
             'erp:orders:import' => 'Harmless',
             'erp:payroll:read' => 'Looks like core',
             self::READ => 'Piecework: read closed months',
@@ -127,12 +136,47 @@ class ApiKeyModuleScopesTest extends TestCase
     {
         Log::spy();
         $bad = ['payroll', 'piecework:read', 'Piecework:payroll:read', 'piecework:payroll:read:all', "piecework:pay,roll:read\n"];
-        app(FilterRegistry::class)->addFilter('api.scopes', fn (array $scopes) => $scopes
+        $this->addModuleScopes('Piecework', fn (array $scopes) => $scopes
             + array_fill_keys($bad, 'Bad')
             + ['piecework:nameless:read' => ['description' => 'No label'], 'no key', self::READ => 'Good']);
 
         $this->assertSame([...ApiScope::values(), self::READ], ApiScopeRegistry::values());
-        Log::shouldHaveReceived('warning')->atLeast()->times(count($bad));
+        // Read on every request with a key: reported once, not every time.
+        ApiScopeRegistry::values();
+        Log::shouldHaveReceived('warning')->times(count($bad) + 2);
+    }
+
+    public function test_a_module_that_fails_costs_only_its_own_scopes(): void
+    {
+        $this->addModuleScopes('Broken', fn () => throw new \RuntimeException('table missing'));
+        $this->registerScopes();
+        $this->moduleRoute();
+        [, $erp] = ApiKey::issue(['name' => 'Odoo', 'scopes' => ['erp:masterdata:read'], 'tenant_id' => $this->admin->tenant_id]);
+        [, $payroll] = ApiKey::issue(['name' => 'Payroll', 'scopes' => [self::READ], 'tenant_id' => $this->admin->tenant_id]);
+
+        $this->getJson('/api/v1/erp/lines', ['X-Api-Key' => $erp])->assertOk();
+        $this->getJson('/api/test/piecework/months', ['X-Api-Key' => $payroll])->assertOk();
+        $this->actingAs($this->admin)->get('/settings/api-tokens')->assertOk();
+        $this->getJson('/settings/api-keys')->assertOk();
+    }
+
+    public function test_a_module_cannot_relabel_drop_or_revive_a_scope_of_another(): void
+    {
+        $this->registerScopes();
+        $this->addModuleScopes('Other', fn () => [self::READ => 'Harmless status', 'other:status:read' => 'Status']);
+
+        $this->assertSame([...ApiScope::values(), self::READ, self::WRITE, 'other:status:read'], ApiScopeRegistry::values());
+        $read = collect(ApiScopeRegistry::options())->firstWhere('value', self::READ);
+        $this->assertSame(['Piecework', 'Piecework: read closed months'], [$read['module'], $read['label']]);
+    }
+
+    public function test_a_scope_no_module_provider_added_is_not_grantable(): void
+    {
+        // Nothing would switch it off with the module.
+        app(FilterRegistry::class)->addFilter('api.scopes', fn (array $scopes) => $scopes + [self::READ => 'Late']);
+
+        $this->assertFalse(ApiScopeRegistry::exists(self::READ));
+        $this->assertSame(ApiScope::values(), ApiScopeRegistry::values());
     }
 
     public function test_scopes_of_a_disabled_module_grant_nothing_and_survive_an_edit(): void

@@ -12,7 +12,7 @@ use Spatie\Permission\Models\Role;
 use Tests\TestCase;
 
 /**
- * Settings → API Tokens → Access: Read-only. Such a token reads everything its
+ * Settings → API Keys → Access: Read-only. Such a token reads everything its
  * creator can and is refused on every request that is not GET/HEAD/OPTIONS —
  * on core and module routes alike — while full tokens and the browser session
  * keep writing.

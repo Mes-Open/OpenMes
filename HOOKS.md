@@ -516,21 +516,25 @@ app(FilterRegistry::class)->addFilter('api.scopes', fn (array $scopes) => $scope
     'piecework:entries:write' => __('Piecework: register entries'),
 ]);
 
-Route::middleware(['auth.apikey', 'scope:piecework:payroll:read'])
+Route::middleware(['api', 'auth.apikey', 'scope:piecework:payroll:read', 'throttle:erp-read'])
     ->get('/api/v1/piecework/months', MonthController::class);
 ```
 
 - **Name:** `<module>:<resource>:<action>`, each part `a-z`, `0-9` or `_`. A malformed
   scope, or one without a label, is ignored and logged; the others still register.
+- **Always set a rate limit** on the route, `throttle:erp-read` or one of your own. Nothing else
+  slows down a leaked key or a client stuck in a loop.
 - **Core's scopes are fixed:** a module cannot change or remove them, or add one that
   starts with `erp:`.
 - **On screen:** *Settings → API Keys* lists them under a heading made from the first part
   of the name (`piecework` → *Piecework*). They do not need the ERP integration module.
 - **Module disabled:** its scopes can no longer be granted and stop working at once, also in
   a server worker that has not been reloaded yet. Keys keep them, listed under
-  `inactive_scopes`, and they work again once the module is enabled. Register the filter
-  directly in the provider's `boot()`, not in a later callback: that is how core knows
-  which module a scope belongs to.
+  `inactive_scopes`, and they work again once the module is enabled.
+- **Register in the provider's `register()` or `boot()`**, not in a later callback. That is how
+  core knows which module a scope belongs to; a scope with no known module is ignored and logged.
+- **Each module is asked on its own.** Your callback gets core's scopes only. If two modules name
+  the same scope, the first one keeps it. A callback that throws loses only its own scopes.
 
 #### Validation rules of the QC template API
 

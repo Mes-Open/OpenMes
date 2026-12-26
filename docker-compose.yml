@@ -286,7 +286,7 @@ services:
 
   # ── OPC UA gateway sidecar (Node.js) ──────────────────────────────────────
   # Bridges an OPC UA server into the OpenMES ingest API. OpenMES cannot speak
-  # OPC UA natively. Requires a machine gateway token (Settings → API Tokens),
+  # OPC UA natively. Requires a machine gateway key (Settings → API Keys),
   # best kept as OPENMES_API_TOKEN in the .env file next to this one.
   # Example: OPCUA_CONNECTION_ID=1 OPENMES_API_TOKEN=xxx \
   #          docker compose --profile connectivity up -d opcua-gateway

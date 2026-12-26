@@ -24,10 +24,15 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Fixed
 
-- **Switching a module on or off over the API now takes effect at once.**
-  `POST /api/v1/system/modules/{name}/enable` and `/disable` changed the setting, but the running
-  server kept the module's pages and endpoints as they were until a restart. They now reload it,
-  as the Modules page already did (#345).
+- **Switching a module on or off over the API now works like on the Modules page.**
+  - The running server is reloaded, so the module's pages and endpoints appear or stop at once
+    instead of after a restart.
+  - Enabling creates the module's tables and runs its installer first. If that fails, the module
+    stays disabled and the answer is `422` with the reason.
+  - A module that needs a newer OpenMES is refused with `422`, an unknown one with `404` (#345).
+- **API keys show when they expire**, and an expired key no longer looks like a working one (#345).
+- **Creating an API key over the API is checked more strictly.** An integration of another tenant
+  can no longer be linked, and `scopes` and `ip_allowlist` must be plain lists (#345).
 
 ## [0.31.0] - 2026-12-25
 

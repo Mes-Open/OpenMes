@@ -424,8 +424,8 @@ Route::prefix('v1')->middleware('auth:sanctum')->group(function () {
     Route::put('/system/settings/{key}', [SystemController::class, 'updateSetting']);
 
     Route::get('/system/modules', [SystemController::class, 'listModules']);
-    Route::post('/system/modules/{name}/enable', [SystemController::class, 'enableModule']);
-    Route::post('/system/modules/{name}/disable', [SystemController::class, 'disableModule']);
+    Route::post('/system/modules/{name}/enable', [SystemController::class, 'enableModule'])->middleware('throttle:20,1');
+    Route::post('/system/modules/{name}/disable', [SystemController::class, 'disableModule'])->middleware('throttle:20,1');
 
     Route::get('/system/schedule', [SystemController::class, 'schedule']);
     Route::get('/system/dashboard-widgets', [SystemController::class, 'dashboardWidgets']);

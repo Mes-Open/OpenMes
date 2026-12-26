@@ -191,11 +191,11 @@ message.
 
 After changing `OPENMES_API_TOKEN` in `.env`, recreate the container with
 `OPCUA_CONNECTION_ID=<id> docker compose --profile connectivity up -d opcua-gateway`;
-`docker compose restart` keeps the old token.
+`docker compose restart` keeps the old key.
 
-A machine gateway token can only call the three gateway endpoints
+A machine gateway key can only call the three gateway endpoints
 (`gateway-config`, `signals`, `heartbeat`); every other API route rejects it
-with 403. Full-access tokens keep working for the gateway.
+with 403. Full-access keys keep working for the gateway.
 
 Not using Docker? Run the equivalent `php artisan …` command under a process
 supervisor (systemd, Supervisor, etc.). The connection page shows the exact

@@ -6,7 +6,6 @@ use App\Http\Controllers\Controller;
 use App\Http\Requests\Web\Admin\InstallModuleRequest;
 use App\Services\ModuleManager;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Storage;
 use Inertia\Inertia;
 
@@ -57,34 +56,10 @@ class ModulesController extends Controller
             ));
         }
 
-        $this->manager->enable($name);
-        $this->manager->applyToRunningServer();
-
-        // Point migrate at the module's own directory rather than relying on
-        // the provider having registered it. The provider does call
-        // loadMigrationsFrom, but providers are registered at boot and this
-        // process booted with the module disabled — so a plain migrate() sees
-        // only the application's own paths, the module's tables are never
-        // created, and its screens load and then die on the first query with
-        // "relation does not exist".
         try {
-            $migrations = $this->manager->migrationsPath($name);
-
-            if ($migrations !== null) {
-                Artisan::call('migrate', ['--force' => true, '--path' => $migrations, '--realpath' => true]);
-            }
-
-            // The application's own pending migrations too — a module may ship
-            // columns that a core migration is waiting on.
-            Artisan::call('migrate', ['--force' => true]);
-            $this->manager->runInstaller($name, 'install');
+            $this->manager->enableAndInstall($name);
         } catch (\Throwable $e) {
             report($e);
-
-            // Leave it disabled rather than half-installed: an enabled module
-            // whose tables are missing breaks on every page it contributes to.
-            $this->manager->disable($name);
-            $this->manager->applyToRunningServer();
 
             return redirect()->route('admin.modules.index')->with('error', __(
                 'Module ":name" could not be installed: :msg',

@@ -1,10 +1,11 @@
 // Geist White restyle: light-only v1 — om-* tokens, @openmes/ui controls.
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { Head, Link, usePage } from '@inertiajs/react';
 import { Badge, Button, ConfirmDialog, InlineAlert, useToast } from '@openmes/ui';
 import AppLayout from '../../layouts/AppLayout';
 import { apiCall, apiGet } from '../../lib/http';
-import { __, formatDateTime, timeAgo } from '../../lib/i18n';
+import { __, formatDate, formatDateTime, timeAgo } from '../../lib/i18n';
 import ApiKeyForm from './ApiKeyForm';
 import { fetchSettled } from './fetchSettled';
 
@@ -37,6 +38,8 @@ export default function ApiTokens() {
     const [copied, setCopied] = useState(false);
     const [deleting, setDeleting] = useState(null);
 
+    const createButton = useRef(null);
+    const revealedAlert = useRef(null);
     const changes = useRef(0); // keys created, switched or deleted on this page
 
     const loadKeys = useCallback(async () => {
@@ -58,6 +61,16 @@ export default function ApiTokens() {
     useEffect(() => {
         loadKeys();
     }, [loadKeys]);
+
+    // The form that had the focus is gone; the secret is what matters next.
+    useEffect(() => {
+        if (revealed) revealedAlert.current?.focus();
+    }, [revealed]);
+
+    function cancelCreating() {
+        flushSync(() => setCreating(false));
+        createButton.current?.focus();
+    }
 
     const sorted = [...rows].sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
 
@@ -125,14 +138,20 @@ export default function ApiTokens() {
                     <p className="text-om-muted text-[12.5px] mt-0.5">{__('Give other systems access to OpenMES, each with its own permissions')}</p>
                 </div>
                 {!creating && (
-                    <Button type="button" variant="accent" onClick={() => setCreating(true)}>
+                    <Button ref={createButton} type="button" variant="accent" onClick={() => setCreating(true)}>
                         {__('Create key')}
                     </Button>
                 )}
             </div>
 
             {revealed && (
-                <InlineAlert severity="warning" title={__('Key created: :name', { name: revealed.name })} className="mb-6">
+                <InlineAlert
+                    ref={revealedAlert}
+                    tabIndex={-1}
+                    severity="warning"
+                    title={__('Key created: :name', { name: revealed.name })}
+                    className="mb-6 outline-none break-words"
+                >
                     <p className="mb-2">{__('Copy this key now — it will not be shown again.')}</p>
                     {revealed.scope === 'machine-gateway' && (
                         <div className="mb-3">
@@ -164,7 +183,7 @@ export default function ApiTokens() {
                         initialAccess={requestedAccess}
                         onCreated={handleCreated}
                         onFailed={failed}
-                        onCancel={() => setCreating(false)}
+                        onCancel={cancelCreating}
                     />
                 )}
 
@@ -240,11 +259,12 @@ Authorization: Bearer <your-key>
 
 function KeyRow({ row, permissions, onToggle, onDelete }) {
     const isKey = row.kind === 'key';
+    const expired = row.expires_at && new Date(row.expires_at) <= new Date();
 
     return (
         <div className="flex items-start justify-between gap-3 py-3">
             <div className="flex-1 min-w-0">
-                <p className="text-[13.5px] font-medium text-om-ink">
+                <p className="text-[13.5px] font-medium text-om-ink break-words">
                     {row.name}
                     {isKey && <span className="ml-2 font-mono text-[11.5px] text-om-muted">{row.key_prefix}…</span>}
                     {isKey && !row.is_active && <span className="ml-2 text-[11.5px] text-om-muted">{__('Inactive')}</span>}
@@ -273,6 +293,10 @@ function KeyRow({ row, permissions, onToggle, onDelete }) {
                     {formatDateTime(row.created_at)}
                     {' · '}
                     {row.last_used_at ? __('Last used :time', { time: timeAgo(row.last_used_at) }) : __('Never used')}
+                    {row.expires_at && ' · '}
+                    {row.expires_at && (expired
+                        ? <span className="text-om-blocked">{__('Key expired :date', { date: formatDate(row.expires_at) })}</span>
+                        : __('Expires :date', { date: formatDate(row.expires_at) }))}
                 </p>
             </div>
             <div className="flex items-center gap-3 flex-shrink-0">
@@ -293,9 +317,9 @@ function PermissionBadge({ scope, label, inactive }) {
     if (!inactive) return <Badge title={scope}>{label ?? scope}</Badge>;
 
     return (
-        <Badge title={__('The module behind this permission is disabled, so it grants nothing.')}>
+        <Badge title={__('No enabled module provides this permission, so it grants nothing.')}>
             <span className="line-through mr-1.5">{scope}</span>
-            {__('module disabled')}
+            {__('not available')}
         </Badge>
     );
 }

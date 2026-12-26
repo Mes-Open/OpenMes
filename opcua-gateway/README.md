@@ -18,9 +18,9 @@ practically. A dedicated gateway is the standard, production-correct approach.
    (`opc.tcp://host:4840`), security and auth.
 2. Add **nodes** (tags): node id (`ns=2;s=State`), data type, signal type
    (state/good_count/…), and the workstation it belongs to.
-3. **Settings → API Tokens** — create a token with access
+3. **Settings → API Keys** — create a key with access
    **Machine gateway (OPC UA)** (the *Create one* link on the connection page
-   opens this with the scope already picked). Such a token can only fetch the
+   opens this with the scope already picked). Such a key can only fetch the
    gateway config and post readings/heartbeats. Put it in the `.env` file next
    to `docker-compose.yml` as `OPENMES_API_TOKEN=…`.
 
@@ -62,7 +62,7 @@ OPCUA_CONNECTION_ID=<id> \
 | Var | Required | Default | Notes |
 |---|---|---|---|
 | `OPENMES_API_URL` | yes | `http://localhost:8000` | OpenMES backend base URL |
-| `OPENMES_API_TOKEN` | yes | — | Machine gateway token (Settings → API Tokens) |
+| `OPENMES_API_TOKEN` | yes | — | Machine gateway key (Settings → API Keys) |
 | `OPCUA_CONNECTION_ID` | yes | `1` | machine_connection id (protocol = opcua) |
 | `OPCUA_PASSWORD` | no | — | OPC UA user password, only if none is saved on the connection in OpenMES (the saved one wins) |
 | `HEARTBEAT_MS` | no | `10000` | runtime heartbeat interval |

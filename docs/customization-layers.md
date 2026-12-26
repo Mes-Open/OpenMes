@@ -90,7 +90,7 @@ Site-specific behaviour achieved by **settings, master data, environment variabl
 - System settings: production period, overproduction, sequential steps ([Admin Guide](admin-guide.md))
 - Users, roles, permissions, shifts, lines, product types, process templates
 - CSV/Excel import column-mapping profiles
-- API tokens for ERP or automation clients
+- API keys for ERP or automation clients
 - MQTT / machine connectivity connection settings ([MQTT Connectivity](mqtt-connectivity.md))
 - Enabling or disabling an installed module via **Admin → Modules**
 - `.env` values for deployment (URL, database, `APP_DEBUG`, mail, etc.)

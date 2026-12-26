@@ -162,6 +162,42 @@ class ModuleManager
     }
 
     /**
+     * Enable a module and bring up what it needs: its tables and its installer.
+     * If either fails the module is left disabled and the exception rethrown; an
+     * enabled module whose tables are missing breaks on every page it adds.
+     */
+    public function enableAndInstall(string $name): void
+    {
+        $this->enable($name);
+
+        // Point migrate at the module's own directory rather than relying on
+        // the provider having registered it. The provider does call
+        // loadMigrationsFrom, but providers are registered at boot and this
+        // process booted with the module disabled — so a plain migrate() sees
+        // only the application's own paths, the module's tables are never
+        // created, and its screens load and then die on the first query with
+        // "relation does not exist".
+        try {
+            $migrations = $this->migrationsPath($name);
+
+            if ($migrations !== null) {
+                Artisan::call('migrate', ['--force' => true, '--path' => $migrations, '--realpath' => true]);
+            }
+
+            // The application's own pending migrations too — a module may ship
+            // columns that a core migration is waiting on.
+            Artisan::call('migrate', ['--force' => true]);
+            $this->runInstaller($name, 'install');
+        } catch (\Throwable $e) {
+            $this->disable($name);
+
+            throw $e;
+        } finally {
+            $this->applyToRunningServer();
+        }
+    }
+
+    /**
      * Disable a module by name.
      */
     public function disable(string $name): void
@@ -216,7 +252,16 @@ class ModuleManager
         // reloading mid-request can take down the worker still holding the
         // response the admin is waiting for. RoadRunner reloads gracefully, so
         // in-flight requests finish.
-        Event::listen(\Laravel\Octane\Events\RequestTerminated::class, function () {
+        //
+        // Once: the listener stays for the life of the worker, and a worker the
+        // reload did not replace must not start another after every request.
+        $done = false;
+        Event::listen(\Laravel\Octane\Events\RequestTerminated::class, function () use (&$done) {
+            if ($done) {
+                return;
+            }
+            $done = true;
+
             // Resolved from the container so a test can swap it; see that class
             // for why the reload cannot be done in-process from an HTTP worker.
             app(OctaneReloader::class)->reload();

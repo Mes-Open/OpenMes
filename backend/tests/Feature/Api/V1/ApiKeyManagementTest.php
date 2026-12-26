@@ -3,6 +3,7 @@
 namespace Tests\Feature\Api\V1;
 
 use App\Models\ApiKey;
+use App\Models\IntegrationConfig;
 use App\Models\Tenant;
 use App\Models\User;
 use App\Models\Webhook;
@@ -192,5 +193,35 @@ class ApiKeyManagementTest extends TestCase
             ->postJson('/api/v1/api-keys', ['name' => 'Odoo', 'scopes' => ['erp:webhooks:manage']])
             ->assertCreated()
             ->assertJsonPath('data.scopes', ['erp:webhooks:manage']);
+    }
+
+    public function test_an_integration_of_another_tenant_cannot_be_linked(): void
+    {
+        $this->actingAs($this->admin, 'sanctum');
+        $own = IntegrationConfig::factory()->create(['tenant_id' => $this->admin->tenant_id]);
+        $foreign = IntegrationConfig::factory()->create(['tenant_id' => Tenant::create(['name' => 'Other'])->id]);
+        $body = ['name' => 'Odoo', 'scopes' => ['erp:orders:import']];
+
+        $this->postJson('/api/v1/api-keys', $body + ['integration_config_id' => $foreign->id])
+            ->assertUnprocessable()->assertJsonValidationErrors('integration_config_id');
+        $this->postJson('/api/v1/api-keys', $body + ['integration_config_id' => $own->id])->assertCreated();
+    }
+
+    public function test_scopes_and_addresses_must_be_plain_lists(): void
+    {
+        // Stored as sent, an object would break every screen that lists them.
+        $this->actingAs($this->admin, 'sanctum')->postJson('/api/v1/api-keys', [
+            'name' => 'Odoo',
+            'scopes' => ['a' => 'erp:orders:import'],
+            'ip_allowlist' => ['office' => '10.0.0.1'],
+        ])->assertUnprocessable()->assertJsonValidationErrors(['scopes', 'ip_allowlist']);
+    }
+
+    public function test_an_unknown_scope_is_refused_in_words_an_admin_understands(): void
+    {
+        $this->actingAs($this->admin, 'sanctum')
+            ->postJson('/api/v1/api-keys', ['name' => 'Odoo', 'scopes' => ['erp:everything']])
+            ->assertUnprocessable()
+            ->assertJsonPath('errors', ['scopes.0' => ['The selected permission is invalid.']]);
     }
 }

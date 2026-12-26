@@ -96,6 +96,7 @@ class ApiKeysPageTest extends TestCase
         $this->assertSame(['Odoo'], collect($list->json('data'))->pluck('name')->all());
         $this->assertStringNotContainsString($plaintext, $list->getContent());
         $this->assertArrayNotHasKey('key_hash', $list->json('data.0'));
+        $this->assertNotNull($list->json('data.0.expires_at'));
 
         $this->actingAs($this->admin)->deleteJson("/settings/api-keys/{$id}")->assertNoContent();
         $this->assertSoftDeleted('api_keys', ['id' => $id]);

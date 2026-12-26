@@ -12,7 +12,7 @@ use Spatie\Permission\Models\Role;
 use Tests\TestCase;
 
 /**
- * The account pages (Profile, Change Password, PIN, API Tokens) answered in
+ * The account pages (Profile, Change Password, PIN, API Keys) answered in
  * English whatever the UI language: their messages were plain strings, never
  * passed through __(), and had no entry in lang/pl.json.
  */

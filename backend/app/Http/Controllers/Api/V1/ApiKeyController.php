@@ -35,7 +35,7 @@ class ApiKeyController extends Controller
             'name' => $key->name,
             'key_prefix' => $key->key_prefix,
             'scopes' => $key->scopes,
-            // Held but granting nothing: their module is disabled (#345).
+            // Held but granting nothing: no enabled module provides them (#345).
             'inactive_scopes' => array_values(array_diff($key->scopes ?? [], $available ?? ApiScopeRegistry::values())),
             'ip_allowlist' => $key->ip_allowlist,
             'is_active' => $key->is_active,

@@ -47,10 +47,18 @@ final class ApiScopeRegistry
         return array_column(self::options(), 'value');
     }
 
-    /** False for a scope whose module is disabled: a key may still hold it, but it grants nothing. */
+    /**
+     * False for a scope whose module is disabled: a key may still hold it, but it
+     * grants nothing. A core scope is answered without asking any module, so a
+     * broken one cannot stop an ERP integration.
+     */
     public static function exists(string $scope): bool
     {
-        return in_array($scope, self::values(), true);
+        if (str_starts_with($scope, self::RESERVED_PREFIX)) {
+            return ModuleRegistry::isModuleEnabled('erp') && ApiScope::tryFrom($scope) !== null;
+        }
+
+        return in_array($scope, array_column(self::moduleOptions(), 'value'), true);
     }
 
     /** @return list<array{value: string, label: string, description: string, source: string, module: null, group: string}> */
@@ -66,7 +74,12 @@ final class ApiScopeRegistry
         );
     }
 
-    /** @return list<array{value: string, label: string, description: string, source: string, module: string, group: string}> */
+    /**
+     * Each module is asked on its own and the first one to name a scope keeps it,
+     * so a module cannot relabel or remove a scope of another.
+     *
+     * @return list<array{value: string, label: string, description: string, source: string, module: string, group: string}>
+     */
     private static function moduleOptions(): array
     {
         $registry = app(FilterRegistry::class);
@@ -75,34 +88,55 @@ final class ApiScopeRegistry
         }
 
         $core = array_column(ApiScope::options(), 'label', 'value');
-        // Asked now, not at boot: a worker that has not been reloaded yet still
-        // holds the scopes of a module disabled a moment ago.
-        $enabled = app(ModuleManager::class)->enabledNames();
-        $added = array_diff_key((array) $registry->filter('api.scopes', $core, enabledModules: $enabled), $core);
-
         $options = [];
-        foreach ($added as $scope => $meta) {
-            $meta = is_array($meta) ? $meta : ['label' => $meta];
-            $label = $meta['label'] ?? null;
 
-            if (! preg_match(self::FORMAT, (string) $scope) || str_starts_with((string) $scope, self::RESERVED_PREFIX)
-                || ! is_string($label) || trim($label) === '') {
-                Log::warning('Ignored an API scope registered by a module: it needs a label and a name like module:resource:action, outside the reserved erp: prefix.', ['scope' => $scope]);
+        // The enabled modules are read now, not at boot (see contributions()).
+        foreach ($registry->contributions('api.scopes', $core, app(ModuleManager::class)->enabledNames()) as ['module' => $module, 'value' => $answer]) {
+            foreach (array_diff_key(is_array($answer) ? $answer : [], $core) as $scope => $meta) {
+                $scope = (string) $scope;
+                $meta = is_array($meta) ? $meta : ['label' => $meta];
+                $label = $meta['label'] ?? null;
 
-                continue;
+                if (! preg_match(self::FORMAT, $scope) || str_starts_with($scope, self::RESERVED_PREFIX)
+                    || ! is_string($label) || trim($label) === '') {
+                    self::warnOnce($module, $scope, 'Ignored an API scope registered by a module: it needs a label and a name like module:resource:action, outside the reserved erp: prefix.');
+
+                    continue;
+                }
+
+                if (isset($options[$scope])) {
+                    if ($options[$scope]['module'] !== $module) {
+                        self::warnOnce($module, $scope, 'Ignored an API scope another module registered first.');
+                    }
+
+                    continue;
+                }
+
+                $options[$scope] = [
+                    'value' => $scope,
+                    'label' => $label,
+                    'description' => is_string($meta['description'] ?? null) ? $meta['description'] : '',
+                    'source' => 'module',
+                    'module' => $module,
+                    'group' => __(Str::headline(strstr($scope, ':', true))),
+                ];
             }
-
-            $module = strstr($scope, ':', true);
-            $options[] = [
-                'value' => $scope,
-                'label' => $label,
-                'description' => is_string($meta['description'] ?? null) ? $meta['description'] : '',
-                'source' => 'module',
-                'module' => $module,
-                'group' => __(Str::headline($module)),
-            ];
         }
 
-        return $options;
+        return array_values($options);
+    }
+
+    /** @var array<string, true> scopes already reported by this worker */
+    private static array $warned = [];
+
+    /** The registry is read on every request with a key, so a warning is logged once per worker. */
+    private static function warnOnce(string $module, string $scope, string $message): void
+    {
+        if (isset(self::$warned["{$module}|{$scope}"])) {
+            return;
+        }
+        self::$warned["{$module}|{$scope}"] = true;
+
+        Log::warning($message, ['module' => $module, 'scope' => $scope]);
     }
 }

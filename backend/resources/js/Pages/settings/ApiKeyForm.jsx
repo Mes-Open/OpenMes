@@ -4,12 +4,10 @@ import { apiCall } from '../../lib/http';
 import { __ } from '../../lib/i18n';
 import ModuleFields from '../../components/ModuleFields';
 import { moduleFieldInitial, moduleFieldsFor } from '../../lib/moduleFields';
+import { SELECTED, createRequest, formErrors } from './apiKeyRequest';
 
 /** Where an installed module hangs its own fields on the key form. */
 const FIELDS_HOOK = 'display.settings.api_keys.form.fields';
-
-/** The access that grants picked permissions; the others are ApiTokenScope values. */
-const SELECTED = 'selected';
 
 const LEGEND_CLASS = 'block font-mono text-[9.5px] uppercase tracking-[0.08em] text-om-faint mb-[7px]';
 
@@ -60,25 +58,15 @@ export default function ApiKeyForm({ scopes, permissions, hooks, initialAccess, 
 
         setProcessing(true);
         try {
-            const res = bySelection
-                ? await apiCall('/settings/api-keys', 'POST', { name: name.trim(), scopes: selected, ...moduleValues })
-                : await apiCall('/settings/api-tokens', 'POST', { name: name.trim(), scope: access });
+            const { kind, url, body: payload } = createRequest({ name, access, selected, moduleValues });
+            const res = await apiCall(url, 'POST', payload);
             const body = await res.json().catch(() => ({}));
             if (res.status === 422) {
-                const errs = body?.errors ?? {};
-                setErrors({
-                    name: errs.name?.[0],
-                    access: errs.scope?.[0],
-                    permissions: Object.entries(errs).find(([k]) => k.startsWith('scopes'))?.[1]?.[0],
-                    // A module's own fields carry their errors under their own keys.
-                    ...Object.fromEntries(moduleFieldsFor(hooks, FIELDS_HOOK)
-                        .filter((f) => errs[f.name]?.[0])
-                        .map((f) => [f.name, errs[f.name][0]])),
-                });
+                setErrors(formErrors(body?.errors, moduleFieldsFor(hooks, FIELDS_HOOK).map((f) => f.name)));
                 return;
             }
             if (!res.ok) throw new Error();
-            onCreated({ kind: bySelection ? 'key' : 'token', row: body.data, plaintext: body.plaintext_key });
+            onCreated({ kind, row: body.data, plaintext: body.plaintext_key });
         } catch {
             onFailed();
         } finally {
@@ -96,6 +84,7 @@ export default function ApiKeyForm({ scopes, permissions, hooks, initialAccess, 
                 error={errors.name}
                 placeholder={__('e.g. PrestaShop Integration')}
                 required
+                autoFocus
             />
 
             <div className="mt-5">
