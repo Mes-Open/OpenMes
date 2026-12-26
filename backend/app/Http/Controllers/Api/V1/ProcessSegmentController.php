@@ -122,7 +122,7 @@ class ProcessSegmentController extends Controller
             'description'                => ['nullable', 'string'],
             'segment_type'               => [$isUpdate ? 'sometimes' : 'required', Rule::in(ProcessSegment::TYPES)],
             'workstation_type_id'        => ['nullable', 'integer', 'exists:workstation_types,id'],
-            'estimated_duration_minutes' => ['nullable', 'integer', 'min:0', 'max:100000'],
+            'estimated_duration_minutes' => ['nullable', 'numeric', 'decimal:0,3', 'min:0', 'max:100000'],
             'required_operators'         => ['nullable', 'integer', 'min:1', 'max:50'],
             'standard_instruction'       => ['nullable', 'string'],
             'required_skill_ids'         => ['nullable', 'array'],

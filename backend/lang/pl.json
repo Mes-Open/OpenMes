@@ -8321,5 +8321,10 @@
     "Send the key in the Authorization header of every request. A key with selected permissions opens only the endpoints those permissions cover.": "Wysyłaj klucz w nagłówku Authorization każdego żądania. Klucz z wybranymi uprawnieniami otwiera tylko te endpointy, które te uprawnienia obejmują.",
     "Set it as OPENMES_API_TOKEN in the .env file next to docker-compose.yml, then apply it from that folder with the command below. A plain docker compose restart keeps the old key.": "Wpisz go jako OPENMES_API_TOKEN w pliku .env obok docker-compose.yml, a następnie zastosuj go poniższym poleceniem uruchomionym w tym folderze. Samo docker compose restart zachowuje stary klucz.",
     "Create one in Settings → API Keys": "Utwórz go w Ustawienia → Klucze API",
-    "The module behind this permission is disabled, so it grants nothing.": "Moduł, z którego pochodzi to uprawnienie, jest wyłączony, więc nic ono nie daje."
+    "The module behind this permission is disabled, so it grants nothing.": "Moduł, z którego pochodzi to uprawnienie, jest wyłączony, więc nic ono nie daje.",
+    "Example accounts created": "Utworzono konta przykładowe",
+    "Shown once — copy them now": "Pokazane tylko raz — skopiuj je teraz",
+    "I have saved these": "Zapisałem je",
+    "These passwords are shown only now": "Te hasła są pokazane tylko teraz",
+    "Each account must set a new password at first sign-in. Save or share these credentials before closing — they cannot be shown again.": "Każde konto musi ustawić nowe hasło przy pierwszym logowaniu. Zapisz lub przekaż te dane przed zamknięciem — nie da się ich pokazać ponownie."
 }

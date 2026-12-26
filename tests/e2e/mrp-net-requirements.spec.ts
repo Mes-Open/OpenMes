@@ -40,7 +40,9 @@ test('MRP net requirements report shows the shortage', async ({ page }) => {
   await expect(driver).toContainText('150'); // shortfall: 2 × 100 − 50
   await expect(driver).toContainText(WO); // the work order that drives it
 
-  // The PCB is fully covered by stock, so the shortage list leaves it out.
+  // The PCB is fully covered by stock, so the shortage list leaves it out. The
+  // full requirements table further down still lists it (as OK), so check the
+  // shortage list's own empty state rather than every row on the page.
   await page.getByPlaceholder('Search…').first().fill(PCB);
-  await expect(page.getByRole('row').filter({ hasText: PCB })).toHaveCount(0);
+  await expect(page.getByText('Nothing matches the current search or filters.').first()).toBeVisible();
 });

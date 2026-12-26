@@ -44,8 +44,8 @@ class ImportProcessTemplatesRequest extends FormRequest
             'templates.*.steps.*.name' => ['required', 'string', 'max:255'],
             'templates.*.steps.*.workstation_code' => ['nullable', 'string', 'max:50'],
             'templates.*.steps.*.line_code' => ['nullable', 'string', 'max:50'],
-            'templates.*.steps.*.setup_time_minutes' => ['nullable', 'integer', 'min:0', 'max:100000'],
-            'templates.*.steps.*.run_time_per_unit_minutes' => ['nullable', 'numeric', 'min:0', 'max:100000'],
+            'templates.*.steps.*.setup_time_minutes' => ['nullable', 'numeric', 'decimal:0,3', 'min:0', 'max:100000'],
+            'templates.*.steps.*.run_time_per_unit_minutes' => ['nullable', 'numeric', 'decimal:0,3', 'min:0', 'max:100000'],
             'templates.*.steps.*.instruction' => ['nullable', 'string', 'max:10000'],
             'templates.*.steps.*.requires_confirmation' => ['nullable', 'boolean'],
         ];

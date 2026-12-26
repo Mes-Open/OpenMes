@@ -8321,5 +8321,10 @@
     "Send the key in the Authorization header of every request. A key with selected permissions opens only the endpoints those permissions cover.": "Send the key in the Authorization header of every request. A key with selected permissions opens only the endpoints those permissions cover.",
     "Set it as OPENMES_API_TOKEN in the .env file next to docker-compose.yml, then apply it from that folder with the command below. A plain docker compose restart keeps the old key.": "Set it as OPENMES_API_TOKEN in the .env file next to docker-compose.yml, then apply it from that folder with the command below. A plain docker compose restart keeps the old key.",
     "Create one in Settings → API Keys": "Create one in Settings → API Keys",
-    "The module behind this permission is disabled, so it grants nothing.": "The module behind this permission is disabled, so it grants nothing."
+    "The module behind this permission is disabled, so it grants nothing.": "The module behind this permission is disabled, so it grants nothing.",
+    "Example accounts created": "Example accounts created",
+    "Shown once — copy them now": "Shown once — copy them now",
+    "I have saved these": "I have saved these",
+    "These passwords are shown only now": "These passwords are shown only now",
+    "Each account must set a new password at first sign-in. Save or share these credentials before closing — they cannot be shown again.": "Each account must set a new password at first sign-in. Save or share these credentials before closing — they cannot be shown again."
 }

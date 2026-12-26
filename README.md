@@ -19,6 +19,8 @@
 
 [![Discord](https://img.shields.io/badge/Discord-Join%20us-5865F2?logo=discord&logoColor=white)](https://discord.gg/fw3fG78pZj)
 
+<a href="https://www.producthunt.com/products/openmes?embed=true&amp;utm_source=badge-featured&amp;utm_medium=badge&amp;utm_campaign=badge-openmes" target="_blank" rel="noopener noreferrer"><img alt="OpenMES - Free, open-source MES for small factories | Product Hunt" width="250" height="54" src="https://api.producthunt.com/widgets/embed-image/v1/featured.svg?post_id=1322613&amp;theme=light&amp;t=1795077389782"></a>
+
 
 </div>
 
@@ -37,7 +39,7 @@
 - 🆓 **Truly free and open-source** — AGPL-3.0, no per-user fees, no modules to unlock, no vendor lock-in
 - 📱 **Tablet-first design** — touch-optimized screens for shop-floor operators
 - 📊 **Real-time production visibility** — work orders, batches, quality checks, downtime reasons and reports for every line
-- 🔌 **Connects to your machines and ERP** — native MQTT machine data collection, REST API, CSV/XLS import (SAP, Odoo, Comarch), PrestaShop connector
+- 🔌 **Connects to your machines and ERP** — machine data collection over MQTT, Modbus TCP and OPC UA, REST API, CSV/XLS import (SAP, Odoo, Comarch), PrestaShop connector
 - 🚀 **Deploy in minutes** — single-command Docker deployment; an old office PC is enough
 - 🔒 **Security-first** — OWASP Top 10 compliant from day one
 - 📐 **ISA-95 aligned** — Level 3 MES with ISA-95 / IEC 62264 hierarchies and MOM coverage ([details](./docs/isa95.md))
@@ -94,6 +96,7 @@ Drag-and-drop production scheduling with Gantt-style views across multiple produ
 ### Analytics & Reporting
 
 - **Supervisor Dashboard** - Real-time KPIs and production metrics
+- **OEE** - Overall Equipment Effectiveness calculated per line and per shift
 - **Interactive Charts** - Throughput, cycle time, issue trends, step performance
 - **Production Reports** - Summary, batch completion, downtime reports
 - **CSV Export** - Export all reports for further analysis
@@ -388,8 +391,11 @@ numbers, no order data, no recipes, no personal data, and no error message text.
 That boundary is [enforced by tests](backend/tests/Feature/Telemetry/), not by
 good intentions.
 
-It is on by default. Switch it off in **Settings → System → Usage reporting**,
-or set `OPENMES_TELEMETRY=false` before first start. An installation with no
+It is on by default for a new installation — the web installer's box is ticked,
+and `install.sh` tells you when it finishes. Switch it off in **Settings → System →
+Usage reporting**, run `./install.sh --no-telemetry`, or set
+`OPENMES_TELEMETRY=false` before first start. Upgrading never switches it on for an
+installation that had it off. An installation with no
 route to the internet behaves exactly like a connected one — nothing breaks,
 nothing slows down, and the log does not fill up.
 

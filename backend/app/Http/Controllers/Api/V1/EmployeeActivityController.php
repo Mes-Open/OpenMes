@@ -3,13 +3,15 @@
 namespace App\Http\Controllers\Api\V1;
 
 use App\Http\Controllers\Controller;
+use App\Http\Requests\Api\V1\EmployeeActivityCustomTypeRequest;
+use App\Http\Requests\Api\V1\EmployeeActivityRequest;
 use App\Models\EmployeeActivity;
 use App\Models\EmployeeActivityCustomType;
 use App\Models\Worker;
 use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Request;
-use Illuminate\Validation\Rule;
 
 /**
  * Tachograph-style employee activity API.
@@ -29,7 +31,10 @@ class EmployeeActivityController extends Controller
 
     public function index(Request $request): JsonResponse
     {
+        $this->authorize('viewAny', EmployeeActivity::class);
+
         $query = EmployeeActivity::with(['worker:id,code,name', 'workOrder:id,order_no', 'line:id,name'])
+            ->tap(fn (Builder $q) => $this->limitToCaller($q, $request))
             ->orderBy('starts_at');
 
         if ($request->filled('worker_id')) {
@@ -66,14 +71,16 @@ class EmployeeActivityController extends Controller
 
     public function show(EmployeeActivity $employeeActivity): JsonResponse
     {
+        $this->authorize('view', $employeeActivity);
+
         $employeeActivity->load(['worker:id,code,name', 'workOrder:id,order_no', 'line:id,name']);
 
         return response()->json(['data' => $this->serialize($employeeActivity)]);
     }
 
-    public function store(Request $request): JsonResponse
+    public function store(EmployeeActivityRequest $request): JsonResponse
     {
-        $data = $this->validatePayload($request);
+        $data = $request->validated();
 
         $activity = EmployeeActivity::create(array_merge($data, [
             'created_by_id' => $request->user()?->id,
@@ -87,10 +94,9 @@ class EmployeeActivityController extends Controller
         ], 201);
     }
 
-    public function update(Request $request, EmployeeActivity $employeeActivity): JsonResponse
+    public function update(EmployeeActivityRequest $request, EmployeeActivity $employeeActivity): JsonResponse
     {
-        $data = $this->validatePayload($request, $employeeActivity);
-        $employeeActivity->update($data);
+        $employeeActivity->update($request->validated());
         $employeeActivity->load(['worker:id,code,name', 'workOrder:id,order_no', 'line:id,name']);
 
         return response()->json([
@@ -101,6 +107,8 @@ class EmployeeActivityController extends Controller
 
     public function destroy(EmployeeActivity $employeeActivity): JsonResponse
     {
+        $this->authorize('delete', $employeeActivity);
+
         $employeeActivity->delete();
 
         return response()->json(['message' => __('Activity deleted')]);
@@ -116,6 +124,8 @@ class EmployeeActivityController extends Controller
      */
     public function dayPlan(Request $request, Worker $worker): JsonResponse
     {
+        $this->authorizeWorker($request, $worker);
+
         $date = $request->filled('date')
             ? Carbon::parse($request->input('date'))
             : Carbon::today();
@@ -146,6 +156,8 @@ class EmployeeActivityController extends Controller
      */
     public function monthPlan(Request $request, Worker $worker): JsonResponse
     {
+        $this->authorizeWorker($request, $worker);
+
         $anchor = $request->filled('month')
             ? Carbon::createFromFormat('Y-m-d', $request->input('month').'-01')
             : Carbon::today()->startOfMonth();
@@ -196,6 +208,8 @@ class EmployeeActivityController extends Controller
      */
     public function teamDay(Request $request): JsonResponse
     {
+        $this->authorize('viewAny', EmployeeActivity::class);
+
         $date = $request->filled('date') ? Carbon::parse($request->input('date')) : Carbon::today();
 
         // personnelClass is attached by an optional module. Eager-loading it
@@ -208,6 +222,10 @@ class EmployeeActivityController extends Controller
                 fn ($q) => $q->with('personnelClass:id,code,name'),
             )
             ->where('is_active', true)
+            ->when(
+                ! $request->user()->can('viewAll', EmployeeActivity::class),
+                fn ($q) => $q->whereKey($request->user()->worker_id ?? 0),
+            )
             ->orderBy('name')
             ->get();
 
@@ -279,37 +297,24 @@ class EmployeeActivityController extends Controller
         ]);
     }
 
-    public function storeCustomType(Request $request): JsonResponse
+    public function storeCustomType(EmployeeActivityCustomTypeRequest $request): JsonResponse
     {
-        $data = $request->validate([
-            'code'  => ['required', 'string', 'max:64', Rule::unique('employee_activity_custom_types', 'code')],
-            'label' => ['required', 'string', 'max:255'],
-            'color' => ['nullable', 'string', 'max:16'],
-            'icon'  => ['nullable', 'string', 'max:32'],
-        ]);
-
-        $type = EmployeeActivityCustomType::create($data + ['is_active' => true]);
+        $type = EmployeeActivityCustomType::create($request->validated() + ['is_active' => true]);
 
         return response()->json(['message' => __('Custom type created'), 'data' => $type], 201);
     }
 
-    public function updateCustomType(Request $request, EmployeeActivityCustomType $employeeActivityCustomType): JsonResponse
+    public function updateCustomType(EmployeeActivityCustomTypeRequest $request, EmployeeActivityCustomType $employeeActivityCustomType): JsonResponse
     {
-        $data = $request->validate([
-            'code'      => ['sometimes', 'string', 'max:64', Rule::unique('employee_activity_custom_types', 'code')->ignore($employeeActivityCustomType->id)],
-            'label'     => ['sometimes', 'string', 'max:255'],
-            'color'     => ['sometimes', 'nullable', 'string', 'max:16'],
-            'icon'      => ['sometimes', 'nullable', 'string', 'max:32'],
-            'is_active' => ['sometimes', 'boolean'],
-        ]);
-
-        $employeeActivityCustomType->update($data);
+        $employeeActivityCustomType->update($request->validated());
 
         return response()->json(['message' => __('Custom type updated'), 'data' => $employeeActivityCustomType->fresh()]);
     }
 
     public function destroyCustomType(EmployeeActivityCustomType $employeeActivityCustomType): JsonResponse
     {
+        $this->authorize('delete', $employeeActivityCustomType);
+
         $employeeActivityCustomType->delete();
 
         return response()->json(['message' => __('Custom type deleted')]);
@@ -344,28 +349,30 @@ class EmployeeActivityController extends Controller
         ];
     }
 
-    private function validatePayload(Request $request, ?EmployeeActivity $existing = null): array
+    /**
+     * Admins and supervisors see every worker. Anyone else sees only the
+     * worker linked to their own account, and nothing when no worker is
+     * linked; a worker_id filter cannot widen that.
+     */
+    /** Managers may read any worker's plan; anyone else only their own. */
+    private function authorizeWorker(Request $request, Worker $worker): void
     {
-        $rules = [
-            'worker_id'     => ['required', 'exists:workers,id'],
-            'type'          => ['required', Rule::in(EmployeeActivity::TYPES)],
-            'custom_code'   => ['nullable', 'string', 'max:64'],
-            'label'         => ['nullable', 'string', 'max:255'],
-            'starts_at'     => ['required', 'date'],
-            'ends_at'       => ['required', 'date', 'after:starts_at'],
-            'work_order_id' => ['nullable', 'exists:work_orders,id'],
-            'line_id'       => ['nullable', 'exists:lines,id'],
-            'step_name'     => ['nullable', 'string', 'max:255'],
-            'notes'         => ['nullable', 'string'],
-        ];
+        $user = $request->user();
 
-        if ($existing) {
-            foreach ($rules as $k => $v) {
-                $rules[$k] = array_map(fn ($r) => $r === 'required' ? 'sometimes' : $r, $v);
-            }
+        abort_unless(
+            $user->can('viewAll', EmployeeActivity::class)
+                || ($user->worker_id !== null && $user->worker_id === $worker->id),
+            403,
+        );
+    }
+
+    private function limitToCaller(Builder $query, Request $request): void
+    {
+        if ($request->user()->can('viewAll', EmployeeActivity::class)) {
+            return;
         }
 
-        return $request->validate($rules);
+        $query->where('worker_id', $request->user()->worker_id ?? 0);
     }
 
     /**
