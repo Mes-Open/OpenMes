@@ -22,6 +22,11 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Added
 
+- **Modules can show the operators they clock on.** A new filter, `operator.step_time`, lets a
+  module add people, minutes, a note and its own link to a step's *Operator time* in the operator
+  panel, for time it keeps itself, such as one person working on several orders at once. Without
+  such a module nothing changes. A module's own operator page can now use the operator
+  screens' top bar too (`@core/layouts/OperatorLayout`) ([HOOKS.md](HOOKS.md)).
 - **Production flow on the dashboard.** A new card under *Last 30 days* shows four
   numbers as one set:
   - work in progress now: orders underway and batches by the step they are at or wait for;

@@ -250,7 +250,10 @@ $menu->addOperatorItem('Team', url('/operator/team'), order: 30);
 ```
 
 Operator tabs are Inertia links — the page behind them is a React page under the
-module's `resources/js/Pages/`. They arrive in the browser as `moduleNav.operator`
+module's `resources/js/Pages/`. Wrap it in `@core/layouts/OperatorLayout` to keep
+the operator top bar; the tabs show once the page is sent a `line` prop
+(`{id, name, code}`). Send `selectedWorkstation` too when the page knows the bench
+(`null` means the whole line); leave it out to keep the one the operator has picked. They arrive in the browser as `moduleNav.operator`
 and render tinted like sidebar entries.
 
 ### Supervisor sidebar
@@ -480,6 +483,7 @@ Notes:
 operator.tabs          list of {key, label, url, prefixes}   the operator top bar's core tabs
 operator.module_tabs   list of {label, url, order, prefix}   module tabs, per request
 operator.can_logout    bool (default true)                   whether the operator chrome shows its logout button
+operator.step_time     array (see below)                     operator time shown on a step in the operator panel
 production.step_start_blockers  list of strings (default [])  reasons a step may not start; the first one refuses it
 nav.hidden             list of hrefs (default [])            built-in sidebar links to hide (admin and supervisor)
 ```
@@ -492,6 +496,40 @@ working at its address. Use it when a module replaces a core screen.
 request, so a module can show a tab only where it applies without re-registering.
 `operator.can_logout` hides the button only — a module that forbids logout must
 still refuse the `POST /logout` itself.
+
+`operator.step_time` is for a module that clocks operators on itself, so core has no
+open time entry for them: one person working on several orders at once, say. It runs for
+every step of the order in the operator's execution panel, with `['step' => BatchStep,
+'user' => User]` as context (the user is the one looking), over what core worked out:
+
+```php
+$filters->addFilter('operator.step_time', function (array $time, array $ctx) {
+    // labor_minutes, machine_minutes, clocked_on, operators_on, machine_running
+    $shared = SharedTime::on($ctx['step']);
+    if ($shared->isEmpty()) {
+        return $time;
+    }
+    $mine = $shared->has($ctx['user']);
+
+    return [
+        'labor_minutes' => $time['labor_minutes'] + $shared->minutes(),
+        'operators_on'  => $time['operators_on'] + $shared->count(),
+        'clocked_on'    => $time['clocked_on'] || $mine,
+    ] + ($mine ? [
+        'labor_note' => 'Shared between 3 orders',                               // after the minutes
+        'labor_link' => ['label' => 'Open group', 'url' => '/operator/groups/7'], // instead of Clock on / off
+    ] : []) + $time;
+});
+```
+
+Only `labor_minutes`, `operators_on`, `clocked_on`, `labor_note` and `labor_link` are
+read back; machine time stays core's. `clocked_on` counts only together with a
+`labor_link`: core's *Clock off* ends core's own entries only, so the link is the way off.
+While core has an open entry for the user, its button stays and the link is left out. The
+`url` must be a path on this site or an http(s) URL. Send the note and the label
+translated. What is shown is not stored: the step's recorded time is still the sum of its
+time entries. If a listener throws, the error is reported and the panel shows core's own
+time, without what other modules added.
 
 `production.step_start_blockers` runs in `BatchService::startStep()` inside the
 start's transaction, after core's own checks, with `['step' => BatchStep, 'user' => User]`
@@ -583,7 +621,7 @@ class SyncToErp implements ShouldQueue
 `display.auth.login.before`, `display.auth.login.after`.
 
 **Filters** (`App\Extension\FilterRegistry`): `operator.tabs`,
-`operator.module_tabs`, `operator.can_logout`, `import.entities`,
+`operator.module_tabs`, `operator.can_logout`, `operator.step_time`, `import.entities`,
 `traceability.resolve`, `traceability.sections`, `validation.api.qc_templates`.
 
 ---
