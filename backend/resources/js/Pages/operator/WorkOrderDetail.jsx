@@ -10,6 +10,8 @@ import CustomFields from '../../components/CustomFields';
 import Tooltip from '../../components/Tooltip';
 import RoutingGraph from '../../components/flow/RoutingGraph';
 import QuantityField from '../../components/QuantityField';
+import useConfirm from '../../components/useConfirm';
+import { removedNote } from '../../lib/batchRemoval';
 import { Hook } from '../../lib/hooks';
 import EngineeringViewerModal from '../../components/EngineeringViewerModal';
 import { packageMeta, isInteractive, formatBytes } from '../../components/engineeringDocuments';
@@ -21,7 +23,7 @@ import { serialStatusBadge, serialStatusLabel } from '../../lib/serialStatus';
 import { ConfirmTimesModal, LotPickModal, ModalShell, SkipStepModal, canSkipStep } from '../../components/operator/StepModals';
 import { pickCurrentStep } from '../../components/operator/ExecutionPanel';
 import { historyTitle } from '../admin/traceability/results';
-import { fmtQty as qtyS, monoLabelCls, pillCls, priorityTag, statusMeta } from '../../components/operator/operatorUi';
+import { batchStatusKey, fmtQty as qtyS, monoLabelCls, pillCls, priorityTag, statusMeta } from '../../components/operator/operatorUi';
 
 // Geist White restyle: light-only v1 — former `dark:` variants removed.
 
@@ -151,7 +153,7 @@ const modalFooterCls = 'flex justify-end gap-[9px] border-t border-om-line2 bg-o
 // BOM accordion
 // ---------------------------------------------------------------------------
 
-function BomSection({ workOrder }) {
+function BomSection({ workOrder, recipeVisible = true }) {
     const [open, setOpen] = useState(false);
     const bom = workOrder.process_snapshot?.bom;
 
@@ -186,7 +188,7 @@ function BomSection({ workOrder }) {
             meta: { align: 'right' },
             cell: ({ row }) => (
                 <span className="font-mono text-om-ink">
-                    {row.original.quantity_per_unit} {row.original.unit_of_measure}
+                    {formatNumber(row.original.quantity_per_unit, { maximumFractionDigits: 8 })} {row.original.unit_of_measure}
                 </span>
             ),
         },
@@ -220,11 +222,13 @@ function BomSection({ workOrder }) {
             meta: { align: 'left' },
             cell: ({ row }) => (
                 <span className="font-mono text-[12px] text-om-muted">
-                    {row.original.step_number ? `#${row.original.step_number}` : __('General')}
+                    {row.original.step_number
+                        ? `#${row.original.step_number}${row.original.step_name ? ` ${row.original.step_name}` : ''}`
+                        : __('General')}
                 </span>
             ),
         },
-    ], [workOrder.planned_qty]);
+    ].filter((col) => recipeVisible || !['per_unit', 'total'].includes(col.id)), [workOrder.planned_qty, recipeVisible]);
 
     if (!bom || bom.length === 0) return null;
 
@@ -277,11 +281,11 @@ function ProcessPhotosSection({ photos = [] }) {
                                 type="button"
                                 onClick={() => setLightbox(photo)}
                                 className="block w-full cursor-pointer"
-                                aria-label={photo.caption || 'Work instruction'}
+                                aria-label={photo.caption || __('Work instruction')}
                             >
                                 <img
                                     src={photo.url}
-                                    alt={photo.caption || 'Work instruction'}
+                                    alt={photo.caption || __('Work instruction')}
                                     loading="lazy"
                                     className="w-full h-[110px] object-cover rounded-[7px] bg-om-chip"
                                 />
@@ -304,19 +308,19 @@ function ProcessPhotosSection({ photos = [] }) {
                     <figure className="max-w-4xl max-h-full m-0" onClick={(e) => e.stopPropagation()}>
                         <img
                             src={lightbox.url}
-                            alt={lightbox.caption || 'Work instruction'}
+                            alt={lightbox.caption || __('Work instruction')}
                             className="max-w-full max-h-[80vh] rounded-om shadow-2xl"
                         />
                         {lightbox.caption && (
                             <figcaption className="text-white/90 text-sm mt-3 text-center">{lightbox.caption}</figcaption>
                         )}
                     </figure>
-                    <Tooltip label="Close">
+                    <Tooltip label={__('Close')}>
                         <button
                             type="button"
                             onClick={() => setLightbox(null)}
                             className="absolute top-5 right-5 text-white/80 hover:text-white cursor-pointer"
-                            aria-label="Close"
+                            aria-label={__('Close')}
                         >
                             <Icon name="x" size={28} />
                         </button>
@@ -526,7 +530,7 @@ function ReleaseForm({ batch, onClose }) {
                     {__('For Sale')}
                 </Button>
                 <Button variant="secondary" onClick={onClose} className="px-5 py-3 text-[14px]">
-                    Cancel
+                    {__('Cancel')}
                 </Button>
             </div>
         </div>
@@ -657,7 +661,7 @@ function ProductionControls({ batch }) {
                     rel="noreferrer"
                     className="inline-flex items-center justify-center rounded-om-sm border border-om-line bg-transparent px-5 py-3 text-[14px] font-semibold text-om-ink hover:bg-om-chip transition-colors"
                 >
-                    Series Report
+                    {__('Series Report')}
                 </a>
             )}
         </div>
@@ -669,21 +673,39 @@ function ProductionControls({ batch }) {
 // ---------------------------------------------------------------------------
 
 function BatchCard({ batch, defaultOpen, labelTemplates = [], stepPhotos = {}, stepMedia = {}, stepChecklists = {}, stepOutputs = {}, flowMode = 'whole_batch', selectedWorkstation = null }) {
-    const [expanded, setExpanded] = useState(defaultOpen);
+    const [expanded, setExpanded] = useState(defaultOpen && ! batch.removed_at);
     const showControls = batch.status === 'IN_PROGRESS' || batch.status === 'DONE';
 
     const releaseLabel =
-        batch.release_type === 'for_sale' ? 'For Sale' : 'For Production';
+        batch.release_type === 'for_sale' ? __('For Sale') : __('For Production');
     const isReleased = !!(batch.released_at || batch.released);
-    const status = statusMeta(batch.status);
+    const status = statusMeta(batchStatusKey(batch));
 
     const steps = batch.steps ?? [];
     const finished = steps.length > 0 && steps.every((st) => ['DONE', 'SKIPPED'].includes(st.status));
     const current = finished ? null : pickCurrentStep(steps, selectedWorkstation?.id);
     const stepLabel = steps.length === 0 ? null : `${finished ? steps.length : (current?.step_number ?? 1)}/${steps.length}`;
+    // Nobody has worked on it yet: it can be deleted, undoing one created by
+    // mistake (#478). The server checks again, material set aside included.
+    const { batchDeletionEnabled = false, workOrder: order } = usePage().props;
+    const deletable = batchDeletionEnabled
+        && ! ['DONE', 'REJECTED', 'CANCELLED', 'PAUSED', 'CHANGE_HOLD'].includes(order?.status)
+        && batch.status === 'PENDING'
+        && Number(batch.produced_qty ?? 0) === 0
+        && steps.every((st) => ! st.started_at && ! st.completed_at && ! ['IN_PROGRESS', 'DONE'].includes(st.status));
+    const { confirm, dialog } = useConfirm();
+    const deleteBatch = () => confirm(
+        {
+            title: __('Delete batch #:number?', { number: batch.batch_number }),
+            body: __('Nobody has started this batch yet. It stays on the order and in traceability marked as deleted; a batch already worked on can only be cancelled.'),
+            confirmLabel: __('Delete batch'),
+        },
+        () => router.delete(`/operator/batch/${batch.id}`, { preserveScroll: true }),
+    );
     const facts = [
         batch.workstation && `${__('Workstation')}: ${batch.workstation.name}`,
-        batch.expiry_date && `${__('Expiry')}: ${batch.expiry_date}`,
+        batch.expiry_date && `${__('Expiry date')}: ${formatDate(batch.expiry_date)}`,
+        removedNote(batch),
     ].filter(Boolean);
 
     return (
@@ -708,6 +730,13 @@ function BatchCard({ batch, defaultOpen, labelTemplates = [], stepPhotos = {}, s
                     <Icon name={expanded ? 'chevron-up' : 'chevron-down'} size={16} className="text-om-faint shrink-0" aria-hidden="true" />
                 </button>
 
+                {deletable && (
+                    <Button variant="ghost" size="sm" onClick={deleteBatch} aria-label={__('Delete batch #:number', { number: batch.batch_number })}>
+                        <Icon name="trash-2" size={15} aria-hidden="true" />
+                        {__('Delete')}
+                    </Button>
+                )}
+
                 {/* FG Label button — only shown for released batches */}
                 {isReleased && (
                     <div onClick={(e) => e.stopPropagation()}>
@@ -725,13 +754,14 @@ function BatchCard({ batch, defaultOpen, labelTemplates = [], stepPhotos = {}, s
                 <div className="px-[18px] pt-5 pb-[18px] space-y-4">
                     {facts.length > 0 && <div className="font-mono text-[11.5px] text-om-muted -mt-1">{facts.join(' · ')}</div>}
 
-                    {/* Steps */}
-                    <BatchStepList steps={steps} current={current} labelTemplates={labelTemplates} stepPhotos={stepPhotos} stepMedia={stepMedia} stepChecklists={stepChecklists} stepOutputs={stepOutputs} flowMode={flowMode} selectedWorkstation={selectedWorkstation} />
+                    {/* Steps — none for a deleted batch: nothing on it may be started. */}
+                    {! batch.removed_at && <BatchStepList steps={steps} current={current} labelTemplates={labelTemplates} stepPhotos={stepPhotos} stepMedia={stepMedia} stepChecklists={stepChecklists} stepOutputs={stepOutputs} flowMode={flowMode} selectedWorkstation={selectedWorkstation} />}
 
                     {/* Production controls */}
                     {showControls && <ProductionControls batch={batch} />}
                 </div>
             )}
+            {dialog}
         </div>
     );
 }
@@ -1163,12 +1193,25 @@ function BatchStepList({ steps, current = null, labelTemplates = [], stepPhotos 
 
     // Record a typed output value (scalar or a picture file). forceFormData carries
     // the File for a picture; scalars post a plain value.
+    // A refused value (rule or module check, 422) is shown under its own field;
+    // before, the save failed with no message and the operator saw nothing.
+    const [outputErrors, setOutputErrors] = useState({});
     const handleRecordOutput = (step, output, value) => {
-        setInflightCheckId(`out:${step.id}:${output.id}`);
+        const key = `${step.id}:${output.id}`;
+        setInflightCheckId(`out:${key}`);
+        setOutputErrors((prev) => ({ ...prev, [key]: null }));
         router.post(
             `/operator/batch-step/${step.id}/outputs/${output.id}`,
             { value },
-            { preserveScroll: true, forceFormData: value instanceof File, onFinish: () => setInflightCheckId(null) }
+            {
+                preserveScroll: true,
+                forceFormData: value instanceof File,
+                onError: (errors) => setOutputErrors((prev) => ({
+                    ...prev,
+                    [key]: errors.value ?? Object.values(errors)[0] ?? __('The value was not saved.'),
+                })),
+                onFinish: () => setInflightCheckId(null),
+            }
         );
     };
 
@@ -1223,6 +1266,9 @@ function BatchStepList({ steps, current = null, labelTemplates = [], stepPhotos 
         const outputValues = step.output_values || [];
         const recorded = new Set(outputValues.map((v) => v.output_id));
         const canCheck = step.status === 'IN_PROGRESS' || step.status === 'READY' || step.status === 'PENDING';
+        // Checklist ticks and output values are the running step's record:
+        // the server refuses them before the start and after completion.
+        const canRecord = step.status === 'IN_PROGRESS';
         const startable = step.status === 'PENDING' || step.status === 'READY';
         // Optional (or variant) steps can be skipped, also ahead of time.
         const skipButton = canSkipStep(step) && (
@@ -1262,7 +1308,7 @@ function BatchStepList({ steps, current = null, labelTemplates = [], stepPhotos 
                 done: !!byItem[item.id],
                 required: !!item.is_required,
                 meta: byItem[item.id]?.checked_by?.name ?? null,
-                onClick: canCheck ? () => handleToggleChecklist(step, item) : null,
+                onClick: canRecord ? () => handleToggleChecklist(step, item) : null,
                 busy: inflightCheckId === `${step.id}:${item.id}`,
             })),
             ...checkDocs.map((doc) => ({
@@ -1305,9 +1351,9 @@ function BatchStepList({ steps, current = null, labelTemplates = [], stepPhotos 
         const tools = (
             <div className="flex flex-wrap items-center gap-2 empty:hidden">
                 {photo && (
-                    <Tooltip label={photo.caption || 'Step photo'}>
-                        <button type="button" onClick={() => setPhotoZoom(photo)} className="shrink-0 cursor-pointer" aria-label={photo.caption || 'Step photo'}>
-                            <img src={photo.url} alt={photo.caption || 'Step photo'} loading="lazy" className="w-11 h-11 object-cover rounded-[9px] border border-om-line bg-om-chip" />
+                    <Tooltip label={photo.caption || __('Step photo')}>
+                        <button type="button" onClick={() => setPhotoZoom(photo)} className="shrink-0 cursor-pointer" aria-label={photo.caption || __('Step photo')}>
+                            <img src={photo.url} alt={photo.caption || __('Step photo')} loading="lazy" className="w-11 h-11 object-cover rounded-[9px] border border-om-line bg-om-chip" />
                         </button>
                     </Tooltip>
                 )}
@@ -1331,7 +1377,7 @@ function BatchStepList({ steps, current = null, labelTemplates = [], stepPhotos 
             </div>
         );
         const outputsEl = outputs.length > 0 && (
-            <StepOutputs step={step} outputs={outputs} values={outputValues} canRecord={canCheck} inflightCheckId={inflightCheckId} onRecord={handleRecordOutput} />
+            <StepOutputs step={step} outputs={outputs} values={outputValues} canRecord={canRecord} inflightCheckId={inflightCheckId} onRecord={handleRecordOutput} errors={outputErrors} />
         );
 
         return (
@@ -1555,7 +1601,7 @@ function BatchStepList({ steps, current = null, labelTemplates = [], stepPhotos 
             {photoZoom && (
                 <div className="fixed inset-0 bg-black/80 z-50 flex items-center justify-center p-6" onClick={() => setPhotoZoom(null)}>
                     <figure className="max-w-3xl max-h-full m-0" onClick={(e) => e.stopPropagation()}>
-                        <img src={photoZoom.url} alt={photoZoom.caption || 'Step photo'} className="max-w-full max-h-[80vh] rounded-om shadow-2xl" />
+                        <img src={photoZoom.url} alt={photoZoom.caption || __('Step photo')} className="max-w-full max-h-[80vh] rounded-om shadow-2xl" />
                         {photoZoom.caption && (
                             <figcaption className="text-white/90 text-sm mt-3 text-center">{photoZoom.caption}</figcaption>
                         )}
@@ -1615,7 +1661,7 @@ function StepInstructions({ media = [], onZoom }) {
 
 // Typed operator outputs on a step: one input per definition; a picture output
 // takes a file upload and shows the recorded photo. Records who filled each value.
-function StepOutputs({ step, outputs = [], values = [], canRecord, inflightCheckId, onRecord }) {
+function StepOutputs({ step, outputs = [], values = [], canRecord, inflightCheckId, onRecord, errors = {} }) {
     const byOutput = Object.fromEntries(values.map((v) => [v.output_id, v]));
 
     const displayValue = (o, v) => {
@@ -1682,6 +1728,9 @@ function StepOutputs({ step, outputs = [], values = [], canRecord, inflightCheck
                             ) : (
                                 <OutputScalarInput output={o} initial={displayValue(o, v)} disabled={!canRecord || busy} onSubmit={(val) => onRecord(step, o, val)} />
                             )}
+                            {errors[`${step.id}:${o.id}`] && (
+                                <p role="alert" className={errorCls}>{errors[`${step.id}:${o.id}`]}</p>
+                            )}
                         </li>
                     );
                 })}
@@ -1714,7 +1763,7 @@ function OutputScalarInput({ output, initial, disabled, onSubmit }) {
 // Create Batch Modal
 // ---------------------------------------------------------------------------
 
-function CreateBatchModal({ workOrder, workstations, defaultWorkstationId, batchableQty, onClose }) {
+function CreateBatchModal({ workOrder, workstations, defaultWorkstationId, batchableQty, lotManualEntry = true, onClose }) {
     // With overproduction off the server says how much new batches may still
     // add up to (a short finished batch frees the rest, an open one holds its
     // full target); with it on (null) there is no ceiling.
@@ -1728,7 +1777,8 @@ function CreateBatchModal({ workOrder, workstations, defaultWorkstationId, batch
         target_qty: String(remaining),
         workstation_id: defaultWorkstationId ? String(defaultWorkstationId) : (workstations.length === 1 ? String(workstations[0].id) : ''),
         lot_number: '',
-        auto_lot: false,
+        // LOTs only from the sequence (Settings): always the next sequence number.
+        auto_lot: !lotManualEntry,
     });
 
     // Said under the field instead of left to the browser's max bubble or to
@@ -1803,16 +1853,23 @@ function CreateBatchModal({ workOrder, workstations, defaultWorkstationId, batch
                     )}
 
                     {/* Auto-LOT */}
-                    <div className="mb-4">
-                        <Checkbox
-                            checked={form.data.auto_lot}
-                            onChange={(next) => form.setData('auto_lot', next)}
-                            label={__('Auto-generate LOT number')}
-                        />
-                    </div>
+                    {lotManualEntry ? (
+                        <div className="mb-4">
+                            <Checkbox
+                                checked={form.data.auto_lot}
+                                onChange={(next) => form.setData('auto_lot', next)}
+                                label={__('Auto-generate LOT number')}
+                            />
+                        </div>
+                    ) : (
+                        <p className="mb-4 text-sm text-om-muted">{__('The LOT number is taken from the LOT sequence.')}</p>
+                    )}
+                    {!lotManualEntry && form.errors.lot_number && (
+                        <p className={`${errorCls} mb-4`}>{form.errors.lot_number}</p>
+                    )}
 
                     {/* Manual LOT */}
-                    {!form.data.auto_lot && (
+                    {lotManualEntry && !form.data.auto_lot && (
                         <div className="mb-4">
                             <div className={fieldLabelCls}>
                                 {__('LOT Number (manual)')}
@@ -1938,7 +1995,7 @@ function ReportIssueModal({ workOrder, issueTypes, customFields = [], onClose })
 
                 <div className={modalFooterCls}>
                     <Button variant="secondary" onClick={onClose} className="px-6 py-4 text-[15px] font-semibold">
-                        Cancel
+                        {__('Cancel')}
                     </Button>
                     <Button
                         type="submit"
@@ -2035,7 +2092,7 @@ function ReportScrapModal({ workOrder, scrapReasons, onClose }) {
 
                 <div className={modalFooterCls}>
                     <Button variant="secondary" onClick={onClose} className="px-6 py-4 text-[15px] font-semibold">
-                        Cancel
+                        {__('Cancel')}
                     </Button>
                     <Button
                         type="submit"
@@ -2156,14 +2213,17 @@ function issueStatusCls(status) {
  * missing, and the store's on-hand and reserved-by-other-batches figures — the
  * last explains a full store that still reads as short.
  */
-function MaterialsTable({ lines = [], filter, onFilter }) {
+function MaterialsTable({ lines = [], filter, onFilter, recipeVisible = true }) {
     const [query, setQuery] = useState('');
     const shortCount = lines.filter((m) => m.short).length;
     const effective = shortCount === 0 ? 'all' : filter;
     const q = query.trim().toLowerCase();
     const rows = lines.filter((m) => (effective === 'all' || m.short)
         && (!q || `${m.material_code ?? ''} ${m.material_name ?? ''}`.toLowerCase().includes(q)));
-    const grid = 'grid grid-cols-[minmax(200px,1fr)_80px_80px_90px_90px_110px] gap-3';
+    // Without the recipe permission (#344): no need / have / missing, only the store's figures.
+    const grid = recipeVisible
+        ? 'grid grid-cols-[minmax(200px,1fr)_80px_80px_90px_90px_110px] gap-3'
+        : 'grid grid-cols-[minmax(200px,1fr)_90px_110px] gap-3';
     const th = `${monoLabelCls} text-right`;
     const filters = [['short', __('Short :count', { count: shortCount })], ['all', __('All :count', { count: lines.length })]];
 
@@ -2195,9 +2255,9 @@ function MaterialsTable({ lines = [], filter, onFilter }) {
                 <div className="min-w-[720px]">
                     <div className={`${grid} px-3.5 py-[9px] bg-om-panel border-b border-om-line2`}>
                         <span className={monoLabelCls}>{__('Material')}</span>
-                        <span className={th}>{__('Need')}</span>
-                        <span className={th}>{__('Have')}</span>
-                        <span className={th}>{__('Missing')}</span>
+                        {recipeVisible && <span className={th}>{__('Need')}</span>}
+                        {recipeVisible && <span className={th}>{__('Have')}</span>}
+                        {recipeVisible && <span className={th}>{__('Missing')}</span>}
                         <span className={th}>{__('On hand')}</span>
                         <span className={th}>{__('Reserved · other')}</span>
                     </div>
@@ -2210,9 +2270,9 @@ function MaterialsTable({ lines = [], filter, onFilter }) {
                                     {m.material_code && m.material_name && <span className="min-w-0 truncate font-sans text-[11.5px] text-om-faint">{m.material_name}</span>}
                                     {!m.material_exists && <span className="shrink-0 font-sans text-[11px] text-om-blocked">{__('not in stock list')}</span>}
                                 </span>
-                                <span className="text-om-ink">{qtyS(m.need)}{m.unit_of_measure && <span className="ml-1 font-sans text-[11px] text-om-faint">{m.unit_of_measure}</span>}</span>
-                                <span className={m.short ? 'text-om-blocked' : 'text-om-ink'}>{qtyS(m.have)}</span>
-                                <span className={`font-semibold ${m.short ? 'text-om-blocked' : 'text-om-faintest'}`}>{m.missing > 0 ? qtyS(m.missing) : '—'}</span>
+                                {recipeVisible && <span className="text-om-ink">{qtyS(m.need)}{m.unit_of_measure && <span className="ml-1 font-sans text-[11px] text-om-faint">{m.unit_of_measure}</span>}</span>}
+                                {recipeVisible && <span className={m.short ? 'text-om-blocked' : 'text-om-ink'}>{qtyS(m.have)}</span>}
+                                {recipeVisible && <span className={`font-semibold ${m.short ? 'text-om-blocked' : 'text-om-faintest'}`}>{m.missing > 0 ? qtyS(m.missing) : '—'}</span>}
                                 <span className={m.on_hand < 0 ? 'text-om-blocked' : 'text-om-muted'}>{qtyS(m.on_hand)}</span>
                                 <span className="text-om-muted">{m.reserved > 0 ? qtyS(m.reserved) : '—'}</span>
                             </div>
@@ -2226,7 +2286,7 @@ function MaterialsTable({ lines = [], filter, onFilter }) {
 }
 
 export default function WorkOrderDetail() {
-    const { workOrder, issueTypes = [], scrapReasons = [], workstations = [], issueCustomFields = [], defaultWorkstationId, line, labelTemplates = [], processPhotos = [], stepPhotos = {}, stepMedia = {}, stepChecklists = {}, stepOutputs = {}, engineeringDocuments = [], materialShortages = [], materialLines = [], flowMode = 'whole_batch', selectedWorkstation = null, serialUnits = { total: 0, units: [] }, hooks = {}, batchableQty = null, syncLineId = null } = usePage().props;
+    const { workOrder, issueTypes = [], scrapReasons = [], workstations = [], issueCustomFields = [], defaultWorkstationId, line, labelTemplates = [], processPhotos = [], stepPhotos = {}, stepMedia = {}, stepChecklists = {}, stepOutputs = {}, engineeringDocuments = [], materialShortages = [], materialLines = [], flowMode = 'whole_batch', selectedWorkstation = null, serialUnits = { total: 0, units: [] }, hooks = {}, batchableQty = null, lotManualEntry = true, syncLineId = null, recipeVisible = true } = usePage().props;
 
     const [engViewer, setEngViewer] = useState(null); // { url, title } for the sandboxed viewer
 
@@ -2281,6 +2341,8 @@ export default function WorkOrderDetail() {
     const qualityPct = producedQty > 0 ? (Math.max(0, producedQty - totalScrap) / producedQty) * 100 : null;
 
     const batches = workOrder.batches ?? [];
+
+    const firstLiveBatchId = batches.find((b) => ! b.removed_at)?.id ?? null;
     const issues = workOrder.issues ?? [];
     const due = dueLine(workOrder.due_date, workOrder.status);
     const priority = priorityTag(workOrder.priority);
@@ -2288,7 +2350,8 @@ export default function WorkOrderDetail() {
 
     // Whole pieces the stock on hand (plus what is already reserved for this
     // order) could still make — the number the shortage banner leads with.
-    const canBuild = materialShortages.length > 0 && plannedQty > 0
+    // Not without the recipe permission (#344): with stock on hand it gives the recipe away.
+    const canBuild = recipeVisible && materialShortages.length > 0 && plannedQty > 0
         ? Math.max(0, Math.floor(Math.min(...materialLines.filter((m) => m.need > 0).map((m) => (m.have / m.need) * plannedQty))))
         : null;
     const shortCount = materialLines.filter((m) => m.short).length || materialShortages.length;
@@ -2304,7 +2367,7 @@ export default function WorkOrderDetail() {
 
     return (
         <>
-            <Head title={`Work Order ${workOrder.order_no}`} />
+            <Head title={__('Work Order :order', { order: workOrder.order_no })} />
 
             {/* Live-refresh when the work order changes on the line */}
             {(syncLineId || line) && <LineSync lineId={syncLineId ?? line.id} reloadOnly={['workOrder', 'batchableQty']} />}
@@ -2409,11 +2472,12 @@ export default function WorkOrderDetail() {
                                     <div className="px-[18px] pt-4 pb-5 flex flex-col gap-3" role="tabpanel">
                                         {batches.length === 0 ? (
                                             <div className="text-center p-9 border border-dashed border-om-faintest rounded-xl text-[13.5px] text-om-faint">{__('No batches created yet.')}</div>
-                                        ) : batches.map((batch, idx) => (
+                                        ) : batches.map((batch) => (
                                             <BatchCard
                                                 key={batch.id}
                                                 batch={batch}
-                                                defaultOpen={urlStepBatchId ? batch.id === urlStepBatchId : idx === 0}
+                                                // The first batch still in play — a deleted one (#478) stays closed.
+                                                defaultOpen={urlStepBatchId ? batch.id === urlStepBatchId : batch.id === firstLiveBatchId}
                                                 labelTemplates={labelTemplates}
                                                 stepPhotos={stepPhotos}
                                                 stepMedia={stepMedia}
@@ -2430,8 +2494,8 @@ export default function WorkOrderDetail() {
                                     <div className="px-[18px] pt-3.5 pb-[18px] space-y-4" role="tabpanel">
                                         {hasMaterials ? (
                                             <>
-                                                <MaterialsTable lines={materialLines} filter={matFilter} onFilter={setMatFilter} />
-                                                <BomSection workOrder={workOrder} />
+                                                <MaterialsTable lines={materialLines} filter={matFilter} onFilter={setMatFilter} recipeVisible={recipeVisible} />
+                                                <BomSection workOrder={workOrder} recipeVisible={recipeVisible} />
                                             </>
                                         ) : (
                                             <div className="text-center p-7 text-[13px] text-om-faint">{__('This order has no bill of materials.')}</div>
@@ -2579,6 +2643,7 @@ export default function WorkOrderDetail() {
                     workstations={workstations}
                     defaultWorkstationId={defaultWorkstationId}
                     batchableQty={batchableQty}
+                    lotManualEntry={lotManualEntry}
                     onClose={() => setCreateBatchOpen(false)}
                 />
             )}

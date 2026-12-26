@@ -10,7 +10,9 @@ class UpdateIssueActionRequest extends FormRequest
 {
     public function authorize(): bool
     {
-        return true; // Route sits behind auth + role:Admin|Supervisor middleware.
+        // Web routes sit behind role:Admin|Supervisor; the API controller
+        // authorizes through IssuePolicy::manage().
+        return true;
     }
 
     public function rules(): array

@@ -56,6 +56,10 @@ export const CONTRACT = {
     'react/jsx-runtime': '__OPENMES__.jsxRuntime',
     'react/jsx-dev-runtime': '__OPENMES__.jsxDevRuntime',
 
+    // For what a module draws inside a core graph (RoutingGraph below): its
+    // hooks read that graph's context, so a copy of its own would find none.
+    '@xyflow/react': '__OPENMES__.xyflow',
+
     // ── Layout ──
     '@core/layouts/AppLayout': '__OPENMES__.core.AppLayout',
 
@@ -71,6 +75,7 @@ export const CONTRACT = {
     '@core/components/PageTrail': '__OPENMES__.core.PageTrail',
     '@core/components/Tooltip': '__OPENMES__.core.Tooltip',
     '@core/components/CustomFieldsDisplay': '__OPENMES__.core.CustomFieldsDisplay',
+    '@core/components/flow/RoutingGraph': '__OPENMES__.core.RoutingGraph',
     '@core/components/useConfirm': '__OPENMES__.core.useConfirm',
 
     // ── Helpers ──
@@ -87,6 +92,13 @@ export const ALLOWED_IMPORTS = Object.keys(CONTRACT);
  * where core reads it back when Inertia asks for a component by name.
  */
 export const PAGES_GLOBAL = '__OPENMES_PAGES__';
+
+/**
+ * The same for the components a module contributes to display hooks, by the
+ * name they are contributed under ('Example/LinePicker' for
+ * 'ext:Example/LinePicker'). Read back in resources/js/lib/hookComponents.js.
+ */
+export const COMPONENTS_GLOBAL = '__OPENMES_COMPONENTS__';
 
 /** The global holding the shared runtime itself. */
 export const RUNTIME_GLOBAL = '__OPENMES__';

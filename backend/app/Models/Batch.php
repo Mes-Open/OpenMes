@@ -61,7 +61,18 @@ class Batch extends Model
         'udi_code',
         'scrap_qty',
         'notes',
+        // Deleted from the operator screen (#478): cancelled, kept visible as "Deleted".
+        'removed_at',
+        'removed_by_id',
     ];
+
+    protected static function booted(): void
+    {
+        // LOT unique among live batches; expiry from the product's shelf life.
+        static::creating(fn (self $batch) => app(\App\Services\Lot\BatchLotRules::class)->creating($batch));
+        static::updating(fn (self $batch) => app(\App\Services\Lot\BatchLotRules::class)->updating($batch));
+        static::restoring(fn (self $batch) => app(\App\Services\Lot\BatchLotRules::class)->restoring($batch));
+    }
 
     protected function casts(): array
     {
@@ -73,6 +84,7 @@ class Batch extends Model
             'started_at' => 'datetime',
             'completed_at' => 'datetime',
             'released_at' => 'datetime',
+            'removed_at' => 'datetime',
             'expiry_date' => CalendarDate::class,
         ];
     }
@@ -83,6 +95,74 @@ class Batch extends Model
     public function workOrder(): BelongsTo
     {
         return $this->belongsTo(WorkOrder::class);
+    }
+
+    /**
+     * Whether anything on this batch has been executed, and is therefore untouchable.
+     *
+     * A step SKIPPED *by somebody* counts as executed: skipping records who, when and
+     * why, and choosing a variant skips its siblings the same way — operator decisions
+     * with their own audit trail. Such a batch can still sit at PENDING, so checking
+     * the batch status alone would let regeneration erase them.
+     *
+     * Variant siblings skipped at generation time are NOT execution: they have no
+     * `completed_by_id`, and treating them as executed would freeze every batch with a
+     * variant group against any change.
+     */
+    public function hasExecution(): bool
+    {
+        return (float) $this->produced_qty > 0
+            || $this->steps()
+                ->where(fn ($q) => $q
+                    ->whereIn('status', [BatchStep::STATUS_IN_PROGRESS, BatchStep::STATUS_DONE])
+                    ->orWhere(fn ($qq) => $qq
+                        ->where('status', BatchStep::STATUS_SKIPPED)
+                        ->whereNotNull('completed_by_id')
+                    )
+                )
+                ->exists();
+    }
+
+    /**
+     * Nobody has worked on this batch yet: it is still pending, has produced
+     * nothing, no step was started, finished or skipped by hand, and nothing was
+     * recorded against it — no material set aside or consumed, no confirmation,
+     * quality check, packaging checklist, serial unit or pallet, and no issue,
+     * document, checklist tick, output value or time entry on a step. Such a batch
+     * can be deleted (a mistake undone); once anything is recorded it can only be
+     * cancelled.
+     */
+    public function isUntouched(): bool
+    {
+        if ($this->status !== self::STATUS_PENDING || (float) $this->produced_qty > 0) {
+            return false;
+        }
+
+        $worked = $this->steps()
+            ->where(fn ($q) => $q->whereNotNull('started_at')
+                ->orWhereNotNull('completed_at')
+                ->orWhereIn('status', [BatchStep::STATUS_IN_PROGRESS, BatchStep::STATUS_DONE])
+                ->orWhereHas('issues')
+                ->orWhereHas('lotConsumptions')
+                ->orWhereHas('documents')
+                ->orWhereHas('timeEntries')
+                ->orWhereHas('checklistCompletions')
+                ->orWhereHas('outputValues'))
+            ->exists();
+
+        return ! $worked
+            && ! MaterialAllocation::where('batch_id', $this->id)->exists()
+            && ! $this->processConfirmations()->exists()
+            && ! $this->qualityChecks()->exists()
+            && ! $this->packagingChecklist()->exists()
+            && ! $this->pallets()->exists()
+            && ! SerialUnit::where('batch_id', $this->id)->exists();
+    }
+
+    /** Who deleted it from the operator screen (#478) — still named after their account is deleted. */
+    public function removedBy(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'removed_by_id')->withTrashed();
     }
 
     /**

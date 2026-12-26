@@ -1,6 +1,6 @@
 import { useState, useRef, useEffect } from 'react';
 import { Head, Link, router, useForm, usePage } from '@inertiajs/react';
-import { Breadcrumbs, Button, Dropdown, Checkbox, Icon as UiIcon, Modal, TextField } from '@openmes/ui';
+import { Breadcrumbs, Button, Dropdown, Checkbox, Icon as UiIcon, InlineAlert, Modal, RadioGroup, TextField } from '@openmes/ui';
 import PageTitle from '../../../components/PageTitle';
 import { DragDropProvider } from '@dnd-kit/react';
 import { useSortable } from '@dnd-kit/react/sortable';
@@ -9,9 +9,11 @@ import AppLayout from '../../../layouts/AppLayout';
 // case and would resolve wrong on case-insensitive filesystems.
 import EngineeringDocuments from '../../../components/EngineeringDocuments.jsx';
 import RoutingGraph from '../../../components/flow/RoutingGraph';
-import { __ } from '../../../lib/i18n';
+import { Replaceable } from '../../../lib/hooks';
+import { __, transChoice } from '../../../lib/i18n';
 import Tooltip from '../../../components/Tooltip';
 import useConfirm from '../../../components/useConfirm';
+import TemplateHistoryPanel from '../../../components/admin/TemplateHistoryPanel';
 
 /* ------------------------------------------------------------------ */
 /* Small SVG helper                                                      */
@@ -22,6 +24,23 @@ function Icon({ d, className = 'w-5 h-5' }) {
             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d={d} />
         </svg>
     );
+}
+
+/** Why the product is a semi-finished part: the materials it makes, and what it goes into. */
+function semiFinishedText({ materials, used_in: usedIn }) {
+    const SHOWN = 3;
+    const list = (items) => {
+        // An import without names uses the code as the name.
+        const names = items.map(({ code, name }) => (!code || code === name ? name : `${code} ${name}`));
+        return names.length > SHOWN
+            ? __(':names and :count more', { names: names.slice(0, SHOWN).join(', '), count: names.length - SHOWN })
+            : names.join(', ');
+    };
+
+    return [
+        materials.length > 0 && __('Makes material: :materials.', { materials: list(materials) }),
+        usedIn.length > 0 && __('Goes into: :products.', { products: list(usedIn) }),
+    ].filter(Boolean).join(' ');
 }
 
 /* ------------------------------------------------------------------ */
@@ -433,7 +452,7 @@ function AddStepForm({ productType, processTemplate, processSegments, workstatio
                 <div className="mb-4">
                     <div className="form-label">{__("Use Process Segment (optional)")}</div>
                     <Dropdown
-                        aria-label="Use Process Segment (optional)"
+                        aria-label={__('Use Process Segment (optional)')}
                         value={data.process_segment_id == null ? '' : String(data.process_segment_id)}
                         onChange={(v) => applySegment(v)}
                         options={[
@@ -446,7 +465,7 @@ function AddStepForm({ productType, processTemplate, processSegments, workstatio
                         className="w-full"
                     />
                     <p className="text-xs text-om-muted mt-1">
-                        Picking a segment pre-fills name, instruction and duration. You can still override after.
+                        {__('Picking a segment pre-fills name, instruction and duration. You can still override after.')}
                     </p>
                 </div>
             )}
@@ -466,7 +485,7 @@ function AddStepForm({ productType, processTemplate, processSegments, workstatio
                 <div>
                     <div className="form-label">{__("Workstation (Optional)")}</div>
                     <Dropdown
-                        aria-label="Workstation (Optional)"
+                        aria-label={__('Workstation (Optional)')}
                         value={data.workstation_id == null ? '' : String(data.workstation_id)}
                         onChange={(v) => setData('workstation_id', v)}
                         options={[
@@ -569,7 +588,7 @@ function EditStepForm({ step, productType, processTemplate, processSegments, wor
                 <div className="mb-4">
                     <div className="form-label">{__("Linked Process Segment")}</div>
                     <Dropdown
-                        aria-label="Linked Process Segment"
+                        aria-label={__('Linked Process Segment')}
                         value={data.process_segment_id == null ? '' : String(data.process_segment_id)}
                         onChange={(v) => setData('process_segment_id', v)}
                         options={[
@@ -582,7 +601,7 @@ function EditStepForm({ step, productType, processTemplate, processSegments, wor
                         className="w-full"
                     />
                     <p className="text-xs text-om-muted mt-1">
-                        Step-level values override segment defaults; if blank, segment values apply.
+                        {__('Step-level values override segment defaults; if blank, segment values apply.')}
                     </p>
                 </div>
             )}
@@ -601,7 +620,7 @@ function EditStepForm({ step, productType, processTemplate, processSegments, wor
                 <div>
                     <div className="form-label">{__("Workstation (Optional)")}</div>
                     <Dropdown
-                        aria-label="Workstation (Optional)"
+                        aria-label={__('Workstation (Optional)')}
                         value={data.workstation_id == null ? '' : String(data.workstation_id)}
                         onChange={(v) => setData('workstation_id', v)}
                         options={[
@@ -980,7 +999,7 @@ function StepCard({
                         <div
                             className="drag-handle flex-shrink-0 flex items-center cursor-grab active:cursor-grabbing text-om-faintest hover:text-om-muted transition-colors px-1 self-start mt-3"
                             role="img"
-                            aria-label="Drag to reorder"
+                            aria-label={__('Drag to reorder')}
                         >
                             <svg className="w-5 h-5" fill="currentColor" viewBox="0 0 24 24">
                                 <circle cx="9" cy="5" r="1.5" />
@@ -1034,7 +1053,7 @@ function StepCard({
                                         <a
                                             href={`/admin/process-segments/${step.process_segment.id}`}
                                             className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium bg-indigo-50 text-indigo-700 hover:bg-om-chip"
-                                            title="ISA-95 Process Segment"
+                                            title={__('ISA-95 Process Segment')}
                                         >
                                             <Icon
                                                 d="M3.75 6A2.25 2.25 0 016 3.75h2.25A2.25 2.25 0 0110.5 6v2.25a2.25 2.25 0 01-2.25 2.25H6a2.25 2.25 0 01-2.25-2.25V6zM13.5 6a2.25 2.25 0 012.25-2.25H18A2.25 2.25 0 0120.25 6v2.25A2.25 2.25 0 0118 10.5h-2.25a2.25 2.25 0 01-2.25-2.25V6z"
@@ -1073,7 +1092,7 @@ function StepCard({
                                         type="button"
                                         onClick={() => onEditStart(step.id)}
                                         className="text-om-accent hover:text-om-accent p-2"
-                                        aria-label="Edit"
+                                        aria-label={__('Edit')}
                                     >
                                         <Icon d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z" />
                                     </button>
@@ -1085,7 +1104,7 @@ function StepCard({
                                             type="button"
                                             onClick={() => onMoveUp(step)}
                                             className="text-om-muted hover:text-om-ink p-2"
-                                            aria-label="Move up"
+                                            aria-label={__('Move up')}
                                         >
                                             <Icon d="M5 15l7-7 7 7" />
                                         </button>
@@ -1098,7 +1117,7 @@ function StepCard({
                                             type="button"
                                             onClick={() => onMoveDown(step)}
                                             className="text-om-muted hover:text-om-ink p-2"
-                                            aria-label="Move down"
+                                            aria-label={__('Move down')}
                                         >
                                             <Icon d="M19 9l-7 7-7-7" />
                                         </button>
@@ -1110,7 +1129,7 @@ function StepCard({
                                         type="button"
                                         onClick={() => onDelete(step)}
                                         className="text-om-blocked hover:text-om-blocked p-2"
-                                        aria-label="Delete"
+                                        aria-label={__('Delete')}
                                     >
                                         <Icon d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
                                     </button>
@@ -1148,11 +1167,51 @@ function RailStep({ id, index, disabled, children }) {
 }
 
 /* ------------------------------------------------------------------ */
+/* Deleting a step that BOM materials are consumed at: remove them from
+   the BOM, or move them to another step. The choice is written to
+   `choiceRef` and read when the delete is confirmed. */
+function StepBomChoice({ step, otherSteps, choiceRef }) {
+    const [mode, setMode] = useState(choiceRef.current.bom_items);
+    const [target, setTarget] = useState(choiceRef.current.move_to_step_id);
+    const update = (next) => { choiceRef.current = { ...choiceRef.current, ...next }; };
+
+    return (
+        <div className="space-y-2 text-sm">
+            <p>{__('Materials are consumed at this step: :materials', { materials: step.bom_material_names.join(', ') })}</p>
+            <RadioGroup
+                label={__('Materials of this step')}
+                horizontal={false}
+                options={[
+                    { value: 'delete', label: __('Remove them from the BOM (no longer used in this product)') },
+                    ...(otherSteps.length > 0 ? [{ value: 'move', label: __('Move them to another step') }] : []),
+                ]}
+                value={mode}
+                onChange={(v) => { setMode(v); update({ bom_items: v }); }}
+            />
+            {mode === 'move' && (
+                <Dropdown
+                    aria-label={__('Move them to another step')}
+                    value={target}
+                    onChange={(v) => { setTarget(v); update({ move_to_step_id: v }); }}
+                    options={otherSteps.map((s) => ({ value: String(s.id), label: `#${s.step_number} ${s.name}` }))}
+                    className="w-full"
+                />
+            )}
+        </div>
+    );
+}
+
+/* ------------------------------------------------------------------ */
 export default function ProcessTemplatesShow() {
-    const { productType, processTemplate, workstations = [], processSegments = [], workstationTypes = [] } = usePage().props;
+    const { productType, processTemplate, semiFinished = null, workstations = [], processSegments = [], workstationTypes = [], errors = {}, hooks = {} } = usePage().props;
 
     const steps = processTemplate.steps ?? [];
-    const activeWoCount = processTemplate.active_work_order_count ?? 0;
+    // Who an edit reaches: orders in progress keep their snapshot, orders not
+    // started yet are moved onto the edited template (a new configuration version).
+    const inProgressWoCount = processTemplate.in_progress_work_order_count ?? 0;
+    const notStartedWoCount = processTemplate.not_started_work_order_count ?? 0;
+    const secondaryBomWoCount = processTemplate.secondary_bom_work_order_count ?? 0;
+    const activeWoCount = inProgressWoCount + notStartedWoCount + secondaryBomWoCount;
     const allPhotos = processTemplate.photos ?? [];
     const photoByStep = {};
     allPhotos.forEach((p) => {
@@ -1161,6 +1220,7 @@ export default function ProcessTemplatesShow() {
     const photosBaseUrl = `/admin/product-types/${productType.id}/process-templates/${processTemplate.id}/photos`;
     const [showAddForm, setShowAddForm] = useState(false);
     const [editingTemplate, setEditingTemplate] = useState(false);
+    const [showHistory, setShowHistory] = useState(false);
     // Bumped only after a *successful* save, to remount the form empty. Closing
     // the drawer — the ×, the scrim, Cancel — deliberately leaves it alone, so
     // what you typed is still there when you open it again.
@@ -1189,19 +1249,24 @@ export default function ProcessTemplatesShow() {
     const { confirm, dialog } = useConfirm();
 
     // When the template is in use, gate destructive step edits behind a confirm
-    // that spells out the consequence (running orders keep their frozen snapshot;
-    // this change isn't versioned but is recorded in the audit log).
-    const inUseBody = __(
-        'This template backs :count active work order(s). They keep their frozen snapshot and are unaffected, but this change is not versioned — only the audit log keeps the previous shape.',
-        { count: activeWoCount },
-    );
+    // that spells out who the change reaches.
+    const inUseSummary = `${transChoice(':count order in progress keeps the previous version|:count orders in progress keep the previous version', inProgressWoCount)}; ${transChoice(':count not-started order will take this change.|:count not-started orders will take this change.', notStartedWoCount)}`;
     const confirmIfInUse = (onConfirm) => {
         if (activeWoCount > 0) {
-            confirm({ title: __('Edit a template that is in use?'), body: inUseBody }, onConfirm);
+            confirm({ title: __('Edit a template that is in use?'), body: inUseSummary }, onConfirm);
         } else {
             onConfirm();
         }
     };
+
+    // The next version as a full, inactive copy of this one; the server lands
+    // the admin on it.
+    const handleNewVersion = () => confirm({
+        title: __('Create a new version as a copy of this one?'),
+        body: __('It copies the steps, checklists, outputs, media, photos and BOM, and starts inactive. Orders keep the version they were released with.'),
+        confirmLabel: __('New version'),
+        destructive: false,
+    }, () => router.post(`/admin/product-types/${productType.id}/process-templates/${processTemplate.id}/new-version`));
 
     const handleMoveUp = (step) => {
         confirmIfInUse(() => router.post(
@@ -1219,14 +1284,23 @@ export default function ProcessTemplatesShow() {
         ));
     };
 
+    const bomChoiceRef = useRef({ bom_items: 'delete', move_to_step_id: '' });
     const handleDelete = (step) => {
+        const hasMaterials = (step.bom_material_names ?? []).length > 0;
+        const otherSteps = steps.filter((st) => st.id !== step.id);
+        bomChoiceRef.current = { bom_items: 'delete', move_to_step_id: otherSteps[0] ? String(otherSteps[0].id) : '' };
         confirm({
             title: __('Delete this step?'),
-            body: activeWoCount > 0 ? inUseBody : undefined,
+            body: (
+                <>
+                    {activeWoCount > 0 && <p className="mb-3">{inUseSummary}</p>}
+                    {hasMaterials && <StepBomChoice step={step} otherSteps={otherSteps} choiceRef={bomChoiceRef} />}
+                </>
+            ),
         }, () => {
             router.delete(
                 `/admin/product-types/${productType.id}/process-templates/${processTemplate.id}/steps/${step.id}`,
-                { preserveScroll: true },
+                { data: hasMaterials ? bomChoiceRef.current : {}, preserveScroll: true },
             );
         });
     };
@@ -1263,7 +1337,7 @@ export default function ProcessTemplatesShow() {
             .then((res) => {
                 if (!res.ok) throw new Error('Server error');
                 setSaveStatus('saved');
-                router.reload({ only: ['processTemplate'], preserveScroll: true });
+                router.reload({ only: ['processTemplate', 'hooks'], preserveScroll: true });
             })
             .catch(() => setSaveStatus('error'))
             .finally(() => setTimeout(() => setSaveStatus(null), 2000));
@@ -1289,6 +1363,12 @@ export default function ProcessTemplatesShow() {
                     />
                 </PageTitle>
 
+                {(errors.bom_items || errors.move_to_step_id) && (
+                    <div className="mb-4">
+                        <InlineAlert severity="error" title={errors.bom_items ?? errors.move_to_step_id} />
+                    </div>
+                )}
+
                 {/* In-use warning (template-edit-guard): editing steps here
                     mutates the template in place. */}
                 {activeWoCount > 0 && (
@@ -1298,11 +1378,16 @@ export default function ProcessTemplatesShow() {
                         </svg>
                         <div className="text-sm text-om-ink">
                             <p className="font-semibold">
-                                {__('This template backs :count active work order(s).', { count: activeWoCount })}
+                                {inUseSummary}
                             </p>
                             <p className="text-om-muted mt-0.5">
-                                {__('Editing steps here does not affect those running orders — they keep the frozen snapshot taken when they were created. Changes are not versioned; the previous shape is kept only in the audit log. For a controlled change to a specific order, use its change request instead.')}
+                                {__('Edits to steps, checklists, outputs, media and the BOM reach orders that have not started yet: each gets a new configuration version and its batch steps are rebuilt. Orders already in progress keep what they were released with. For a controlled change to a running order, use its change request.')}
                             </p>
+                            {secondaryBomWoCount > 0 && (
+                                <p className="text-om-muted mt-0.5">
+                                    {__(':count order(s) use this template only as an additional BOM and are not updated.', { count: secondaryBomWoCount })}
+                                </p>
+                            )}
                         </div>
                     </div>
                 )}
@@ -1315,39 +1400,57 @@ export default function ProcessTemplatesShow() {
                     rule. The work-order list is the reference; its table starts
                     borderless for the same reason. */}
                 <div className="bg-om-panel border-b border-om-line2 overflow-hidden">
-                    {/* Header bar */}
-                    <div className="flex items-center gap-3 px-5 py-3.5 bg-om-card border-b border-om-line2 flex-wrap">
+                    {/* Header bar, tinted for a semi-finished part */}
+                    <div className={`flex items-center gap-3 px-5 py-3.5 border-b flex-wrap ${semiFinished ? 'bg-om-accepted-bg border-om-accepted/30' : 'bg-om-card border-om-line2'}`}>
                         <h1 className="text-lg font-bold text-om-ink">{processTemplate.name}</h1>
                         {processTemplate.is_active ? (
                             <span className="px-2.5 py-0.5 bg-om-running-bg text-om-running rounded-full font-mono text-[10px] uppercase tracking-wide">{__("Active")}</span>
                         ) : (
                             <span className="px-2.5 py-0.5 bg-om-chip text-om-muted rounded-full font-mono text-[10px] uppercase tracking-wide">{__("Inactive")}</span>
                         )}
+                        {semiFinished && (
+                            <span className="px-2.5 py-0.5 border border-om-accepted text-om-accepted rounded-full font-mono text-[10px] uppercase tracking-wide">{__("semi-finished")}</span>
+                        )}
                         <span className="px-2 py-0.5 border border-om-line2 text-om-muted rounded font-mono text-[10px]">v{processTemplate.version}</span>
                         <span className="font-mono text-[11px] text-om-muted">
-                            {productType.name} · {steps.length} {__("steps")}{totalMinutes > 0 ? ` · ~${totalMinutes} min` : ''}
+                            {productType.name} · {transChoice(':count step|:count steps', steps.length)}{totalMinutes > 0 ? ` · ~${totalMinutes} min` : ''}
                         </span>
                         <div className="flex-1" />
                         <button
                             type="button"
                             onClick={() => setEditingTemplate(true)}
-                            className="text-[12.5px] font-medium text-om-ink border border-om-line2 rounded-om-sm px-3 py-2 hover:bg-om-chip"
+                            className="text-[12.5px] font-medium text-om-ink bg-om-card border border-om-line2 rounded-om-sm px-3 py-2 hover:bg-om-chip"
                         >
                             {__("Edit")}
                         </button>
                         <a
                             href={`/admin/product-types/${productType.id}/process-templates/${processTemplate.id}/bom${selectedStep ? `?step_id=${selectedStep.id}` : ''}`}
-                            className="text-[12.5px] font-medium text-om-ink border border-om-line2 rounded-om-sm px-3 py-2 hover:bg-om-chip"
+                            className="text-[12.5px] font-medium text-om-ink bg-om-card border border-om-line2 rounded-om-sm px-3 py-2 hover:bg-om-chip"
                         >
                             {__("BOM")}
                         </a>
                         <button
                             type="button"
+                            onClick={handleNewVersion}
+                            className="text-[12.5px] font-medium text-om-ink border border-om-line2 rounded-om-sm px-3 py-2 hover:bg-om-chip"
+                        >
+                            {__("New version")}
+                        </button>
+                        <button
+                            type="button"
+                            onClick={() => setShowHistory(true)}
+                            className="text-[12.5px] font-medium text-om-ink border border-om-line2 rounded-om-sm px-3 py-2 hover:bg-om-chip"
+                        >
+                            {__("Change history")}
+                        </button>
+                        <button
+                            type="button"
                             onClick={() => setShowAddForm(true)}
-                            className="text-[12.5px] font-semibold text-white bg-om-ink rounded-om-sm px-3.5 py-2 hover:opacity-90"
+                            className="text-[12.5px] font-semibold text-om-on-ink bg-om-ink rounded-om-sm px-3.5 py-2 hover:bg-om-ink-hover"
                         >
                             + {__("Add Step")}
                         </button>
+                        {semiFinished && <p className="basis-full text-[12px] text-om-muted">{semiFinishedText(semiFinished)}</p>}
                     </div>
 
                     {/* Rail + graph + detail */}
@@ -1420,7 +1523,10 @@ export default function ProcessTemplatesShow() {
                         {/* Right: graph strip + selected-step detail */}
                         <div className="flex-1 min-w-0 flex flex-col">
                             <div className="border-b border-om-line2">
-                                <RoutingGraph
+                                <Replaceable
+                                    name="display.admin.process_templates.graph"
+                                    hooks={hooks}
+                                    as={RoutingGraph}
                                     compact
                                     height={280}
                                     steps={steps}
@@ -1477,6 +1583,12 @@ export default function ProcessTemplatesShow() {
                 </div>
 
             </div>
+
+            <TemplateHistoryPanel
+                open={showHistory}
+                onClose={() => setShowHistory(false)}
+                url={`/admin/product-types/${productType.id}/process-templates/${processTemplate.id}/history`}
+            />
 
             {/* Both writes happen in a right-edge drawer, the same shape the
                 work-orders list uses for "New Work Order": the template stays on
@@ -1720,7 +1832,7 @@ function PhotosSection({ productType, processTemplate }) {
                             type="button"
                             onClick={() => setLightbox(null)}
                             className="absolute top-5 right-5 text-white/80 hover:text-white"
-                            aria-label="Close"
+                            aria-label={__('Close')}
                         >
                             <Icon d="M6 18L18 6M6 6l12 12" className="w-8 h-8" />
                         </button>

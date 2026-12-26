@@ -2,6 +2,7 @@
 
 namespace Tests\Feature\Web;
 
+use App\Models\Line;
 use App\Models\User;
 use App\Support\ViewAs;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -150,5 +151,80 @@ class AdminViewSwitcherTest extends TestCase
             ->withSession([ViewAs::SESSION_KEY => 'operator'])
             ->get('/admin/users')
             ->assertOk();
+    }
+
+    public function test_the_supervisor_view_draws_the_menu_with_the_supervisor_roles_tabs(): void
+    {
+        Role::findByName('Supervisor')->syncPermissions(['tab:orders']);
+        $admin = $this->userWithRole('Admin');
+
+        $this->actingAs($admin)
+            ->withSession([ViewAs::SESSION_KEY => 'supervisor'])
+            ->get('/supervisor/dashboard')
+            ->assertInertia(fn (AssertableInertia $page) => $page
+                ->where('auth.user.accessibleTabs', ['orders']));
+
+        // The admin view keeps every tab the administrator holds.
+        $this->flushSession();
+        $this->actingAs($admin)
+            ->get('/admin/dashboard')
+            ->assertInertia(fn (AssertableInertia $page) => $page
+                ->where('auth.user.accessibleTabs', fn ($tabs) => collect($tabs)->contains('structure') && count($tabs) > 1));
+    }
+
+    public function test_the_operator_view_draws_the_menu_with_the_operator_roles_tabs(): void
+    {
+        Role::findByName('Operator')->syncPermissions(['tab:orders']);
+
+        $this->actingAs($this->userWithRole('Admin'))
+            ->withSession([ViewAs::SESSION_KEY => 'operator'])
+            ->get('/admin/dashboard')
+            ->assertInertia(fn (AssertableInertia $page) => $page
+                ->where('auth.user.accessibleTabs', ['orders']));
+    }
+
+    public function test_the_operator_view_offers_an_admin_every_active_line(): void
+    {
+        $a = Line::factory()->create(['name' => 'Alpha', 'is_active' => true]);
+        $b = Line::factory()->create(['name' => 'Bravo', 'is_active' => true]);
+        Line::factory()->create(['name' => 'Retired', 'is_active' => false]);
+        $admin = $this->userWithRole('Admin');
+
+        // Assigned to no line, yet the picker lists every active one.
+        $this->actingAs($admin)
+            ->withSession([ViewAs::SESSION_KEY => 'operator'])
+            ->get('/operator/select-line')
+            ->assertOk()
+            ->assertInertia(fn (AssertableInertia $page) => $page
+                ->component('operator/SelectLine')
+                ->where('lines', fn ($lines) => collect($lines)->pluck('name')->all() === ['Alpha', 'Bravo'])
+                ->where('operatorCanSwitchLine', true));
+
+        $this->actingAs($admin)
+            ->withSession([ViewAs::SESSION_KEY => 'operator'])
+            ->post('/operator/select-line', ['line_id' => $b->id])
+            ->assertRedirect(route('operator.queue', ['line' => $b->id, 'workstation' => 'all']))
+            ->assertSessionHas('selected_line_id', $b->id);
+    }
+
+    public function test_an_operator_still_picks_only_an_assigned_line(): void
+    {
+        $mine = Line::factory()->create(['name' => 'Mine', 'is_active' => true]);
+        $other = Line::factory()->create(['name' => 'Other', 'is_active' => true]);
+        $also = Line::factory()->create(['name' => 'Also mine', 'is_active' => true]);
+        $operator = $this->userWithRole('Operator');
+        $operator->lines()->attach([$mine->id, $also->id]);
+
+        $this->actingAs($operator)
+            ->get('/operator/select-line')
+            ->assertInertia(fn (AssertableInertia $page) => $page
+                ->where('lines', fn ($lines) => collect($lines)->pluck('name')->sort()->values()->all() === ['Also mine', 'Mine']));
+
+        $this->actingAs($operator)
+            ->from('/operator/select-line')
+            ->post('/operator/select-line', ['line_id' => $other->id])
+            ->assertRedirect('/operator/select-line')
+            ->assertSessionHas('error')
+            ->assertSessionMissing('selected_line_id');
     }
 }

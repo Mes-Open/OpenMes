@@ -207,6 +207,11 @@ Route::middleware('auth')->group(function () {
     // Rich work-instruction media (image/PDF/video) — same authenticated stream
     // model as photos; Range-enabled so operators can seek videos on a tablet.
     Route::get('/process-templates/{process_template}/media/{media}', [\App\Http\Controllers\Web\Admin\TemplateStepMediaController::class, 'show'])
+        // With trashed: an order in progress keeps showing the media it was
+        // released with after the template drops it (the file stays on disk
+        // until a permanent delete). The controller lets a deleted row through
+        // only to users who can open such an order.
+        ->withTrashed()
         ->name('process-templates.media.show');
 
     // Settings
@@ -293,6 +298,7 @@ Route::middleware('auth')->group(function () {
         // The execution panel beside the queue / workstation lists (JSON).
         Route::get('/work-order/{workOrder}/panel', [OperatorWorkOrderController::class, 'panel'])->name('work-order.panel');
         Route::post('/batch', [OperatorBatchController::class, 'store'])->name('batch.store');
+        Route::delete('/batch/{batch}', [OperatorBatchController::class, 'destroy'])->name('batch.destroy');
         Route::post('/batch/{batch}/confirm', [OperatorBatchController::class, 'confirmParameters'])->name('batch.confirm');
         Route::post('/batch/{batch}/quality-check', [OperatorBatchController::class, 'qualityCheck'])->name('batch.quality-check');
         Route::post('/batch/{batch}/packaging-checklist', [OperatorBatchController::class, 'packagingChecklist'])->name('batch.packaging-checklist');
@@ -324,9 +330,9 @@ Route::middleware('auth')->group(function () {
         // Stream a step document's uploaded file (operators read it before validating).
         Route::get('/batch-step-document/{batchStepDocument}/file', [OperatorBatchController::class, 'showDocumentFile'])->name('batch-step-document.file');
         // Work-instruction checklist: tick / un-tick a step checklist item.
-        Route::post('/batch-step/{batchStep}/checklist/{checklistItem}/toggle', [OperatorBatchController::class, 'toggleChecklistItem'])->name('batch-step.checklist.toggle');
+        Route::post('/batch-step/{batchStep}/checklist/{checklistItem}/toggle', [OperatorBatchController::class, 'toggleChecklistItem'])->withTrashed()->name('batch-step.checklist.toggle');
         // Typed step outputs — operator records a value (incl. picture upload).
-        Route::post('/batch-step/{batchStep}/outputs/{output}', [OperatorBatchController::class, 'recordOutput'])->name('batch-step.outputs.record');
+        Route::post('/batch-step/{batchStep}/outputs/{output}', [OperatorBatchController::class, 'recordOutput'])->withTrashed()->name('batch-step.outputs.record');
         Route::get('/batch-step-output/{batchStepOutputValue}/file', [OperatorBatchController::class, 'showOutputFile'])->name('batch-step-output.file');
 
         Route::post('/issue', [OperatorIssueController::class, 'store'])->name('issue.store');
@@ -433,6 +439,7 @@ Route::middleware('auth')->group(function () {
         Route::get('/work-orders', [\App\Http\Controllers\Web\Supervisor\WorkOrderController::class, 'index'])->name('work-orders.index');
         // create/store and bulk before the {workOrder} routes so they aren't bound as an id.
         Route::post('/work-orders/bulk', [\App\Http\Controllers\Web\Supervisor\WorkOrderController::class, 'bulk'])->name('work-orders.bulk');
+        Route::get('/work-orders/producible', \App\Http\Controllers\Web\ProducibleQuantityController::class)->name('work-orders.producible');
         Route::get('/work-orders/create', [\App\Http\Controllers\Web\Supervisor\WorkOrderController::class, 'create'])->name('work-orders.create');
         Route::post('/work-orders', [\App\Http\Controllers\Web\Supervisor\WorkOrderController::class, 'store'])->name('work-orders.store');
         Route::get('/work-orders/{workOrder}', [\App\Http\Controllers\Web\Supervisor\WorkOrderController::class, 'show'])->name('work-orders.show');
@@ -563,6 +570,7 @@ Route::middleware('auth')->group(function () {
         Route::get('/schedule', [SchedulePlannerController::class, 'index'])->name('schedule');
         Route::get('/schedule/capacity', [\App\Http\Controllers\Web\Admin\ScheduleCapacityController::class, 'index'])->name('schedule.capacity');
         Route::get('/schedule/capacity/cell', [\App\Http\Controllers\Web\Admin\ScheduleCapacityController::class, 'cellOrders'])->name('schedule.capacity.cell');
+        Route::get('/schedule/producible', \App\Http\Controllers\Web\Admin\ScheduleProducibleController::class)->name('schedule.producible');
         Route::get('/schedule/check-updates', [SchedulePlannerController::class, 'checkUpdates'])->name('schedule.check-updates');
         Route::get('/schedule/changes', [SchedulePlannerController::class, 'changes'])->name('schedule.changes');
         Route::post('/schedule/changes/{change}/undo', [SchedulePlannerController::class, 'undoChange'])->name('schedule.changes.undo');
@@ -605,6 +613,7 @@ Route::middleware('auth')->group(function () {
         // Declared before the resource so /work-orders/bulk isn't swallowed by
         // the {work_order} wildcard.
         Route::post('/work-orders/bulk', [AdminWorkOrderController::class, 'bulk'])->name('work-orders.bulk');
+        Route::get('/work-orders/producible', \App\Http\Controllers\Web\ProducibleQuantityController::class)->name('work-orders.producible');
         Route::resource('work-orders', AdminWorkOrderController::class);
         Route::post('/work-orders/{workOrder}/cancel', [AdminWorkOrderController::class, 'cancel'])->name('work-orders.cancel');
         Route::post('/work-orders/{workOrder}/accept', [AdminWorkOrderController::class, 'accept'])->name('work-orders.accept');
@@ -752,6 +761,8 @@ Route::middleware('auth')->group(function () {
             Route::put('/{process_template}', [\App\Http\Controllers\Web\Admin\ProcessTemplateManagementController::class, 'update'])->name('update');
             Route::delete('/{process_template}', [\App\Http\Controllers\Web\Admin\ProcessTemplateManagementController::class, 'destroy'])->name('destroy');
             Route::post('/{process_template}/toggle-active', [\App\Http\Controllers\Web\Admin\ProcessTemplateManagementController::class, 'toggleActive'])->name('toggle-active');
+            Route::get('/{process_template}/history', [\App\Http\Controllers\Web\Admin\ProcessTemplateManagementController::class, 'history'])->name('history');
+            Route::post('/{process_template}/new-version', [\App\Http\Controllers\Web\Admin\ProcessTemplateManagementController::class, 'newVersion'])->name('new-version');
 
             // Template steps management
             Route::post('/{process_template}/steps', [\App\Http\Controllers\Web\Admin\ProcessTemplateManagementController::class, 'addStep'])->name('add-step');

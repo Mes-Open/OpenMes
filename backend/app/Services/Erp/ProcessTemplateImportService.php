@@ -289,16 +289,7 @@ class ProcessTemplateImportService
 
     private function copyBom(ProcessTemplate $from, ProcessTemplate $to): void
     {
-        $stepIds = $to->steps()->pluck('id', 'step_number');
-
-        foreach ($from->bomItems()->with('templateStep')->get() as $item) {
-            $copy = $item->replicate(['process_template_id', 'template_step_id']);
-            $copy->process_template_id = $to->id;
-            // Attached to the step with the same number in the new routing, or to
-            // the order as a whole when that step no longer exists.
-            $copy->template_step_id = $item->templateStep ? ($stepIds[$item->templateStep->step_number] ?? null) : null;
-            $copy->save();
-        }
+        app(\App\Services\ProcessTemplate\ProcessTemplateVersioner::class)->copyBom($from, $to);
     }
 
     /** @param  array<int, array<string, mixed>>  $steps */

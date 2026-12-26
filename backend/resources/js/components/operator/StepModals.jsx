@@ -206,7 +206,9 @@ export function LotPickModal({ step, materials, onClose }) {
         Object.fromEntries(
             materials.map((m) => [
                 m.material_id,
-                m.proposed.map((p) => ({ material_lot_id: p.material_lot_id, picked_qty: String(p.picked_qty) })),
+                // Without the recipe permission (#344) a lot is chosen without a
+                // quantity: the server fills the chosen lots up to the need.
+                m.proposed.map((p) => ({ material_lot_id: p.material_lot_id, picked_qty: m.recipe_hidden ? '' : String(p.picked_qty) })),
             ])
         )
     );
@@ -230,10 +232,11 @@ export function LotPickModal({ step, materials, onClose }) {
     const removeLine = (matId, idx) =>
         setPicks((prev) => ({ ...prev, [matId]: (prev[matId] ?? []).filter((_, i) => i !== idx) }));
 
-    const addLine = (matId, lotId, required) =>
+    const addLine = (matId, lotId, required, hidden = false) =>
         setPicks((prev) => {
             const lines = prev[matId] ?? [];
             if (lines.some((ln) => ln.material_lot_id === lotId)) return prev;
+            if (hidden) return { ...prev, [matId]: [...lines, { material_lot_id: lotId, picked_qty: '' }] };
             const allocated = lines.reduce((s, ln) => s + (Number(ln.picked_qty) || 0), 0);
             const cand = candById[matId][lotId];
             const want = Math.max(required - allocated, 0);
@@ -244,6 +247,8 @@ export function LotPickModal({ step, materials, onClose }) {
     const materialValid = (m) => {
         const lines = picks[m.material_id] ?? [];
         if (lines.length === 0) return false;
+        // The server checks the chosen lots cover the need; the user cannot.
+        if (m.recipe_hidden) return lines.every((ln) => candById[m.material_id][ln.material_lot_id]);
         let sum = 0;
         for (const ln of lines) {
             const q = Number(ln.picked_qty);
@@ -264,10 +269,9 @@ export function LotPickModal({ step, materials, onClose }) {
         const payload = {
             picks: materials.map((m) => ({
                 material_id: m.material_id,
-                lots: (picks[m.material_id] ?? []).map((ln) => ({
-                    material_lot_id: ln.material_lot_id,
-                    picked_qty: Number(ln.picked_qty),
-                })),
+                lots: (picks[m.material_id] ?? []).map((ln) => (m.recipe_hidden
+                    ? { material_lot_id: ln.material_lot_id }
+                    : { material_lot_id: ln.material_lot_id, picked_qty: Number(ln.picked_qty) })),
             })),
         };
         router.post(`/operator/batch-step/${step.id}/start`, payload, {
@@ -289,7 +293,7 @@ export function LotPickModal({ step, materials, onClose }) {
                     {materials.map((m) => {
                         const lines = picks[m.material_id] ?? [];
                         const allocated = lines.reduce((s, ln) => s + (Number(ln.picked_qty) || 0), 0);
-                        const balanced = Math.abs(allocated - m.required_qty) < EPSILON;
+                        const balanced = m.recipe_hidden || Math.abs(allocated - m.required_qty) < EPSILON;
                         const remaining = m.candidates.filter((c) => !lines.some((ln) => ln.material_lot_id === c.id));
                         return (
                             <div key={m.material_id} className="rounded-om-sm border border-om-line2 bg-om-panel p-3">
@@ -307,7 +311,7 @@ export function LotPickModal({ step, materials, onClose }) {
                                     <p className={errorCls}>
                                         {m.candidates.length === 0
                                             ? __('No lots available for this material')
-                                            : __('Add a lot to allocate the required quantity.')}
+                                            : m.recipe_hidden ? __('Add the lot you take this material from.') : __('Add a lot to allocate the required quantity.')}
                                     </p>
                                 )}
 
@@ -327,20 +331,20 @@ export function LotPickModal({ step, materials, onClose }) {
                                                     </div>
                                                 </div>
                                                 <div className="flex items-center gap-1.5 flex-shrink-0">
-                                                    <QuantityField
+                                                    {!m.recipe_hidden && <QuantityField
                                                         step="0.0001"
                                                         min="0"
                                                         inputMode="decimal"
                                                         value={ln.picked_qty}
                                                         onChange={(v) => setLineQty(m.material_id, idx, v)}
                                                         className="text-[12px] text-om-ink bg-om-bg border border-om-line rounded-om-sm px-2 py-1 outline-none w-20 text-right focus:border-om-accent transition-colors font-mono"
-                                                    />
-                                                    <Tooltip label="Remove lot">
+                                                    />}
+                                                    <Tooltip label={__('Remove lot')}>
                                                         <button
                                                             type="button"
                                                             onClick={() => removeLine(m.material_id, idx)}
                                                             className="cursor-pointer p-1 text-om-faint hover:text-om-blocked"
-                                                            aria-label="Remove lot"
+                                                            aria-label={__('Remove lot')}
                                                         >
                                                             <Icon name="x" size={16} />
                                                         </button>
@@ -360,7 +364,7 @@ export function LotPickModal({ step, materials, onClose }) {
                                         }))}
                                         value=""
                                         onChange={(val) => {
-                                            if (val) addLine(m.material_id, Number(val), m.required_qty);
+                                            if (val) addLine(m.material_id, Number(val), m.required_qty, m.recipe_hidden);
                                         }}
                                         placeholder={__('Add lot…')}
                                         aria-label={__('Add lot…')}
@@ -368,21 +372,27 @@ export function LotPickModal({ step, materials, onClose }) {
                                     />
                                 )}
 
-                                <div className="mt-2 flex justify-between font-mono text-[11px]">
-                                    <span className="text-om-faint">
-                                        {__('Required')} {fmtQty(m.required_qty, 4)} {m.unit_of_measure}
-                                    </span>
-                                    <span className={balanced ? 'text-om-done' : 'text-om-blocked'}>
-                                        {__('Allocated')} {fmtQty(allocated, 4)}
-                                    </span>
-                                </div>
+                                {m.recipe_hidden ? (
+                                    <p className="mt-2 font-mono text-[11px] text-om-faint">
+                                        {__('The system takes the quantity from the lots you choose, in order.')}
+                                    </p>
+                                ) : (
+                                    <div className="mt-2 flex justify-between font-mono text-[11px]">
+                                        <span className="text-om-faint">
+                                            {__('Required')} {fmtQty(m.required_qty, 4)} {m.unit_of_measure}
+                                        </span>
+                                        <span className={balanced ? 'text-om-done' : 'text-om-blocked'}>
+                                            {__('Allocated')} {fmtQty(allocated, 4)}
+                                        </span>
+                                    </div>
+                                )}
                             </div>
                         );
                     })}
                 </div>
                 <div className={modalFooterCls}>
                     <Button variant="secondary" type="button" onClick={onClose}>
-                        Cancel
+                        {__('Cancel')}
                     </Button>
                     <Button variant="accent" type="submit" disabled={!allValid || submitting}>
                         {submitting ? '…' : __('Confirm picks & start')}

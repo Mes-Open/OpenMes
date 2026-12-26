@@ -8,6 +8,7 @@ import LiveRefresh from '../../../components/LiveRefresh';
 import ShapeChangeWatcher from '../../../components/ShapeChangeWatcher';
 import { apiCall, apiGet } from '../../../lib/http';
 import { __, formatDate, formatTime } from '../../../lib/i18n';
+import { createSpacedRunner } from '../../../lib/spacedRunner';
 import { todayKey, dayList } from './planner/helpers';
 import { WeeklyView } from './planner/views';
 import { HourlyView, MonthlyView } from './planner/views2';
@@ -35,6 +36,7 @@ const STYLE = `
 const storage = (name) => { try { return window[name] ?? null; } catch { return null; } };
 
 let TOAST_SEQ = 1;
+const REFRESH_GAP_MS = 5000;
 const pad = (n) => String(n).padStart(2, '0');
 
 // Tracks whether a drag is in flight so live-sync refreshes can be deferred
@@ -204,7 +206,9 @@ export default function Planner() {
             const r = await apiCall(`/admin/schedule/${orderId}`, 'PUT', body);
             if (r.status === 409 && !body.force_conflict) {
                 setSaving(false);
+                const { message } = await r.json().catch(() => ({}));
                 return await new Promise((resolve) => setConflict({
+                    message,
                     apply: () => resolve(savePlacement(orderId, { ...body, force_conflict: true })),
                     cancel: () => resolve(null),
                 }));
@@ -287,7 +291,8 @@ export default function Planner() {
         try {
             const r = await apiCall(`/admin/schedule/${wo.id}/resize`, 'PUT', body);
             if (r.status === 409) {
-                setConflict({ apply: () => onHourlyChange(wo, startMin, endMin, true) });
+                const { message } = await r.json().catch(() => ({}));
+                setConflict({ message, apply: () => onHourlyChange(wo, startMin, endMin, true) });
                 return;
             }
             const json = await r.json();
@@ -456,13 +461,35 @@ export default function Planner() {
 
     // ── Live sync — defer refresh while dragging/saving ────────────────────────
     const pendingRefresh = useRef(false);
-    const onWorkOrdersChanged = useCallback(() => {
-        if (saving || draggingRef.current) { pendingRefresh.current = true; return; }
-        refreshContent().then(fetchInsights);
-    }, [saving, refreshContent, fetchInsights]);
+    const spacedRefresh = useRef(null);
+    const refreshUnlessBusy = useRef(null);
+    refreshUnlessBusy.current = () => {
+        if (saving || draggingRef.current) {
+            // Shown after the save. A cancelled drag saves nothing, so it is
+            // also tried again after the gap.
+            pendingRefresh.current = true;
+            spacedRefresh.current?.run();
+            return undefined;
+        }
+        pendingRefresh.current = false;
+        const reloaded = refreshContent();
+        reloaded.then(fetchInsights);
+        return reloaded;
+    };
+    // Any change to any order reloads the board, and a reload works out the
+    // material of the whole plan. While machines keep reporting, that would
+    // never stop: the first change shows at once, the next ones together.
     useEffect(() => {
-        if (!saving && pendingRefresh.current) { pendingRefresh.current = false; refreshContent().then(fetchInsights); }
-    }, [saving, refreshContent, fetchInsights]);
+        const runner = createSpacedRunner(() => refreshUnlessBusy.current(), REFRESH_GAP_MS);
+        spacedRefresh.current = runner;
+        return () => runner.stop();
+    }, []);
+    const onWorkOrdersChanged = useCallback(() => spacedRefresh.current?.run(), []);
+    // After a save, what came in meanwhile shows at once. It replaces the try
+    // queued for after the gap, and the next changes wait for the gap again.
+    useEffect(() => {
+        if (!saving && pendingRefresh.current) spacedRefresh.current?.flush();
+    }, [saving]);
 
     // ── Insight actions ────────────────────────────────────────────────────────
     const postInsight = useCallback(async (url, body = {}, { reloadBoard = false } = {}) => {
@@ -494,7 +521,7 @@ export default function Planner() {
 
     const moveForInsight = useCallback(async (insight, action, force = false) => {
         const json = await postInsight('/admin/schedule/insights/move', { insight_key: insight.key, work_order_id: action.work_order_id, ...(force ? { force_conflict: true } : {}) }, { reloadBoard: true });
-        if (json?.conflict) setConflict({ apply: () => moveForInsight(insight, action, true) });
+        if (json?.conflict) setConflict({ message: json.message, apply: () => moveForInsight(insight, action, true) });
     }, [postInsight]);
 
     const onInsightAction = useCallback((insight, action) => {
@@ -632,7 +659,7 @@ export default function Planner() {
                     }}
                 />
             )}
-            {conflict && <ConflictDialog onCancel={() => { conflict.cancel?.(); setConflict(null); }} onConfirm={() => { conflict.apply(); setConflict(null); }} />}
+            {conflict && <ConflictDialog message={conflict.message} onCancel={() => { conflict.cancel?.(); setConflict(null); }} onConfirm={() => { conflict.apply(); setConflict(null); }} />}
             {confirmBox && (
                 <ConfirmDialog open onClose={() => setConfirmBox(null)}
                     onConfirm={() => { const apply = confirmBox.apply; setConfirmBox(null); apply(); }}

@@ -66,7 +66,7 @@ class IssueService
     public function reportWithEffect(array $data, ?array $lineBlock, ?array $scrap, int $userId): Issue
     {
         if ($lineBlock !== null && $scrap !== null) {
-            throw new \InvalidArgumentException('An issue either blocks the line or records scrap, not both.');
+            throw new \InvalidArgumentException(__('An issue either blocks the line or records scrap, not both.'));
         }
 
         return DB::transaction(function () use ($data, $lineBlock, $scrap, $userId) {
@@ -160,10 +160,9 @@ class IssueService
                 ->where('status', WorkOrder::STATUS_BLOCKED)
                 ->pluck('id')
                 ->each(fn (int $id) => $this->checkAndUnblockWorkOrder($id));
-
-            return;
         }
 
+        // Its own order too, which may have moved to another line since.
         if ($issue->blocks_work_order && $issue->work_order_id) {
             $this->checkAndUnblockWorkOrder($issue->work_order_id);
         }
@@ -175,7 +174,7 @@ class IssueService
     public function acknowledgeIssue(Issue $issue, int $userId): Issue
     {
         if (! in_array($issue->status, [Issue::STATUS_OPEN])) {
-            throw new \InvalidArgumentException('Only OPEN issues can be acknowledged');
+            throw new \InvalidArgumentException(__('Only OPEN issues can be acknowledged'));
         }
 
         return DB::transaction(function () use ($issue, $userId) {
@@ -200,7 +199,7 @@ class IssueService
     public function resolveIssue(Issue $issue, ?string $resolutionNotes = null): Issue
     {
         if (! in_array($issue->status, [Issue::STATUS_OPEN, Issue::STATUS_ACKNOWLEDGED])) {
-            throw new \InvalidArgumentException('Only OPEN or ACKNOWLEDGED issues can be resolved');
+            throw new \InvalidArgumentException(__('Only OPEN or ACKNOWLEDGED issues can be resolved'));
         }
 
         return DB::transaction(function () use ($issue, $resolutionNotes) {
@@ -228,12 +227,12 @@ class IssueService
     public function closeIssue(Issue $issue): Issue
     {
         if ($issue->status !== Issue::STATUS_RESOLVED) {
-            throw new \InvalidArgumentException('Only RESOLVED issues can be closed');
+            throw new \InvalidArgumentException(__('Only RESOLVED issues can be closed'));
         }
 
         // Closure gate: every corrective/preventive action must be verified.
         if ($issue->hasUnverifiedActions()) {
-            throw new \DomainException('Cannot close: all corrective/preventive actions must be verified first.');
+            throw new \DomainException(__('Cannot close: all corrective/preventive actions must be verified first.'));
         }
 
         return DB::transaction(function () use ($issue) {
@@ -304,37 +303,47 @@ class IssueService
      */
     public function checkAndUnblockWorkOrder(int $workOrderId): void
     {
-        $workOrder = WorkOrder::findOrFail($workOrderId);
-
+        // Deleted: nothing to release. A module can also hide orders from some
+        // people. It must then refuse to resolve an issue that still holds a
+        // hidden one, as only it knows who may change it.
         // Only process if currently blocked
-        if ($workOrder->status !== WorkOrder::STATUS_BLOCKED) {
+        if (WorkOrder::find($workOrderId)?->status !== WorkOrder::STATUS_BLOCKED) {
             return;
         }
 
-        // Check if there are any remaining blocking issues
-        // ...on the order itself, or holding its whole line stopped.
-        $hasBlockingIssues = Issue::where('work_order_id', $workOrderId)->blocking()->exists()
-            || ($workOrder->line_id !== null && Issue::blockingLine($workOrder->line_id)->exists());
+        DB::transaction(function () use ($workOrderId) {
+            // Read again under the lock: the order may have been called off
+            // meanwhile, which returned its material. It stays called off.
+            $workOrder = WorkOrder::whereKey($workOrderId)->lockForUpdate()->first();
+            if ($workOrder?->status !== WorkOrder::STATUS_BLOCKED) {
+                return;
+            }
 
-        if (! $hasBlockingIssues) {
-            // Put back what the block replaced. Orders blocked before that was
-            // recorded fall back to guessing from the batches: IN_PROGRESS once
-            // one has run or is running, otherwise PENDING.
-            $newStatus = $workOrder->status_before_block
-                ?? ($workOrder->batches()->whereIn('status', [Batch::STATUS_IN_PROGRESS, Batch::STATUS_DONE])->exists()
-                    ? WorkOrder::STATUS_IN_PROGRESS
-                    : WorkOrder::STATUS_PENDING);
+            // Check if there are any remaining blocking issues
+            // ...on the order itself, or holding its whole line stopped.
+            $hasBlockingIssues = Issue::where('work_order_id', $workOrderId)->blocking()->exists()
+                || ($workOrder->line_id !== null && Issue::blockingLine($workOrder->line_id)->exists());
 
-            $workOrder->update([
-                'status' => $newStatus,
-                'status_before_block' => null,
-            ]);
+            if (! $hasBlockingIssues) {
+                // Put back what the block replaced. Orders blocked before that was
+                // recorded fall back to guessing from the batches: IN_PROGRESS once
+                // one has run or is running, otherwise PENDING.
+                $newStatus = $workOrder->status_before_block
+                    ?? ($workOrder->batches()->whereIn('status', [Batch::STATUS_IN_PROGRESS, Batch::STATUS_DONE])->exists()
+                        ? WorkOrder::STATUS_IN_PROGRESS
+                        : WorkOrder::STATUS_PENDING);
 
-            Log::info('Work order unblocked', [
-                'work_order_id' => $workOrderId,
-                'new_status' => $newStatus,
-            ]);
-        }
+                $workOrder->update([
+                    'status' => $newStatus,
+                    'status_before_block' => null,
+                ]);
+
+                Log::info('Work order unblocked', [
+                    'work_order_id' => $workOrderId,
+                    'new_status' => $newStatus,
+                ]);
+            }
+        });
     }
 
     /**

@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use App\Models\Concerns\SoftDeletesWithAudit;
+use App\Services\WorkOrder\StepDefinitions;
 use App\Support\ProductionFlow;
 use App\Traits\Auditable;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
@@ -40,6 +41,8 @@ class BatchStep extends Model
         'passed_qty',
         'scrap_qty',
         'rework_held_qty',
+        // Pieces finishing the step passed on that no machine pulse has counted yet.
+        'finish_credit_qty',
         'workstation_id',
         'workstation_type_id',
         'estimated_duration_minutes',
@@ -70,6 +73,7 @@ class BatchStep extends Model
         return [
             'step_number' => 'integer',
             'passed_qty' => 'decimal:2',
+            'finish_credit_qty' => 'decimal:2',
             'scrap_qty' => 'decimal:2',
             'rework_held_qty' => 'decimal:2',
             'estimated_duration_minutes' => 'float',
@@ -209,55 +213,56 @@ class BatchStep extends Model
     }
 
     /**
-     * Labels of the step's required checklist items (defined on the template
-     * step, resolved by template id + step number) that have not been ticked on
+     * Checklist ticks and typed output values are this step's execution record,
+     * written by the operator while the step runs. Before the step starts there is
+     * nothing to record yet; once it is done or skipped the record is final, so a
+     * tick or a value can no longer be added, removed or overwritten (GMP: a
+     * completed record is changed only through a correction with a reason).
+     */
+    public function recordsLocked(): bool
+    {
+        return $this->status !== self::STATUS_IN_PROGRESS;
+    }
+
+    /**
+     * Labels of the step's required checklist items that have not been ticked on
      * this batch step yet - the items that block completion. Empty when none.
+     * The items are the ones the order was released with (process snapshot), so
+     * a template edit after release neither adds nor removes a gate.
      *
      * @return \Illuminate\Support\Collection<int, string>
      */
     public function pendingRequiredChecklistLabels(): \Illuminate\Support\Collection
     {
-        $templateId = $this->batch?->workOrder?->process_snapshot['template_id'] ?? null;
-        if (! $templateId) {
-            return collect();
-        }
-
-        $required = TemplateStepChecklistItem::where('process_template_id', $templateId)
-            ->where('is_required', true)
-            ->whereHas('templateStep', fn ($q) => $q->where('step_number', $this->step_number))
-            ->pluck('label', 'id');
+        $required = collect(StepDefinitions::forStep($this, StepDefinitions::CHECKLIST))
+            ->filter(fn (array $item) => ! empty($item['is_required']));
         if ($required->isEmpty()) {
             return collect();
         }
 
-        $done = $this->checklistCompletions()->pluck('checklist_item_id')->all();
+        $done = $this->checklistCompletions()->pluck('checklist_item_id')->map(fn ($id) => (int) $id)->all();
 
-        return $required->reject(fn ($label, $id) => in_array($id, $done, true))->values();
+        return $required->reject(fn (array $item) => in_array((int) $item['id'], $done, true))
+            ->pluck('label')->values();
     }
 
     /**
      * Labels of required typed outputs on this step that the operator has not yet
-     * recorded. Resolved live from the work-order snapshot's template, mirroring
-     * pendingRequiredChecklistLabels(). Empty when nothing is pending.
+     * recorded, from the outputs the order was released with (see
+     * pendingRequiredChecklistLabels()). Empty when nothing is pending.
      */
     public function pendingRequiredOutputs(): \Illuminate\Support\Collection
     {
-        $templateId = $this->batch?->workOrder?->process_snapshot['template_id'] ?? null;
-        if (! $templateId) {
-            return collect();
-        }
-
-        $required = TemplateStepOutput::where('process_template_id', $templateId)
-            ->where('is_required', true)
-            ->whereHas('templateStep', fn ($q) => $q->where('step_number', $this->step_number))
-            ->pluck('label', 'id');
+        $required = collect(StepDefinitions::forStep($this, StepDefinitions::OUTPUTS))
+            ->filter(fn (array $output) => ! empty($output['is_required']));
         if ($required->isEmpty()) {
             return collect();
         }
 
-        $recorded = $this->outputValues()->pluck('output_id')->all();
+        $recorded = $this->outputValues()->pluck('output_id')->map(fn ($id) => (int) $id)->all();
 
-        return $required->reject(fn ($label, $id) => in_array($id, $recorded, true))->values();
+        return $required->reject(fn (array $output) => in_array((int) $output['id'], $recorded, true))
+            ->pluck('label')->values();
     }
 
     /**

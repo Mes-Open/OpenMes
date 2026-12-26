@@ -21,6 +21,9 @@ class SnapshotService
             'bomItems.material.materialType',
             'bomItems.productType',
             'bomItems.templateStep',
+            'steps.checklistItems',
+            'steps.outputs',
+            'steps.media',
         ]);
 
         return [
@@ -30,6 +33,7 @@ class SnapshotService
             'product_type_id' => $template->product_type_id,
             'steps' => $template->steps->map(function ($step) {
                 return [
+                    'template_step_id' => $step->id,
                     'step_number' => $step->step_number,
                     'name' => $step->name,
                     'instruction' => $step->instruction,
@@ -45,6 +49,10 @@ class SnapshotService
                     'workstation_id' => $step->workstation_id,
                     'workstation_type_id' => $step->effectiveWorkstationType(),
                     'parameters' => $step->effectiveParameters(),
+                    // Same frozen work instructions as ProcessTemplate::toSnapshot().
+                    'checklist_items' => $step->checklistItems->map->toStepDefinition()->values()->all(),
+                    'outputs' => $step->outputs->map->toStepDefinition()->values()->all(),
+                    'media' => $step->media->map->toStepDefinition()->values()->all(),
                 ];
             })->toArray(),
             'bom' => $template->bomItems->map(function ($item) {
@@ -64,7 +72,7 @@ class SnapshotService
                         'quantity_per_unit' => (float) $item->quantity_per_unit,
                         'scrap_percentage' => (float) $item->scrap_percentage,
                         'consumed_at' => $item->consumed_at,
-                        'step_number' => $item->templateStep?->step_number,
+                        ...$item->snapshotStep(),
                         'external_code' => null,
                         'external_system' => null,
                     ];
@@ -85,7 +93,7 @@ class SnapshotService
                     'quantity_per_unit' => (float) $item->quantity_per_unit,
                     'scrap_percentage' => (float) $item->scrap_percentage,
                     'consumed_at' => $item->consumed_at,
-                    'step_number' => $item->templateStep?->step_number,
+                    ...$item->snapshotStep(),
                     'external_code' => $item->material->external_code,
                     'external_system' => $item->material->external_system,
                 ];

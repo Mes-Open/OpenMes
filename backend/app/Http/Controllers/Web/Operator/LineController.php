@@ -31,8 +31,8 @@ class LineController extends Controller
             }
         }
 
-        // Operators see only assigned lines
-        $assigned = $user->lines()->where('is_active', true)->with('workstations')->get();
+        // Operators see only assigned lines; an admin every active line.
+        $assigned = Line::selectableBy($user)->with('workstations')->get();
 
         // One line leaves nothing to choose: open it straight away. The bench stays
         // switchable from the queue, so keep the one already picked on this line.
@@ -76,8 +76,8 @@ class LineController extends Controller
         $lineId = $request->input('line_id');
 
         // Verify operator has access to this line
-        if (! $request->user()->lines()->where('lines.id', $lineId)->exists()) {
-            return back()->with('error', 'You do not have access to this line.');
+        if (! Line::selectableBy($request->user())->whereKey($lineId)->exists()) {
+            return back()->with('error', __('You do not have access to this line.'));
         }
 
         // If workstation selected, verify it belongs to this line

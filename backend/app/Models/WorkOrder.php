@@ -6,7 +6,9 @@ use App\Models\Concerns\HasCustomFields;
 use App\Models\Concerns\HasTenant;
 use App\Models\Concerns\SoftDeletesWithAudit;
 use App\Support\CurrencyRegistry;
+use App\Support\IsoWeek;
 use App\Traits\Auditable;
+use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -47,6 +49,14 @@ class WorkOrder extends Model
             if ($workOrder->exists && (($workOrder->isDirty('status') && in_array($workOrder->status, [self::STATUS_IN_PROGRESS, self::STATUS_DONE], true))
                 || $workOrder->isDirty('produced_qty'))) {
                 $workOrder->assertProductionAvailable();
+            }
+
+            // Whichever way an order is finished. A reopened order keeps the time
+            // it was last finished, and OpenOrderUsage reads it: the ERP knows
+            // what had been used by then.
+            if ($workOrder->exists && $workOrder->isDirty('status')
+                && $workOrder->status === self::STATUS_DONE && ! $workOrder->isDirty('completed_at')) {
+                $workOrder->completed_at = now();
             }
 
             // Recompute only when a scoring-relevant field changed (or the row is
@@ -141,6 +151,7 @@ class WorkOrder extends Model
         'line_id',
         'due_date',
         'week_number',
+        'production_year',
         'shift_number',
         'end_date',
         'end_shift_number',
@@ -153,6 +164,9 @@ class WorkOrder extends Model
 
     /** Terminal statuses - no further transitions */
     const TERMINAL_STATUSES = [self::STATUS_DONE, self::STATUS_REJECTED, self::STATUS_CANCELLED];
+
+    /** Closed without being finished. Nothing more is made until the order is reopened. */
+    const CALLED_OFF_STATUSES = [self::STATUS_REJECTED, self::STATUS_CANCELLED];
 
     /**
      * Statuses a blocking issue may move to BLOCKED. A PAUSED or CHANGE_HOLD
@@ -216,6 +230,23 @@ class WorkOrder extends Model
         'completed_at',
         'tenant_id',
     ];
+
+    /**
+     * What leaves for the browser or an API client. A user who may not read the
+     * recipe (#344) gets the process snapshot without its BOM quantities. Only the
+     * serialised copy changes: code reading $this->process_snapshot keeps the
+     * full recipe, so allocation and consumption work as before.
+     */
+    public function toArray(): array
+    {
+        $array = parent::toArray();
+
+        if (array_key_exists('process_snapshot', $array) && ! \App\Support\RecipeVisibility::canSee()) {
+            $array['process_snapshot'] = \App\Support\RecipeVisibility::withoutQuantities($array['process_snapshot']);
+        }
+
+        return $array;
+    }
 
     protected function casts(): array
     {
@@ -521,6 +552,34 @@ class WorkOrder extends Model
     }
 
     /**
+     * Whether this order's output is recorded through its batch steps, so a
+     * quantity must not be added straight onto the order: always for a routed
+     * order in transfer flow, and in whole-batch flow as soon as a step of a
+     * live batch has started. Adding a quantity there closed the order while
+     * its batches were still mid-routing, and posted the receipt without the
+     * batches' lots. A routed order nobody has started stays countable by
+     * quantity, for lines that only count at the station.
+     */
+    public function recordsOutputOnSteps(): bool
+    {
+        if ($this->usesStepLedger()) {
+            return true;
+        }
+
+        // Pages that list orders already hold the batches and their steps:
+        // answer from those instead of a query per order.
+        if ($this->relationLoaded('batches') && $this->batches->every(fn (Batch $b) => $b->relationLoaded('steps'))) {
+            return $this->batches->contains(fn (Batch $b) => $b->status !== Batch::STATUS_CANCELLED
+                && $b->steps->contains(fn ($step) => $step->started_at !== null));
+        }
+
+        return $this->batches()
+            ->where('status', '!=', Batch::STATUS_CANCELLED)
+            ->whereHas('steps', fn ($q) => $q->whereNotNull('started_at'))
+            ->exists();
+    }
+
+    /**
      * Extra schedule segments beyond the primary placement — the order also
      * runs on these lines/dates (a multi-line staircase or concurrent runs).
      */
@@ -700,6 +759,12 @@ class WorkOrder extends Model
     /**
      * Check if this work order is complete.
      */
+    /** Transfer flow: what its batches have made, without cancelled ones. */
+    public function producedByLiveBatches(): float
+    {
+        return (float) $this->batches()->where('status', '!=', Batch::STATUS_CANCELLED)->sum('produced_qty');
+    }
+
     public function isComplete(): bool
     {
         $allowOverproduction = \App\Support\ProductionRules::allowOverproduction();
@@ -758,9 +823,94 @@ class WorkOrder extends Model
     }
 
     /**
+     * Production has started and is to go on, also while it is stopped. A
+     * status alone does not say so: an order can be set to paused or blocked
+     * before it has started. Only a running one can be put on change hold.
+     */
+    public function isUnderway(): bool
+    {
+        if (! in_array($this->status, self::HELD_STATUSES, true)) {
+            return $this->status === self::STATUS_IN_PROGRESS;
+        }
+
+        return $this->status === self::STATUS_CHANGE_HOLD
+            || ($this->status === self::STATUS_BLOCKED && $this->status_before_block === self::STATUS_IN_PROGRESS)
+            || (float) $this->produced_qty > 0
+            || $this->batches->whereIn('status', [Batch::STATUS_IN_PROGRESS, Batch::STATUS_DONE])->isNotEmpty();
+    }
+
+    /** Scope to orders that are underway, see {@see isUnderway()}. */
+    public function scopeUnderway($query)
+    {
+        return $query->where(fn ($query) => $query
+            ->whereIn('status', [self::STATUS_IN_PROGRESS, self::STATUS_CHANGE_HOLD])
+            ->orWhere(fn ($blocked) => $blocked
+                ->where('status', self::STATUS_BLOCKED)
+                ->where('status_before_block', self::STATUS_IN_PROGRESS))
+            ->orWhere(fn ($stopped) => $stopped
+                ->whereIn('status', [self::STATUS_PAUSED, self::STATUS_BLOCKED])
+                ->where(fn ($started) => $started
+                    ->where('produced_qty', '>', 0)
+                    ->orWhereHas('batches', fn ($batch) => $batch->whereIn('status', [Batch::STATUS_IN_PROGRESS, Batch::STATUS_DONE])))));
+    }
+
+    /**
+     * The Monday of the week the order is planned for. With a week number,
+     * `production_year` is the ISO year the week belongs to. Without a year it
+     * is the week nearest to today. Null when there is no such week: only some
+     * years have a week 53. Such an order is in the backlog.
+     */
+    public function weekStart(): ?Carbon
+    {
+        $week = (int) $this->week_number;
+        if ($week === 0) {
+            return null;
+        }
+        $year = $this->production_year ?? IsoWeek::nearestYear($week, now());
+
+        return $year !== null && IsoWeek::exists($year, $week) ? IsoWeek::monday($year, $week) : null;
+    }
+
+    /**
+     * Scope to orders without a week, or with one that does not exist, as
+     * {@see weekStart()} reads it. Never unknown to SQL, so it can be negated.
+     */
+    public function scopeWithoutWeek($query)
+    {
+        return $query->where(fn ($query) => $query
+            ->whereNull('week_number')
+            ->orWhereNotBetween('week_number', [1, 53])
+            ->orWhere(fn ($last) => $last
+                ->where('week_number', 53)
+                ->where(fn ($year) => $year
+                    ->where(fn ($saved) => $saved
+                        ->whereNotNull('production_year')
+                        ->whereNotIn('production_year', IsoWeek::yearsWithWeek53()))
+                    ->when(IsoWeek::nearestYear(53, now()) === null, fn ($year) => $year->orWhereNull('production_year')))));
+    }
+
+    /**
+     * Scope to orders planned for one of the weeks a range touches, as
+     * {@see weekStart()} reads them.
+     */
+    public function scopePlannedForWeeks($query, Carbon $from, Carbon $to)
+    {
+        return $query->where(function ($weeks) use ($from, $to) {
+            for ($monday = $from->copy()->startOfWeek(); $monday->lte($to); $monday->addWeek()) {
+                [$year, $week] = [$monday->isoWeekYear, $monday->isoWeek()];
+                $weeks->orWhere(fn ($query) => $query
+                    ->where('week_number', $week)
+                    ->where(fn ($query) => $query
+                        ->where('production_year', $year)
+                        ->when(IsoWeek::nearestYear($week, now()) === $year, fn ($query) => $query->orWhereNull('production_year'))));
+            }
+        });
+    }
+
+    /**
      * The production planner's backlog — the one definition of it: active
      * orders with no line, or with nothing that places them in time (no due
-     * date, week number or planned start). The planner board and the
+     * date, planned start or week that exists). The planner board and the
      * dashboard's "Orders not scheduled" tile both read it, so they agree.
      */
     public function scopePlannerBacklog($query)
@@ -769,7 +919,7 @@ class WorkOrder extends Model
             ->where(function ($q) {
                 $q->whereNull('line_id')
                     ->orWhere(function ($q2) {
-                        $q2->whereNull('due_date')->whereNull('week_number')->whereNull('planned_start_at');
+                        $q2->whereNull('due_date')->withoutWeek()->whereNull('planned_start_at');
                     });
             });
     }

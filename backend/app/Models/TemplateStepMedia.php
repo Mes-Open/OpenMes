@@ -2,6 +2,8 @@
 
 namespace App\Models;
 
+use App\Models\Concerns\PropagatesTemplateChanges;
+use App\Models\Concerns\RecordsTemplateHistory;
 use App\Models\Concerns\SoftDeletesWithAudit;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
@@ -19,6 +21,8 @@ use Illuminate\Support\Facades\Storage;
 class TemplateStepMedia extends Model
 {
     use HasFactory;
+    use PropagatesTemplateChanges;
+    use RecordsTemplateHistory;
     use SoftDeletesWithAudit;
 
     protected $table = 'template_step_media';
@@ -60,6 +64,25 @@ class TemplateStepMedia extends Model
         });
     }
 
+    /**
+     * The media as frozen into a work order's process snapshot: a reference to
+     * the file (by id), never a copy of it.
+     *
+     * @return array<string, mixed>
+     */
+    public function toStepDefinition(): array
+    {
+        return [
+            'id' => $this->id,
+            'process_template_id' => $this->process_template_id,
+            'media_type' => $this->media_type,
+            'title' => $this->title,
+            'mime_type' => $this->mime_type,
+            'original_name' => $this->original_name,
+            'sort_order' => (int) $this->sort_order,
+        ];
+    }
+
     public function processTemplate(): BelongsTo
     {
         return $this->belongsTo(ProcessTemplate::class);
@@ -73,5 +96,20 @@ class TemplateStepMedia extends Model
     public function uploadedBy(): BelongsTo
     {
         return $this->belongsTo(User::class, 'uploaded_by_id');
+    }
+
+    public function historySubject(): string
+    {
+        return 'template_media';
+    }
+
+    /** The fields whose changes go into the template's change history. */
+    public function historyFields(): array
+    {
+        return [
+            'title',
+            'media_type',
+            'original_name',
+        ];
     }
 }

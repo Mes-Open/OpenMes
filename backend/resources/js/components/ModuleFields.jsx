@@ -10,10 +10,9 @@ import { moduleFieldsFor, moduleFieldValue } from '../lib/moduleFields';
  * prop. On an install with no module that prop is `{}` and this renders null,
  * which is why a core form can offer the extension point at no cost.
  *
- * A module distributed as a ZIP cannot ship working JSX — the page globs are
- * expanded by Vite when core is built — so it describes its field as data and
- * core draws it. That is the whole reason this component exists rather than the
- * module supplying its own control.
+ * A module describes its field as data and core draws it, rather than supplying
+ * a component as it can for a display hook: the field then looks like the rest
+ * of the form, and core binds its value and shows its errors.
  *
  * Values bind FLAT (`data.module_example_code`), not nested: the module's
  * validation rule is a flat key and Laravel returns its error under the same

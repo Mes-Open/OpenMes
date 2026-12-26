@@ -1,13 +1,13 @@
 import { Head, usePage } from '@inertiajs/react';
 import AppDataTable from '../../../components/AppDataTable';
 import AppLayout from '../../../layouts/AppLayout';
-import { __ } from '../../../lib/i18n';
+import { __, formatNumber } from '../../../lib/i18n';
 
 const bomColumns = [
     { id: 'material_name', accessorKey: 'material_name', header: 'Material', cell: ({ row }) => <span className="font-medium">{row.original.material_name}</span> },
     { id: 'material_code', accessorKey: 'material_code', header: 'Code', cell: ({ row }) => <span className="font-mono text-om-muted">{row.original.material_code}</span> },
     { id: 'material_type', accessorKey: 'material_type', header: 'Type', cell: ({ row }) => <span className="text-om-muted">{row.original.material_type?.replace(/_/g, ' ')}</span> },
-    { id: 'quantity_per_unit', accessorKey: 'quantity_per_unit', header: 'Qty/Unit', meta: { align: 'right' }, cell: ({ row }) => <span className="font-mono">{row.original.quantity_per_unit}</span> },
+    { id: 'quantity_per_unit', accessorKey: 'quantity_per_unit', header: 'Qty/Unit', meta: { align: 'right' }, cell: ({ row }) => <span className="font-mono">{formatNumber(row.original.quantity_per_unit, { maximumFractionDigits: 8 })}</span> },
     {
         id: 'total_qty', accessorKey: 'total_qty', header: 'Total', meta: { align: 'right' },
         cell: ({ row }) => (
@@ -59,8 +59,8 @@ const sampleColumns = [
 
 function PassBadge({ pass }) {
     return pass
-        ? <span className="inline-block px-2 py-0.5 rounded text-xs font-bold bg-om-running-bg text-om-running">PASS</span>
-        : <span className="inline-block px-2 py-0.5 rounded text-xs font-bold bg-om-blocked-bg text-om-blocked">FAIL</span>;
+        ? <span className="inline-block px-2 py-0.5 rounded text-xs font-bold bg-om-running-bg text-om-running">{__('PASS')}</span>
+        : <span className="inline-block px-2 py-0.5 rounded text-xs font-bold bg-om-blocked-bg text-om-blocked">{__('FAIL')}</span>;
 }
 
 function StatusBadge({ status }) {
@@ -94,7 +94,7 @@ export default function BatchReport() {
                         <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 19l-7-7 7-7" />
                         </svg>
-                        Back
+                        {__('Back')}
                     </button>
                     <div className="flex gap-3">
                         <button
@@ -102,10 +102,10 @@ export default function BatchReport() {
                             onClick={() => window.print()}
                             className="btn-touch btn-secondary text-sm"
                         >
-                            Print
+                            {__('Print')}
                         </button>
                         <a href={`/admin/batches/${batch.id}/report/pdf`} className="btn-touch btn-primary text-sm">
-                            Download PDF
+                            {__('Download PDF')}
                         </a>
                     </div>
                 </div>
@@ -206,12 +206,12 @@ export default function BatchReport() {
                             ['Labels readable', <PassBadge key="lbl" pass={checklist.labels_readable} />],
                             ['Label matches product', <PassBadge key="match" pass={checklist.label_matches_product} />],
                             ['Overall', checklist.all_passed
-                                ? <span key="overall" className="inline-block px-2 py-0.5 rounded text-xs font-bold bg-om-running-bg text-om-running">ALL PASS</span>
-                                : <span key="overall" className="inline-block px-2 py-0.5 rounded text-xs font-bold bg-om-blocked-bg text-om-blocked">FAILED</span>
+                                ? <span key="overall" className="inline-block px-2 py-0.5 rounded text-xs font-bold bg-om-running-bg text-om-running">{__('ALL PASS')}</span>
+                                : <span key="overall" className="inline-block px-2 py-0.5 rounded text-xs font-bold bg-om-blocked-bg text-om-blocked">{__('FAILED')}</span>
                             ],
                         ]} />
                         <p className="text-xs text-om-faint mt-2">
-                            Checked by: {checklist.checked_by?.name ?? '—'} | {checklist.checked_at ?? '—'}
+                            {__('Checked by')}: {checklist.checked_by?.name ?? '—'} | {checklist.checked_at ?? '—'}
                         </p>
                     </Section>
                 )}
@@ -228,7 +228,7 @@ function Section({ title, children }) {
     return (
         <div className="bg-om-card rounded-om-sm shadow-sm overflow-hidden">
             <div className="px-5 py-3 border-b border-om-line2">
-                <h2 className="text-base font-bold text-om-ink">{title}</h2>
+                <h2 className="text-base font-bold text-om-ink">{__(title)}</h2>
             </div>
             <div className="p-5">{children}</div>
         </div>
@@ -241,7 +241,7 @@ function InfoTable({ rows }) {
             <tbody>
                 {rows.map(([label, value], i) => (
                     <tr key={i} className="border-b border-om-line2 last:border-0">
-                        <td className="py-2 pr-4 text-om-muted font-medium w-2/5">{label}</td>
+                        <td className="py-2 pr-4 text-om-muted font-medium w-2/5">{__(label)}</td>
                         <td className="py-2 text-om-ink">{value}</td>
                     </tr>
                 ))}

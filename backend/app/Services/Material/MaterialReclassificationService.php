@@ -28,7 +28,10 @@ class MaterialReclassificationService
      * Move a quantity from one material (class) to another — e.g. regrade a batch
      * of raw stock down a grade. Books TYPE_RECLASSIFY on both the source (−) and
      * the target (+), correlated by the audit row's id. If a source lot is given,
-     * its available quantity is consumed too.
+     * its available quantity is consumed too, and — when the target material is
+     * tracked by lot — the quantity lands in a new lot of the target that keeps
+     * the source lot's supplier, dates, warehouse and quality status and points
+     * back at it, so the regraded material stays pickable by lot and in traces.
      *
      * @throws \DomainException|\InvalidArgumentException
      */
@@ -89,11 +92,96 @@ class MaterialReclassificationService
             );
 
             if ($sourceLot) {
-                $sourceLot->consume($qty); // decrements available; flips to CONSUMED when empty
+                // Read again under the lock: a batch may have picked from it or
+                // given some back meanwhile. After the materials, as batches do.
+                $locked = MaterialLot::query()->lockForUpdate()->findOrFail($sourceLot->getKey());
+                $statusBefore = $locked->status;
+
+                // Decrements available; flips to CONSUMED when empty.
+                $locked->consume($qty);
+
+                if ($this->targetTakesLots($target)) {
+                    $targetLot = $this->createTargetLot($locked, $statusBefore, $target, $qty, $record, $by);
+                    $record->update(['target_lot_id' => $targetLot->id]);
+                }
             }
 
             return $record->fresh();
         });
+    }
+
+    /**
+     * Whether the regraded quantity should land in a lot of the target. The same
+     * rule a stock receipt follows: the target is tracked by lot and the plant
+     * tracks lots. Otherwise it is plain stock, as before.
+     */
+    private function targetTakesLots(Material $target): bool
+    {
+        return $target->tracking_type === 'batch'
+            && app(LotPickingService::class)->isLotTrackingEnabled();
+    }
+
+    /**
+     * The target material's lot for a regraded quantity. It carries over what a
+     * recall or an audit needs from the source lot: supplier references, dates,
+     * the warehouse and the quality status (a lot on hold stays on hold). It is
+     * not an output of the source lot's batch, so it does not take its
+     * source_batch_id; traces reach that batch through reclassified_from_lot_id.
+     * Lot numbers are unique per tenant, so it takes the source number with the
+     * reclassification's id appended (and a counter in the unlikely case that is
+     * taken too).
+     */
+    private function createTargetLot(
+        MaterialLot $source,
+        string $statusBefore,
+        Material $target,
+        float $qty,
+        MaterialReclassification $record,
+        User $by,
+    ): MaterialLot {
+        $status = $statusBefore === MaterialLot::STATUS_CONSUMED ? MaterialLot::STATUS_RELEASED : $statusBefore;
+        $onHold = $status === MaterialLot::STATUS_QUARANTINE;
+
+        return MaterialLot::create([
+            'tenant_id' => $source->tenant_id,
+            'material_id' => $target->id,
+            'lot_number' => $this->freeLotNumber($source->lot_number.'-R'.$record->id, $source->tenant_id),
+            'warehouse_id' => $source->warehouse_id,
+            'quantity_received' => $qty,
+            'quantity_available' => $qty,
+            'unit_of_measure' => $target->unit_of_measure ?: $source->unit_of_measure,
+            'received_at' => $source->received_at ?? now(),
+            'manufacturing_date' => $source->manufacturing_date,
+            'expiry_date' => $source->expiry_date,
+            'status' => $status,
+            'supplier_lot_no' => $source->supplier_lot_no,
+            'supplier_reference' => $source->supplier_reference,
+            'source_container_no' => $source->source_container_no,
+            'inspection_id' => $source->inspection_id,
+            'issue_id' => $onHold ? $source->issue_id : null,
+            'hold_reason' => $onHold ? $source->hold_reason : null,
+            'held_at' => $onHold ? $source->held_at : null,
+            'held_by_id' => $onHold ? $source->held_by_id : null,
+            'released_at' => $source->released_at,
+            'released_by_id' => $source->released_by_id,
+            'reclassified_from_lot_id' => $source->id,
+            'created_by_id' => $by->id,
+        ]);
+    }
+
+    private function freeLotNumber(string $base, ?int $tenantId): string
+    {
+        $taken = fn (string $candidate) => MaterialLot::withTrashed()
+            ->where('lot_number', $candidate)
+            ->where('tenant_id', $tenantId)
+            ->exists();
+
+        $number = $base;
+        for ($n = 2; $taken($number); $n++) {
+            $number = $base.'-'.$n;
+        }
+
+        return $number;
     }
 
     /**
@@ -114,6 +202,10 @@ class MaterialReclassificationService
         }
 
         return DB::transaction(function () use ($lot, $toStatus, $by, $reason) {
+            // The material before its lot, as batches lock them: rejecting a lot
+            // takes it off the material's stock as well.
+            Material::whereKey($lot->material_id)->lockForUpdate()->first();
+
             // Lock and re-read so two concurrent rejects can't both scrap the same
             // available quantity and double-decrement stock.
             $lot = MaterialLot::query()->lockForUpdate()->findOrFail($lot->getKey());

@@ -17,6 +17,9 @@ class BomItemController extends Controller
 
     public function index(ProcessTemplate $processTemplate): JsonResponse
     {
+        // The BOM is the recipe (#344).
+        abort_unless(\App\Support\RecipeVisibility::canSee(), 403, __('You may not see recipe quantities.'));
+
         $items = $this->bomService->listForTemplate($processTemplate);
 
         return response()->json(['data' => $items]);
@@ -51,6 +54,7 @@ class BomItemController extends Controller
 
     public function requirements(Request $request, ProcessTemplate $processTemplate): JsonResponse
     {
+        abort_unless(\App\Support\RecipeVisibility::canSee(), 403, __('You may not see recipe quantities.'));
         $request->validate(['quantity' => 'required|numeric|gt:0']);
 
         $requirements = $this->bomService->calculateRequirements(

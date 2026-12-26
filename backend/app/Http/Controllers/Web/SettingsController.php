@@ -141,12 +141,15 @@ class SettingsController extends Controller
             'telemetry_last_sent_at' => json_decode($rows['telemetry_last_sent_at']?->value ?? 'null', true),
             'telemetry_last_status' => json_decode($rows['telemetry_last_status']?->value ?? 'null', true),
             'force_sequential_steps' => \App\Support\ProductionRules::forceSequentialSteps(),
+            'batch_deletion_enabled' => \App\Support\ProductionRules::batchDeletionEnabled(),
             'workstation_routing_enabled' => json_decode($rows['workstation_routing_enabled']?->value ?? 'false', true) ?? false,
             'backflush_on_pallet_creation' => json_decode($rows['backflush_on_pallet_creation']?->value ?? 'false', true) ?? false,
             'hold_on_material_shortage' => json_decode($rows['hold_on_material_shortage']?->value ?? 'false', true) ?? false,
             'pallet_stock_documents' => \App\Services\Warehouse\PalletStockDocumentService::mode(),
             'lot_tracking_enabled' => json_decode($rows['lot_tracking_enabled']?->value ?? 'false', true) ?? false,
             'lot_picking_strategy' => json_decode($rows['lot_picking_strategy']?->value ?? '"fefo"', true) ?? 'fefo',
+            'batch_lot_manual_entry' => \App\Services\Lot\BatchLotRules::manualEntryAllowed(),
+            'ship_requires_release' => \App\Services\Logistics\PalletReleaseGate::enabled(),
             'workflow_mode' => json_decode($rows['workflow_mode']?->value ?? '"status"', true) ?? 'status',
             'pin_login_enabled' => json_decode($rows['pin_login_enabled']?->value ?? 'false', true) ?? false,
             // The stored system language, not this admin's session choice: the
@@ -641,12 +644,18 @@ class SettingsController extends Controller
             'production_period' => $validated['production_period'],
             'allow_overproduction' => (bool) ($validated['allow_overproduction'] ?? false),
             'force_sequential_steps' => (bool) ($validated['force_sequential_steps'] ?? false),
+            // has()-guarded: a form that does not send the switch leaves it as it was.
+            ...($request->has('batch_deletion_enabled') ? ['batch_deletion_enabled' => (bool) $validated['batch_deletion_enabled']] : []),
             'workstation_routing_enabled' => (bool) ($validated['workstation_routing_enabled'] ?? false),
             'backflush_on_pallet_creation' => (bool) ($validated['backflush_on_pallet_creation'] ?? false),
             'hold_on_material_shortage' => (bool) ($validated['hold_on_material_shortage'] ?? false),
             'pallet_stock_documents' => $validated['pallet_stock_documents'] ?? \App\Services\Warehouse\PalletStockDocumentService::mode(),
             'lot_tracking_enabled' => (bool) ($validated['lot_tracking_enabled'] ?? false),
             'lot_picking_strategy' => $validated['lot_picking_strategy'] ?? 'fefo',
+            // has()-guarded: the default is "allowed", so a form that does not
+            // send the switch must not turn hand-typed LOTs off.
+            ...($request->has('batch_lot_manual_entry') ? ['batch_lot_manual_entry' => (bool) $validated['batch_lot_manual_entry']] : []),
+            ...($request->has('ship_requires_release') ? ['ship_requires_release' => (bool) $validated['ship_requires_release']] : []),
             'workflow_mode' => $validated['workflow_mode'],
             'pin_login_enabled' => (bool) ($validated['pin_login_enabled'] ?? false),
             // Only when sent: a form without the field must not reset the
@@ -899,9 +908,18 @@ class SettingsController extends Controller
                 ->all();
         }
 
-        // The same matrix for the quality permissions (inspector / disposition).
+        // The same matrix for the grantable permissions: quality (inspector /
+        // disposition) and reading recipe quantities (#344).
+        $grantable = [...InspectionPermissions::ALL, \App\Support\RecipeVisibility::PERMISSION];
+        // Until the recipe permission exists every role reads recipes
+        // (RecipeVisibility::canSee), so the matrix shows it ticked for all of
+        // them; saving creates it (updateAccess).
+        $recipeDefined = \Spatie\Permission\Models\Permission::where('name', \App\Support\RecipeVisibility::PERMISSION)
+            ->where('guard_name', 'web')->exists();
         $grantMatrix = $roles->mapWithKeys(fn ($role) => [
-            $role->name => $role->permissions->pluck('name')->intersect(InspectionPermissions::ALL)->values()->all(),
+            $role->name => $role->permissions->pluck('name')
+                ->when(! $recipeDefined, fn ($names) => $names->push(\App\Support\RecipeVisibility::PERMISSION))
+                ->intersect($grantable)->values()->all(),
         ]);
 
         return Inertia::render('settings/Access', [
@@ -910,7 +928,10 @@ class SettingsController extends Controller
                 ->values(),
             'roles' => $roles->pluck('name')->values(),
             'matrix' => $matrix,
-            'grants' => InspectionPermissions::options(),
+            'grants' => [
+                ...array_map(fn ($o) => $o + ['group' => 'quality'], InspectionPermissions::options()),
+                ...\App\Support\RecipeVisibility::options(),
+            ],
             'grantMatrix' => $grantMatrix,
             // Work-order abilities per role, shown read-only next to the tab
             // matrix: the Orders tab opens the list, these decide who may
@@ -929,11 +950,38 @@ class SettingsController extends Controller
      * its tab:* permissions with the submitted set, preserving non-tab perms.
      * The quality grants work the same way, for the roles the form sent them for.
      */
+    /**
+     * Create a grantable permission on first use. The recipe permission (#344)
+     * means "may read recipes" for everyone until it exists, so when it is
+     * created here every role gets it first — ticking it for one role must not
+     * take it from all the others.
+     */
+    private function ensureGrantablePermission(string $name): void
+    {
+        if (\Spatie\Permission\Models\Permission::where('name', $name)->where('guard_name', 'web')->exists()) {
+            return;
+        }
+
+        \Spatie\Permission\Models\Permission::findOrCreate($name, 'web');
+
+        if ($name === \App\Support\RecipeVisibility::PERMISSION) {
+            \Spatie\Permission\Models\Role::where('guard_name', 'web')->get()->each->givePermissionTo($name);
+            app()[\Spatie\Permission\PermissionRegistrar::class]->forgetCachedPermissions();
+        }
+    }
+
     public function updateAccess(UpdateRoleTabAccessRequest $request)
     {
         $validated = $request->validated();
         $access = $validated['access'] ?? [];
         $grants = $validated['grants'] ?? [];
+
+        // The recipe permission must exist before any role's grants apply: an
+        // empty list for a role has to take it away, not leave everyone reading
+        // recipes because the permission was never created.
+        if ($grants !== []) {
+            $this->ensureGrantablePermission(\App\Support\RecipeVisibility::PERMISSION);
+        }
 
         foreach (array_unique([...array_keys($access), ...array_keys($grants)]) as $roleName) {
             if ($roleName === 'Admin') {
@@ -958,9 +1006,10 @@ class SettingsController extends Controller
 
             if (array_key_exists($roleName, $grants)) {
                 foreach ($grants[$roleName] as $name) {
-                    \Spatie\Permission\Models\Permission::findOrCreate($name, 'web');
+                    $this->ensureGrantablePermission($name);
                 }
-                $names = $names->reject(fn ($p) => in_array($p, InspectionPermissions::ALL, true))
+                $grantable = [...InspectionPermissions::ALL, \App\Support\RecipeVisibility::PERMISSION];
+                $names = $names->reject(fn ($p) => in_array($p, $grantable, true))
                     ->merge($grants[$roleName]);
             }
 

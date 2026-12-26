@@ -145,7 +145,7 @@ export default function OperatorLayout({ children, flush = false }) {
                                     <button
                                         type="submit"
                                         aria-label={__('Logout')}
-                                        className="p-2 rounded-om-sm text-om-faint hover:text-om-blocked hover:bg-om-chip transition-colors cursor-pointer"
+                                        className="p-2.5 rounded-om-sm text-om-faint hover:text-om-blocked hover:bg-om-chip transition-colors cursor-pointer"
                                     >
                                         <Icon name="log-out" size={18} />
                                     </button>

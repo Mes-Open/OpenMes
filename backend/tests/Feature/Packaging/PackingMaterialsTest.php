@@ -171,4 +171,33 @@ class PackingMaterialsTest extends TestCase
         $this->assertSame('allocated', $materials[0]['status']);
         $this->assertFalse($materials[0]['needs_pick']);
     }
+
+    public function test_a_role_kept_from_the_recipe_gets_the_packing_steps_without_quantities(): void
+    {
+        [, $pack] = $this->order();
+        \Spatie\Permission\Models\Permission::findOrCreate(\App\Support\RecipeVisibility::PERMISSION, 'web');
+        app(\Spatie\Permission\PermissionRegistrar::class)->forgetCachedPermissions();
+
+        $hidden = ['quantity_per_unit', 'quantity_per_basis', 'required_qty', 'allocated_qty', 'consumed_qty'];
+        $check = function (array $steps) use ($pack, $hidden) {
+            $materials = collect($steps)->firstWhere('id', $pack->id)['materials'];
+            // The basis stays, so the station still groups per carton / per pallet.
+            $this->assertEqualsCanonicalizing(['carton', 'pallet'], array_column($materials, 'per'));
+            foreach ($materials as $m) {
+                foreach ($hidden as $key) {
+                    $this->assertArrayNotHasKey($key, $m);
+                }
+            }
+        };
+
+        $check($this->actingAs($this->operator)->getJson(route('packaging.packing-steps'))->assertOk()->json('steps'));
+        // Staff open the station page itself (operators are sent to the operator shell);
+        // the admin here does not hold the permission either.
+        $this->actingAs($this->admin)->get(route('packaging.station'))->assertOk()
+            ->assertInertia(fn (\Inertia\Testing\AssertableInertia $page) => $page->where('packingSteps', function ($steps) use ($check) {
+                $check(collect($steps)->toArray());
+
+                return true;
+            }));
+    }
 }

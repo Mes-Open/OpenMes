@@ -11,7 +11,7 @@ import CustomFieldsDisplay from '../../../components/CustomFieldsDisplay';
 // differs only in case, so an extensionless import resolves to the wrong file on a
 // case-insensitive filesystem (macOS) and breaks the build.
 import EngineeringDocuments from '../../../components/EngineeringDocuments.jsx';
-import { __ } from '../../../lib/i18n';
+import { __, transChoice } from '../../../lib/i18n';
 import PageTrail from '../../../components/PageTrail';
 
 const WO_STATUS_LABELS = {
@@ -189,7 +189,7 @@ export default function ProductTypeShow({
                                                     )}
                                                 </div>
                                                 <p className="text-xs text-om-muted">
-                                                    {__("Version")} {template.version} &bull; {__(":count steps", { count: template.steps?.length ?? 0 })}
+                                                    {__("Version")} {template.version} &bull; {transChoice(':count step|:count steps', template.steps?.length ?? 0)}
                                                 </p>
                                             </div>
                                             <Icon name="chevron-right" size={16} className="shrink-0 text-om-faint" />

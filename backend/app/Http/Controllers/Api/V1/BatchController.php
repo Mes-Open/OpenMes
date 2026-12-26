@@ -4,10 +4,12 @@ namespace App\Http\Controllers\Api\V1;
 
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Api\V1\ReleaseBatchRequest;
+use App\Http\Requests\Api\V1\StoreBatchRequest;
 use App\Models\Batch;
 use App\Models\WorkOrder;
 use App\Services\Lot\BatchReleaseService;
 use App\Services\Material\MaterialAllocationService;
+use App\Services\WorkOrder\BatchService;
 use App\Services\WorkOrder\WorkOrderService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -19,6 +21,7 @@ class BatchController extends Controller
         protected WorkOrderService $workOrderService,
         protected BatchReleaseService $releaseService,
         protected MaterialAllocationService $allocationService,
+        protected BatchService $batchService,
     ) {}
 
     /**
@@ -60,15 +63,9 @@ class BatchController extends Controller
     /**
      * Create a new batch for a work order.
      */
-    public function store(Request $request, WorkOrder $workOrder): JsonResponse
+    public function store(StoreBatchRequest $request, WorkOrder $workOrder): JsonResponse
     {
-        $this->authorize('create', WorkOrder::class);
-
-        $validated = $request->validate([
-            'target_qty' => 'required|numeric|min:0.01',
-            'workstation_id' => 'nullable|exists:workstations,id',
-            'lot_number' => 'nullable|string|max:50',
-        ]);
+        $validated = $request->validated();
 
         // Check workstation conflicts (soft warning in response)
         $conflicts = [];
@@ -165,17 +162,17 @@ class BatchController extends Controller
     {
         $this->authorize('update', $batch->workOrder);
 
-        if (in_array($batch->status, [Batch::STATUS_DONE, Batch::STATUS_CANCELLED], true)) {
+        try {
+            $cancelled = $this->batchService->cancelBatch($batch);
+        } catch (\DomainException $e) {
+            return response()->json(['message' => $e->getMessage()], 422);
+        }
+
+        if (! $cancelled) {
             return response()->json([
                 'message' => 'Batch is already in a terminal state.',
             ], 422);
         }
-
-        \Illuminate\Support\Facades\DB::transaction(function () use ($batch) {
-            $batch->update(['status' => Batch::STATUS_CANCELLED]);
-            // Restore allocated material stock; no-op if nothing was allocated.
-            $this->allocationService->returnForBatch($batch);
-        });
 
         return response()->json([
             'message' => 'Batch cancelled',
@@ -222,7 +219,7 @@ class BatchController extends Controller
         $allSufficient = collect($preview)->every(fn ($item) => $item['sufficient']);
 
         return response()->json([
-            'data' => $preview,
+            'data' => \App\Support\RecipeVisibility::materialRows($preview),
             'all_sufficient' => $allSufficient,
             'batch_status' => $batch->status,
         ]);

@@ -8,11 +8,10 @@ use App\Models\BatchStep;
 use App\Models\IssueType;
 use App\Models\LineStatus;
 use App\Models\ScrapReason;
-use App\Models\TemplateStepChecklistItem;
-use App\Models\TemplateStepMedia;
 use App\Models\WorkOrder;
 use App\Models\Workstation;
 use App\Services\Production\OperatorWorkstationSelection;
+use App\Services\WorkOrder\StepDefinitions;
 use App\Services\WorkOrder\WorkOrderService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -83,7 +82,8 @@ class WorkOrderController extends Controller
             ->orderBy('due_date', 'asc')
             ->get();
 
-        $activeWorkOrders->each(fn (WorkOrder $order) => $order->setAttribute('uses_step_ledger', $order->usesStepLedger()));
+        $activeWorkOrders->each(fn (WorkOrder $order) => $order->setAttribute('uses_step_ledger', $order->usesStepLedger())
+            ->setAttribute('output_on_steps', $order->recordsOutputOnSteps()));
 
         $completedWorkOrders = WorkOrder::availableForProduction()->where('line_id', $lineId)
             ->where('status', WorkOrder::STATUS_DONE)
@@ -127,7 +127,8 @@ class WorkOrderController extends Controller
             $workstationNotStarted = $selection->notStartedAt($queueSource, $selectedWorkstation);
             // Routed orders come from their own query: flag them like the line's.
             $workstationQueue->merge($workstationNotStarted)
-                ->each(fn (WorkOrder $order) => $order->setAttribute('uses_step_ledger', $order->usesStepLedger()));
+                ->each(fn (WorkOrder $order) => $order->setAttribute('uses_step_ledger', $order->usesStepLedger())
+                    ->setAttribute('output_on_steps', $order->recordsOutputOnSteps()));
         }
 
         // Load available workstations for this line (for the workstation filter dropdown)
@@ -184,7 +185,7 @@ class WorkOrderController extends Controller
         $lineId = $request->session()->get('selected_line_id');
 
         if ($workOrder->line_id != $lineId) {
-            return back()->with('error', 'This work order does not belong to the selected line.');
+            return back()->with('error', __('This work order does not belong to the selected line.'));
         }
 
         $validated = $request->validate([
@@ -202,7 +203,11 @@ class WorkOrderController extends Controller
             if ($workflowMode === 'board_status') {
                 $newStatus = LineStatus::find($validated['line_status_id']);
                 if ($newStatus && $newStatus->is_done_status) {
-                    if ($workOrder->usesStepLedger()) {
+                    // Its material has gone back: it has to be reopened first.
+                    if (in_array($workOrder->status, WorkOrder::CALLED_OFF_STATUSES, true)) {
+                        return back()->with('error', __('Production is stopped for this work order.'));
+                    }
+                    if ($workOrder->recordsOutputOnSteps()) {
                         return back()->with('error', __('Record production on the work order steps.'));
                     }
                     $updates['status'] = WorkOrder::STATUS_DONE;
@@ -219,7 +224,7 @@ class WorkOrderController extends Controller
 
         $workOrder->update($updates);
 
-        return back()->with('success', 'Status updated.');
+        return back()->with('success', __('Status updated.'));
     }
 
     /**
@@ -297,6 +302,7 @@ class WorkOrderController extends Controller
             'batches.steps.checklistCompletions.checkedBy',
             'batches.steps.outputValues.recordedBy',
             'batches.workstation',
+            'batches.removedBy:id,name',
             'batches.processConfirmations.confirmedBy',
             'batches.qualityChecks.samples',
             'batches.qualityChecks.checkedBy',
@@ -328,10 +334,11 @@ class WorkOrderController extends Controller
             ->get(['id', 'name', 'type', 'size', 'barcode_format', 'is_default']);
 
         // Work instructions for the process this order was built from (photos,
-        // media, checklists, typed outputs), keyed by step number.
+        // media, checklists, typed outputs), keyed by step number. Media,
+        // checklists and outputs come frozen from the order's snapshot.
         ['processPhotos' => $processPhotos, 'stepPhotos' => $stepPhotos, 'stepMedia' => $stepMedia,
             'stepChecklists' => $stepChecklists, 'stepOutputs' => $stepOutputs]
-            = $this->workInstructions($workOrder->process_snapshot['template_id'] ?? null);
+            = $this->workInstructions($workOrder);
 
         $issueCustomFields = app(\App\Services\CustomFieldService::class)->clientConfig('issue');
 
@@ -346,6 +353,11 @@ class WorkOrderController extends Controller
         $allocation = app(\App\Services\Material\MaterialAllocationService::class);
         $materialShortages = $allocation->shortagesForWorkOrders(collect([$workOrder]))[$workOrder->id] ?? [];
         $materialLines = $this->materialLines($allocation->previewForWorkOrder($workOrder), $materialShortages);
+        // Without the recipe permission (#344) the material list keeps what and
+        // whether it is short, not how much the order needs.
+        $recipeVisible = \App\Support\RecipeVisibility::canSee();
+        $materialShortages = \App\Support\RecipeVisibility::materialRows($materialShortages);
+        $materialLines = \App\Support\RecipeVisibility::materialRows($materialLines);
 
         $workOrder->scrapEntries->each(fn ($entry) => $entry->setAttribute('can_classify', $request->user()->can('update', $entry)));
 
@@ -404,7 +416,12 @@ class WorkOrderController extends Controller
         // What a new batch may still add up to; null while overproduction is allowed.
         $batchableQty = \App\Support\ProductionRules::batchableQty($workOrder);
 
-        return Inertia::render('operator/WorkOrderDetail', compact('batchableQty', 'hooks', 'workOrder', 'issueTypes', 'scrapReasons', 'workstations', 'defaultWorkstationId', 'line', 'labelTemplates', 'processPhotos', 'stepPhotos', 'stepMedia', 'stepChecklists', 'stepOutputs', 'issueCustomFields', 'engineeringDocuments', 'materialShortages', 'materialLines', 'flowMode', 'selectedWorkstation', 'serialUnits', 'syncLineId'));
+        $lotManualEntry = \App\Services\Lot\BatchLotRules::manualEntryAllowed();
+
+        // Settings → System → Production: may a batch nobody has started be deleted (#478)?
+        $batchDeletionEnabled = \App\Support\ProductionRules::batchDeletionEnabled();
+
+        return Inertia::render('operator/WorkOrderDetail', compact('recipeVisible', 'batchableQty', 'batchDeletionEnabled', 'lotManualEntry', 'hooks', 'workOrder', 'issueTypes', 'scrapReasons', 'workstations', 'defaultWorkstationId', 'line', 'labelTemplates', 'processPhotos', 'stepPhotos', 'stepMedia', 'stepChecklists', 'stepOutputs', 'issueCustomFields', 'engineeringDocuments', 'materialShortages', 'materialLines', 'flowMode', 'selectedWorkstation', 'serialUnits', 'syncLineId'));
     }
 
     /**
@@ -439,9 +456,9 @@ class WorkOrderController extends Controller
         $batch = ($selectedWorkstationId
             ? $openBatches->first(fn (Batch $b) => $b->steps->contains(fn (BatchStep $s) => (int) $s->workstation_id === (int) $selectedWorkstationId
                 && in_array($s->status, [BatchStep::STATUS_READY, BatchStep::STATUS_IN_PROGRESS], true)))
-            : null) ?? $openBatches->first() ?? $workOrder->batches->last();
+            : null) ?? $openBatches->first() ?? $workOrder->batches->whereNull('removed_at')->last();
 
-        $instructions = $this->workInstructions($workOrder->process_snapshot['template_id'] ?? null);
+        $instructions = $this->workInstructions($workOrder);
         $transfer = \App\Support\ProductionFlow::isTransfer();
 
         $steps = collect();
@@ -552,15 +569,20 @@ class WorkOrderController extends Controller
     }
 
     /**
-     * The work instructions of the template an order was built from, resolved
-     * live by the snapshot's template id so updated instructions reach in-flight
-     * orders (the snapshot itself stays frozen). A batch step links back to its
-     * template step only by step_number, so everything per step is keyed by it.
+     * The work instructions of the template an order was built from. Photos are
+     * resolved live by the snapshot's template id; media, checklist items and
+     * typed outputs are read from the order's process snapshot, so an order in
+     * progress keeps the instructions it was released with when the template is
+     * edited (orders not started yet are moved onto the edit, see
+     * ProcessTemplateChangePropagator). A batch step links back to its template
+     * step only by step_number, so everything per step is keyed by it.
      *
      * @return array{processPhotos: \Illuminate\Support\Collection, stepPhotos: array, stepMedia: array, stepChecklists: array, stepOutputs: array}
      */
-    private function workInstructions(?int $templateId): array
+    private function workInstructions(WorkOrder $workOrder): array
     {
+        $templateId = $workOrder->process_snapshot['template_id'] ?? null;
+
         // Reference photos (work instructions) for the process this order was
         // built from. Loaded live by the snapshot's template id so updated
         // instructions reach in-flight orders; the snapshot itself stays frozen.
@@ -595,66 +617,37 @@ class WorkOrderController extends Controller
             }
         }
 
-        // Rich work-instruction media (image/PDF/video) and checklist items for
-        // the steps, resolved live by the snapshot's template id and keyed by
-        // step_number - same approach as step photos, so updated instructions
-        // reach in-flight orders.
+        // Rich work-instruction media (image/PDF/video), checklist items and typed
+        // outputs per step, keyed by step_number. Orders released before these
+        // were frozen fall back to the live template (StepDefinitions).
         $stepMedia = [];      // step_number => [ {id, url, media_type, title, ...} ]
-        $stepChecklists = []; // step_number => [ {id, label, is_required} ]
-        $stepOutputs = [];    // step_number => [ {id, key, label, value_type, unit, options, is_required} ]
-        if ($templateId) {
-            foreach (TemplateStepMedia::where('process_template_id', $templateId)
-                ->whereNotNull('template_step_id')
-                ->with('templateStep:id,step_number')
-                ->orderBy('sort_order')->orderBy('id')->get() as $m) {
-                $num = $m->templateStep?->step_number;
-                if ($num === null) {
-                    continue;
-                }
+        foreach (StepDefinitions::forWorkOrder($workOrder, StepDefinitions::MEDIA) as $num => $media) {
+            foreach ($media as $m) {
                 $stepMedia[$num][] = [
-                    'id' => $m->id,
-                    'media_type' => $m->media_type,
-                    'title' => $m->title,
-                    'mime_type' => $m->mime_type,
-                    'original_name' => $m->original_name,
-                    'url' => route('process-templates.media.show', [$templateId, $m->id]),
-                ];
-            }
-
-            foreach (TemplateStepChecklistItem::where('process_template_id', $templateId)
-                ->whereNotNull('template_step_id')
-                ->with('templateStep:id,step_number')
-                ->orderBy('sort_order')->orderBy('id')->get() as $it) {
-                $num = $it->templateStep?->step_number;
-                if ($num === null) {
-                    continue;
-                }
-                $stepChecklists[$num][] = [
-                    'id' => $it->id,
-                    'label' => $it->label,
-                    'is_required' => $it->is_required,
-                ];
-            }
-
-            foreach (\App\Models\TemplateStepOutput::where('process_template_id', $templateId)
-                ->whereNotNull('template_step_id')
-                ->with('templateStep:id,step_number')
-                ->orderBy('sort_order')->orderBy('id')->get() as $o) {
-                $num = $o->templateStep?->step_number;
-                if ($num === null) {
-                    continue;
-                }
-                $stepOutputs[$num][] = [
-                    'id' => $o->id,
-                    'key' => $o->key,
-                    'label' => $o->label,
-                    'value_type' => $o->value_type,
-                    'unit' => $o->unit,
-                    'options' => $o->options ?? [],
-                    'is_required' => $o->is_required,
+                    'id' => $m['id'],
+                    'media_type' => $m['media_type'],
+                    'title' => $m['title'],
+                    'mime_type' => $m['mime_type'],
+                    'original_name' => $m['original_name'],
+                    'url' => route('process-templates.media.show', [$m['process_template_id'] ?? $templateId, $m['id']]),
                 ];
             }
         }
+
+        $only = fn (array $keys) => fn (array $definitions) => array_map(
+            fn (array $d) => array_intersect_key($d, array_flip($keys)),
+            $definitions,
+        );
+        // step_number => [ {id, label, is_required} ]
+        $stepChecklists = array_map(
+            $only(['id', 'label', 'is_required']),
+            StepDefinitions::forWorkOrder($workOrder, StepDefinitions::CHECKLIST),
+        );
+        // step_number => [ {id, key, label, value_type, unit, options, is_required} ]
+        $stepOutputs = array_map(
+            $only(['id', 'key', 'label', 'value_type', 'unit', 'options', 'is_required']),
+            StepDefinitions::forWorkOrder($workOrder, StepDefinitions::OUTPUTS),
+        );
 
         return compact('processPhotos', 'stepPhotos', 'stepMedia', 'stepChecklists', 'stepOutputs');
     }

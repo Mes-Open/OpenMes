@@ -13,6 +13,9 @@ $app = Application::configure(basePath: dirname(__DIR__))
         channels: __DIR__.'/../routes/channels.php',
         health: '/up',
     )
+    // Listeners are registered in AppServiceProvider. Laravel would also find the
+    // ones in app/Listeners by itself, and run each of them a second time.
+    ->withEvents(discover: false)
     ->withMiddleware(function (Middleware $middleware): void {
         $middleware->trustProxies(at: ['127.0.0.1', '10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16']);
 
@@ -109,6 +112,19 @@ $app = Application::configure(basePath: dirname(__DIR__))
         // it here kept every unhandled error out of laravel.log.
         $exceptions->report(function (\Throwable $e): void {
             \App\Services\Telemetry\TelemetryErrorBuffer::record($e);
+        });
+
+        // A batch step regenerated after its order's process template was edited is
+        // soft-deleted; a stale operator screen acting on it gets "reload", not 404.
+        $exceptions->render(function (\Symfony\Component\HttpKernel\Exception\NotFoundHttpException $e, \Illuminate\Http\Request $request) {
+            $missing = $e->getPrevious();
+            if ($missing instanceof \Illuminate\Database\Eloquent\ModelNotFoundException
+                && $missing->getModel() === \App\Models\BatchStep::class
+                && \App\Models\BatchStep::onlyTrashed()->whereKey($missing->getIds())->exists()) {
+                return (new \App\Exceptions\StepRegeneratedException)->render($request);
+            }
+
+            return null;
         });
 
         $exceptions->render(function (\Illuminate\Session\TokenMismatchException $e, \Illuminate\Http\Request $request) {

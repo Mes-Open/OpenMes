@@ -91,6 +91,53 @@ class ScrapReportService
     }
 
     /**
+     * ratePerLine() split by product: scrap and produced quantity per line and
+     * product type, with the same filters, so the rows of one line add up to
+     * that line's ratePerLine() figures. An order without a product type is
+     * grouped under a null product.
+     *
+     * @return array<int, array{line_id: int, product_type_id: ?int, scrap_qty: float, produced_qty: float}>
+     */
+    public function quantitiesPerLineAndProduct(Carbon $from, Carbon $to): array
+    {
+        $key = fn ($row) => $row->line_id.':'.($row->product_type_id ?? '');
+
+        $scrap = ScrapEntry::query()
+            ->join('work_orders', 'scrap_entries.work_order_id', '=', 'work_orders.id')
+            ->whereBetween('scrap_entries.reported_at', [$from, $to])
+            ->whereNotNull('work_orders.line_id')
+            ->groupBy('work_orders.line_id', 'work_orders.product_type_id')
+            ->selectRaw('work_orders.line_id as line_id, work_orders.product_type_id as product_type_id, COALESCE(SUM(scrap_entries.quantity), 0) as qty')
+            ->toBase()
+            ->get()
+            ->keyBy($key);
+
+        $produced = Batch::query()
+            ->join('work_orders', 'batches.work_order_id', '=', 'work_orders.id')
+            ->where('batches.status', Batch::STATUS_DONE)
+            ->whereBetween('batches.completed_at', [$from, $to])
+            ->whereNotNull('work_orders.line_id')
+            ->groupBy('work_orders.line_id', 'work_orders.product_type_id')
+            ->selectRaw('work_orders.line_id as line_id, work_orders.product_type_id as product_type_id, COALESCE(SUM(batches.produced_qty), 0) as qty')
+            ->toBase()
+            ->get()
+            ->keyBy($key);
+
+        return $scrap->keys()->merge($produced->keys())->unique()->values()
+            ->map(function (string $k) use ($scrap, $produced) {
+                $row = $scrap->get($k) ?? $produced->get($k);
+
+                return [
+                    'line_id' => (int) $row->line_id,
+                    'product_type_id' => $row->product_type_id !== null ? (int) $row->product_type_id : null,
+                    'scrap_qty' => round((float) ($scrap->get($k)->qty ?? 0), 2),
+                    'produced_qty' => round((float) ($produced->get($k)->qty ?? 0), 2),
+                ];
+            })
+            ->all();
+    }
+
+    /**
      * Scrap rate per line over the period: total scrap quantity divided by the
      * quantity produced (completed batches) on that line.
      */

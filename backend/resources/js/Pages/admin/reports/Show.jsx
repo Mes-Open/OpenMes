@@ -56,7 +56,7 @@ export default function ReportShow() {
                         <Row label={__('Planned')} value={formatNumber(wo.planned_qty)} />
                         <Row label={__('Produced')} value={formatNumber(wo.produced_qty)} />
                         <Row
-                            label={__('Yield')}
+                            label={__('Plan attainment')}
                             value={wo.planned_qty > 0 ? `${Math.round((wo.produced_qty / wo.planned_qty) * 100)}%` : '—'}
                         />
                     </Card>

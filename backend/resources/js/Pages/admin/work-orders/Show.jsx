@@ -4,6 +4,7 @@ import { Breadcrumbs, Button, Icon, ProgressBar, StatusBadge, StatusPill, Steppe
 
 import ResourceFormDrawer, { useResourceDrawer } from '../../../components/ResourceFormDrawer';
 import { workOrderInitial } from './workOrderInitial';
+import { finishedStepTime, formatEstimate } from './stepTime';
 import { woFields } from './fields';
 import AppDataTable from '../../../components/AppDataTable';
 import AppLayout from '../../../layouts/AppLayout';
@@ -18,6 +19,7 @@ import { apiCall } from '../../../lib/http';
 import { woStatusBadge } from './fields';
 import { TIER_BADGE_STYLES, tierLabel } from '../customers/fields';
 import { formatDate, formatNumber, timeAgo, elapsed, __ } from '../../../lib/i18n';
+import { removedNote } from '../../../lib/batchRemoval';
 
 /**
  * One work order, end to end (design ref: OpenMES Order Detail.dc.html).
@@ -69,6 +71,8 @@ const BATCH_TONE = {
     IN_PROGRESS: { tone: 'active', icon: 'play' },
     DONE: { tone: 'success', icon: 'circle-check' },
     CANCELLED: { tone: 'ghost', icon: 'slash' },
+    // Deleted from the operator screen (#478): cancelled, shown as deleted.
+    REMOVED: { tone: 'critical', icon: 'trash-2', label: 'Deleted batch' },
 };
 
 /** Activity tone → the dot's colour. */
@@ -207,12 +211,16 @@ export default function AdminWorkOrderShow() {
                         <Source workOrder={workOrder} />
                         <CustomFieldsDisplay definitions={customFields} values={workOrder.custom_fields ?? {}} />
                         <Batches workOrder={workOrder} />
-                        <MaterialsReconciliation
-                            workOrder={workOrder}
-                            allocations={allocations}
-                            canReclassify={canReclassify}
-                            materials={materials}
-                        />
+                        {/* Reconciling is quantity work: not for a role kept from the recipe (#344),
+                            whose allocations arrive without quantities. */}
+                        {allocations.every((a) => a.allocated_qty !== undefined) && (
+                            <MaterialsReconciliation
+                                workOrder={workOrder}
+                                allocations={allocations}
+                                canReclassify={canReclassify}
+                                materials={materials}
+                            />
+                        )}
                         <ChangeRequests items={changeRequests} />
                         <StopHistory stops={stops} />
                     </div>
@@ -533,7 +541,8 @@ function BatchRow({ batch, defaultOpen, orderStatus }) {
     const doneCount = steps.filter((s) => s.status === 'DONE').length;
     const target = Number(batch.target_qty ?? 0);
     const pct = target > 0 ? Math.min((Number(batch.produced_qty ?? 0) / target) * 100, 100) : 0;
-    const badge = BATCH_TONE[batch.status] ?? BATCH_TONE.PENDING;
+    const statusKey = batch.removed_at ? 'REMOVED' : batch.status;
+    const badge = BATCH_TONE[statusKey] ?? BATCH_TONE.PENDING;
 
     /**
      * Drive a step from here, through the same endpoint the operator station
@@ -552,7 +561,9 @@ function BatchRow({ batch, defaultOpen, orderStatus }) {
                 return;
             }
             toast({ severity: 'success', title: verb === 'start' ? __('Started · :step', { step: step.name }) : __('Completed · :step', { step: step.name }) });
-            router.reload({ only: ['workOrder'] });
+            // A step can consume or pull material, so refresh the materials panel too:
+            // allocations is a top-level prop, not part of workOrder.
+            router.reload({ only: ['workOrder', 'allocations'] });
         } catch (e) {
             toast({ severity: 'error', title: e.message });
         } finally {
@@ -568,12 +579,13 @@ function BatchRow({ batch, defaultOpen, orderStatus }) {
         <div className="border-t border-om-line2">
             <div
                 onClick={() => setOpen((o) => !o)}
-                className="flex cursor-pointer items-center gap-3 px-[22px] py-3 transition-colors hover:bg-om-bg"
+                className="flex flex-wrap cursor-pointer items-center gap-x-3 gap-y-1 px-[22px] py-3 transition-colors hover:bg-om-bg"
             >
-                <span className="font-mono text-[13px] font-semibold text-om-ink">
+                <span className="shrink-0 whitespace-nowrap font-mono text-[13px] font-semibold text-om-ink">
                     {__('Batch #:number', { number: batch.batch_number })}
                 </span>
-                <StatusBadge size="sm" tone={badge.tone} icon={badge.icon} label={__(batch.status)} />
+                <StatusBadge size="sm" tone={badge.tone} icon={badge.icon} label={__(badge.label ?? batch.status)} />
+                {batch.removed_at && <span className="order-last basis-full font-mono text-[11px] text-om-muted">{removedNote(batch)}</span>}
                 <span className="font-mono text-[12px] text-om-muted">
                     {fmtQty(batch.produced_qty)} / {fmtQty(batch.target_qty)}
                 </span>
@@ -595,7 +607,7 @@ function BatchRow({ batch, defaultOpen, orderStatus }) {
                             description: __(step.status),
                             status: STEP_STATUS[step.status] ?? 'pending',
                             meta: stepMeta(step),
-                            action: stepAction({ step, i, nextIndex, orderStatus, busy, run }),
+                            action: stepAction({ step, i, nextIndex, orderStatus, busy, run, settled: batch.status === 'CANCELLED' }),
                         }))}
                     />
                     {batch.started_at && (
@@ -613,25 +625,25 @@ function BatchRow({ batch, defaultOpen, orderStatus }) {
 /** How long the step took, against its estimate. */
 function stepMeta(step) {
     const estimated = step.estimated_duration_minutes ?? null;
-    const actual = step.duration_minutes ?? null;
-    if (actual != null) {
-        const overTime = estimated != null && actual > estimated;
+    const finished = finishedStepTime(step, estimated);
+    if (finished) {
         return (
-            <span className={`font-medium ${overTime ? 'text-om-blocked' : 'text-om-running'}`}>
-                {__(':n min', { n: actual })}{estimated ? ` / ${__('est. :n min', { n: estimated })}` : ''}
+            <span className={`font-medium ${finished.overTime ? 'text-om-blocked' : 'text-om-running'}`}>
+                {finished.label}
             </span>
         );
     }
     if (step.started_at) {
         return <span className="text-om-accent">{elapsed(step.started_at)}</span>;
     }
-    return estimated != null ? <span className="text-om-faint">{__('est. :n min', { n: estimated })}</span> : null;
+    return estimated > 0 ? <span className="text-om-faint">{formatEstimate(estimated)}</span> : null;
 }
 
 /** The one thing this step is waiting for, if anything. */
-function stepAction({ step, i, nextIndex, orderStatus, busy, run }) {
+function stepAction({ step, i, nextIndex, orderStatus, busy, run, settled = false }) {
     const live = orderStatus === 'IN_PROGRESS' || orderStatus === 'ACCEPTED';
-    if (!live || step.status === 'DONE') return null;
+    // A cancelled batch (deleted ones too, #478) takes no more work.
+    if (!live || settled || step.status === 'DONE') return null;
 
     if (step.status === 'IN_PROGRESS') {
         return (

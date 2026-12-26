@@ -31,7 +31,7 @@ trait SoftDeletesWithAudit
     {
         static::deleted(function ($model): void {
             if (! $model->isForceDeleting()) {
-                $model->cascadeSoftDelete();
+                $model->runSoftDeleteCascade(fn () => $model->cascadeSoftDelete());
             }
         });
 
@@ -41,8 +41,18 @@ trait SoftDeletesWithAudit
         });
 
         static::restored(function ($model): void {
-            $model->cascadeRestore();
+            $model->runSoftDeleteCascade(fn () => $model->cascadeRestore());
         });
+    }
+
+    /**
+     * Runs the cascade, through the model's wrapSoftDeleteCascade() when it has
+     * one (RecordsTemplateHistory mutes its children's history entries: deleting
+     * a step is one entry, not one per checklist item that goes with it).
+     */
+    protected function runSoftDeleteCascade(callable $cascade): void
+    {
+        method_exists($this, 'wrapSoftDeleteCascade') ? $this->wrapSoftDeleteCascade($cascade) : $cascade();
     }
 
     public function deletedBy(): BelongsTo

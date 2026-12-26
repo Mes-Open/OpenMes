@@ -34,6 +34,20 @@ class ModuleMenuHooksTest extends TestCase
         $this->admin->assignRole('Admin');
     }
 
+    public function test_an_install_can_hide_built_in_sidebar_links(): void
+    {
+        $this->actingAs($this->admin)->get('/admin/work-orders')
+            ->assertInertia(fn (AssertableInertia $page) => $page->where('moduleNav.hidden', []));
+
+        app(\App\Extension\FilterRegistry::class)->addFilter('nav.hidden', fn (array $hidden) => [...$hidden, '/admin/pallets', 42]);
+
+        $this->actingAs($this->admin)->get('/admin/work-orders')
+            ->assertInertia(fn (AssertableInertia $page) => $page->where('moduleNav.hidden', ['/admin/pallets']));
+
+        // Only the link goes: the page itself still opens.
+        $this->actingAs($this->admin)->get('/admin/pallets')->assertOk();
+    }
+
     public function test_module_items_and_groups_are_exposed_as_the_module_nav_prop(): void
     {
         // A module would do this in its ServiceProvider::boot().
@@ -63,6 +77,27 @@ class ModuleMenuHooksTest extends TestCase
                     )));
     }
 
+    public function test_supervisor_items_reach_the_supervisor_sidebar_grouped_and_sorted(): void
+    {
+        $supervisor = User::factory()->create();
+        $supervisor->assignRole('Supervisor');
+
+        $menu = app(MenuRegistry::class);
+        $menu->addSupervisorItem('production', 'Batch records', '/module/records', order: 70);
+        $menu->addSupervisorItem('production', 'Pallets', '/module/pallets', order: 30, badge: 'BH');
+        $menu->addSupervisorItem('reports', 'Missing controls', '/module/report');
+
+        $this->actingAs($supervisor)
+            ->get('/supervisor/issues')
+            ->assertOk()
+            ->assertInertia(fn (AssertableInertia $page) => $page
+                ->where('moduleNav.supervisor.production.0.label', 'Pallets')
+                ->where('moduleNav.supervisor.production.0.badge', 'BH')
+                ->where('moduleNav.supervisor.production.1.url', '/module/records')
+                ->where('moduleNav.supervisor.reports.0.label', 'Missing controls')
+                ->where('moduleNav.supervisor.reports.0.order', 50));
+    }
+
     public function test_module_nav_is_present_and_empty_when_no_module_registers_anything(): void
     {
         $this->skipIfAnyModuleIsInstalled();
@@ -74,7 +109,8 @@ class ModuleMenuHooksTest extends TestCase
             ->assertInertia(fn (AssertableInertia $page) => $page
                 ->has('moduleNav')
                 ->where('moduleNav.items', [])
-                ->where('moduleNav.groups', []));
+                ->where('moduleNav.groups', [])
+                ->where('moduleNav.supervisor', []));
     }
 
     public function test_module_widgets_reach_the_react_dashboard(): void

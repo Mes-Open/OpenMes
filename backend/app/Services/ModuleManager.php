@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Support\CoreVersionConstraint;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 
 class ModuleManager
 {
@@ -56,6 +57,18 @@ class ModuleManager
                 continue;
             }
 
+            // A module lives in a directory named after itself: installFromZip()
+            // writes it there and loadEnabled() looks for it there. Anything else
+            // holding a module.json (an updater's rollback copy, an unpacked
+            // archive, a temporary install directory) is not an install. Listing
+            // it showed a second, "enabled" card of the same module whose
+            // Uninstall removed a directory nobody could tell apart (#333).
+            if ($entry !== $manifest['name']) {
+                $this->warnStrayDirectory($entry, (string) $manifest['name']);
+
+                continue;
+            }
+
             $manifest['enabled'] = in_array($manifest['name'], $enabled);
             $manifest['directory'] = $entry;
             $manifest['has_error'] = false;
@@ -69,6 +82,22 @@ class ModuleManager
         }
 
         return $modules->sortBy('display_name');
+    }
+
+    /** Directories already reported, so a page load does not repeat the warning. */
+    private static array $warnedDirectories = [];
+
+    private function warnStrayDirectory(string $directory, string $name): void
+    {
+        if (isset(self::$warnedDirectories[$directory])) {
+            return;
+        }
+        self::$warnedDirectories[$directory] = true;
+
+        Log::warning('Ignoring a directory under modules/ that is not named after its module.', [
+            'directory' => $directory,
+            'module' => $name,
+        ]);
     }
 
     /**

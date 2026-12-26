@@ -5,7 +5,9 @@ namespace App\Models;
 use App\Enums\IssueDisposition;
 use App\Models\Concerns\HasCustomFields;
 use App\Models\Concerns\SoftDeletesWithAudit;
+use App\Scopes\TenantScope;
 use App\Traits\Auditable;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -259,6 +261,45 @@ class Issue extends Model
     public function scopeStatus($query, string $status)
     {
         return $query->where('status', $status);
+    }
+
+    /**
+     * Issues the given user may see.
+     *
+     * An issue carries no tenant of its own: it belongs to the tenant of what it
+     * was raised against (its work order, else its material or production stop).
+     * Admins and Supervisors then see every issue of their tenant; anyone else
+     * only the issues of work orders on lines they are assigned to, plus the
+     * ones they reported themselves.
+     */
+    public function scopeVisibleTo(Builder $query, User $user): Builder
+    {
+        if ($user->tenant_id) {
+            $tenantId = $user->tenant_id;
+            $inTenant = fn (string $table) => fn ($q) => $q
+                ->withoutGlobalScope(TenantScope::class)
+                ->where("{$table}.tenant_id", $tenantId);
+
+            $query->where(fn ($q) => $q
+                ->whereHas('workOrder', $inTenant('work_orders'))
+                ->orWhere(fn ($q) => $q
+                    ->whereNull('work_order_id')
+                    ->where(fn ($q) => $q
+                        ->whereHas('material', $inTenant('materials'))
+                        ->orWhereHas('productionDowntime', $inTenant('production_downtimes')))));
+        }
+
+        if ($user->hasAnyRole(['Admin', 'Supervisor'])) {
+            return $query;
+        }
+
+        $lineIds = $user->lines()->pluck('lines.id');
+
+        return $query->where(fn ($q) => $q
+            ->whereHas('workOrder', fn ($w) => $w
+                ->withoutGlobalScope(TenantScope::class)
+                ->whereIn('work_orders.line_id', $lineIds))
+            ->orWhere('reported_by_id', $user->id));
     }
 
     /**

@@ -34,15 +34,36 @@ class UserManagementController extends Controller
      */
     public function index()
     {
-        $users = User::with('roles')->get(['id']);
-
         return Inertia::render('admin/users/Index', [
-            'userRoles' => $users->mapWithKeys(fn ($u) => [$u->id => $u->roles->pluck('name')->first()]),
+            ...$this->listProps(),
+            'formOptions' => Inertia::optional(fn () => $this->formData()),
+        ]);
+    }
+
+    /** @return array<string, mixed> */
+    private function listProps(): array
+    {
+        return [
+            'userRoles' => User::with('roles')->get(['id'])
+                ->mapWithKeys(fn (User $user) => [$user->id => $this->roleNames($user)->implode(', ') ?: null]),
             'workstationNames' => Workstation::pluck('name', 'id'),
             'workerCodes' => $this->linkedWorkerCodes(),
             'currentUserId' => auth()->id(),
-            'formOptions' => Inertia::optional(fn () => $this->formData()),
-        ]);
+            // Saving or deleting these is refused, so the list does not offer it.
+            // Not worked out again when the page only asks for something else.
+            'outOfReach' => fn () => AccountRights::outOfReach(auth()->user()),
+        ];
+    }
+
+    /**
+     * The account's roles, always in the same order: the form shows the first
+     * one, and saving compares against it.
+     *
+     * @return \Illuminate\Support\Collection<int, string>
+     */
+    private function roleNames(User $user): \Illuminate\Support\Collection
+    {
+        return $user->roles->pluck('name')->sort()->values();
     }
 
     /**
@@ -54,10 +75,7 @@ class UserManagementController extends Controller
 
         return Inertia::render('admin/users/Create', array_merge($options, [
             'formOptions' => $options,
-            'currentUserId' => auth()->id(),
-            'userRoles' => User::with('roles')->get(['id'])->mapWithKeys(fn ($u) => [$u->id => $u->roles->pluck('name')->first()]),
-            'workstationNames' => Workstation::pluck('name', 'id'),
-            'workerCodes' => $this->linkedWorkerCodes(),
+            ...$this->listProps(),
         ]));
     }
 
@@ -245,7 +263,10 @@ class UserManagementController extends Controller
                 'account_type' => $user->account_type,
                 'workstation_id' => $user->workstation_id,
                 'force_password_change' => (bool) $user->force_password_change,
-                'role' => $user->roles->pluck('name')->first(),
+                'role' => $this->roleNames($user)->first(),
+                'other_roles' => $this->roleNames($user)->slice(1)->values(),
+                // Their own roles: update() leaves them alone.
+                'role_locked' => $user->is(auth()->user()) && ! auth()->user()->hasRole('Admin'),
                 'permissions' => $user->getDirectPermissions()->pluck('name')->intersect(InspectionPermissions::ALL)->values()->all(),
                 'worker' => $user->worker ? [
                     'id' => $user->worker->id,
@@ -298,10 +319,14 @@ class UserManagementController extends Controller
             }
 
             if ($user->is($request->user()) && ! $request->user()->hasRole('Admin')) {
-                // Only an administrator changes their own roles. The form shows
-                // one role, so syncing it would drop any other they hold.
+                // Only an administrator changes their own roles.
             } elseif ($validated['account_type'] === 'user' && ! empty($validated['role'])) {
-                $user->syncRoles([$validated['role']]);
+                // The form shows one role. Sent back unchanged, it says nothing
+                // about the others, so they stay. A different one replaces them
+                // all, as the form says.
+                if ($validated['role'] !== $this->roleNames($user)->first()) {
+                    $user->syncRoles([$validated['role']]);
+                }
             } elseif ($validated['account_type'] === 'workstation') {
                 $user->syncRoles(['Operator']);
             } else {

@@ -4,6 +4,7 @@ import { useToast } from '@openmes/ui';
 import { __ } from '../../../lib/i18n';
 import { apiCall } from '../../../lib/http';
 import { formatAge, visibleItems, NEEDS_ACTION_COLLAPSED } from '../../../lib/needsAction';
+import { OVERVIEW_PROPS } from './useOverviewRefresh';
 
 const DOT = {
     critical: 'bg-om-blocked',
@@ -136,7 +137,7 @@ function EscalateButton({ action }) {
                 return;
             }
             toast({ severity: 'success', title: json.message || __('Saved') });
-            router.reload({ only: ['overview'] });
+            router.reload({ only: OVERVIEW_PROPS });
         } catch {
             toast({ severity: 'error', title: __('Connection error') });
         } finally {

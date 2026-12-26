@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Models\Concerns\RecordsTemplateHistory;
 use App\Models\Concerns\SoftDeletesWithAudit;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
@@ -11,6 +12,7 @@ use Illuminate\Support\Facades\Storage;
 class ProcessTemplatePhoto extends Model
 {
     use HasFactory;
+    use RecordsTemplateHistory;
     use SoftDeletesWithAudit;
 
     protected $fillable = [
@@ -76,5 +78,19 @@ class ProcessTemplatePhoto extends Model
         }
 
         return round($bytes / 1_048_576, 1).' MB';
+    }
+
+    public function historySubject(): string
+    {
+        return 'template_photo';
+    }
+
+    /** The fields whose changes go into the template's change history. */
+    public function historyFields(): array
+    {
+        return [
+            'caption',
+            'original_name',
+        ];
     }
 }

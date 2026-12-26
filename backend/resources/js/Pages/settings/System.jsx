@@ -3,6 +3,7 @@ import { useEffect, useId, useRef, useState } from 'react';
 import { Head, Link, router, useForm, usePage } from '@inertiajs/react';
 import { Button, Checkbox, Dropdown, InlineAlert, Switch, Tabs } from '@openmes/ui';
 import AppLayout from '../../layouts/AppLayout';
+import { buildSummary } from '../../lib/buildInfo';
 import useConfirm from '../../components/useConfirm';
 import { useToast } from '@openmes/ui';
 import { __, formatNumber } from '../../lib/i18n';
@@ -271,7 +272,7 @@ function ProductionTargetsCard({ targets }) {
 export default function System() {
     const toast = useToast();
     const { settings, availableLocales, timezones = {}, currencies = [], appUrl, modules = [], backups,
-        demoDatasets = [], loadedDemoDataset = null, hooks = {}, productionTargets = null } = usePage().props;
+        demoDatasets = [], loadedDemoDataset = null, hooks = {}, productionTargets = null, appVersion, appBuild } = usePage().props;
 
     // Tabs an installed module adds (display.settings.system.tabs): one per
     // contribution, keyed `ext-<slot>` so it is linkable as ?tab=ext-<slot>.
@@ -357,12 +358,15 @@ export default function System() {
         // Opt-in: the server always sends the stored choice (false when never asked).
         telemetry_enabled: settings.telemetry_enabled ?? false,
         force_sequential_steps: settings.force_sequential_steps ?? true,
+        batch_deletion_enabled: settings.batch_deletion_enabled ?? false,
         workstation_routing_enabled: settings.workstation_routing_enabled ?? false,
         backflush_on_pallet_creation: settings.backflush_on_pallet_creation ?? false,
         pallet_stock_documents: settings.pallet_stock_documents ?? 'off',
         hold_on_material_shortage: settings.hold_on_material_shortage ?? false,
         lot_tracking_enabled: settings.lot_tracking_enabled ?? false,
         lot_picking_strategy: settings.lot_picking_strategy ?? 'fefo',
+        batch_lot_manual_entry: settings.batch_lot_manual_entry ?? true,
+        ship_requires_release: settings.ship_requires_release ?? false,
         scanner_mode: settings.scanner_mode ?? 'hid',
         unit_identifier_normalize: settings.unit_identifier_normalize ?? true,
         unit_serial_pattern: settings.unit_serial_pattern ?? '',
@@ -604,6 +608,9 @@ export default function System() {
                 <div>
                     <h1 className="text-[26px] font-semibold tracking-[-0.02em] text-om-ink">{__('System Settings')}</h1>
                     <p className="text-om-muted text-[12.5px] mt-0.5">{__('Global application configuration')}</p>
+                    {appVersion && (
+                        <p className="mt-1 font-mono text-[11px] text-om-faint">{buildSummary(appVersion, appBuild)}</p>
+                    )}
                 </div>
             </div>
 
@@ -806,6 +813,13 @@ export default function System() {
                                     />
 
                                     <SwitchRow
+                                        checked={data.batch_deletion_enabled}
+                                        onChange={(v) => setData('batch_deletion_enabled', v)}
+                                        label={__('Allow deleting batches')}
+                                        help={__('Operators may delete a batch nobody has started yet. It stays visible as deleted in the order and in traceability.')}
+                                    />
+
+                                    <SwitchRow
                                         checked={data.workstation_routing_enabled}
                                         onChange={(v) => setData('workstation_routing_enabled', v)}
                                         label={__('Workstation routing')}
@@ -864,9 +878,21 @@ export default function System() {
                                                     ]}
                                                     className="w-full md:w-96"
                                                 />
-                                                <p className={HELP_CLASS}>{__('The proposed lot when a step or the packing station starts; the operator can still pick another.')}</p>
+                                                <p className={HELP_CLASS}>{__('The proposed lot when a step or the packing station starts; the operator can still pick another.')} {__('Expired lots are never proposed and cannot be used.')}</p>
                                             </div>
                                         )}
+                                        <SwitchRow
+                                            checked={data.batch_lot_manual_entry}
+                                            onChange={(v) => setData('batch_lot_manual_entry', v)}
+                                            label={__('Batch LOT can be typed by hand')}
+                                            help={__('Off: every batch LOT comes from the LOT sequence and the operator cannot type one. On: the operator may type a LOT or take the next one from the sequence. A LOT is always unique among batches.')}
+                                        />
+                                        <SwitchRow
+                                            checked={data.ship_requires_release}
+                                            onChange={(v) => setData('ship_requires_release', v)}
+                                            label={__('Ship only goods released for sale')}
+                                            help={__('A pallet ships only when its batch is released for sale and its work order is not blocked by an open non-conformance.')}
+                                        />
                                     </div>
                                 </div>
                             </div>

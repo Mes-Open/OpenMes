@@ -41,6 +41,11 @@ export interface PlannerOrder {
   end_date: string | null;
   placements: PlannerPlacement[];
   week_number: number | null;
+  /**
+   * The Monday of that week, in its own year: null when there is no such week.
+   * Older servers don't send it.
+   */
+  week_start?: string | null;
   month_number: number | null;
   shift_number: number | null;
   end_shift_number: number | null;
@@ -268,6 +273,7 @@ export function onMonthlyDay(wo: PlannerOrder, iso: string, dayNum: number, mont
   if ((wo.placements ?? []).some((p) => p.due_date === iso)) return true;
   if (wo.planned_start_at) return wo.planned_start_at.slice(0, 10) === iso;
   if (wo.due_date) return wo.due_date === iso;
+  if (wo.week_number && wo.week_start !== undefined) return wo.week_start === iso;
   if (wo.week_number) {
     const d = parseDate(iso);
     return !!d && d.getDay() === 1 && isoWeek(iso) === wo.week_number;
@@ -288,6 +294,8 @@ export function weeklyPlacements(
   shiftsPerDay: number,
   lineId: number | null = null,
   shifts: { start_time: string; end_time: string }[] = [],
+  /** Orders the line runs at once before an overlap counts as a conflict. */
+  capacity = 1,
 ): { items: WeeklyItem[]; lanes: number; N: number } {
   const dayIdx: Record<string, number> = {};
   days.forEach((d, i) => {
@@ -339,7 +347,7 @@ export function weeklyPlacements(
   const lineIds = lineId != null ? [lineId] : [...new Set(orders.flatMap(o => placementsOf(o).map(p => p.line_id)).filter((id): id is number => id != null))];
   for (const id of lineIds) {
     for (const day of days) {
-      for (const item of hourlyLanes(orders, id, day.date, shifts).items) {
+      for (const item of hourlyLanes(orders, id, day.date, shifts, capacity).items) {
         if (item.conflict) conflicts.add(`${item.wo.id}:${item.placementKey}`);
       }
     }
@@ -374,12 +382,17 @@ export function lineLoad(
   return Math.round((covered.size / total) * 100);
 }
 
-/** Greedy interval lane packing + conflict detection per line, for one day. */
+/**
+ * Greedy interval lane packing + conflict detection per line, for one day.
+ * An order is in conflict when, at some moment of its interval, more orders
+ * run on the line than its `capacity` (parallel orders; 1 = any overlap).
+ */
 export function hourlyLanes(
   orders: PlannerOrder[],
   lineId: number,
   dateStr: string,
   shifts: { start_time: string; end_time: string }[] = [],
+  capacity = 1,
 ): { items: HourlyItem[]; totalLanes: number } {
   const nextDay = parseDate(dateStr)!;
   nextDay.setDate(nextDay.getDate() + 1);
@@ -470,9 +483,35 @@ export function hourlyLanes(
     it.lane = placed;
   });
 
-  items.forEach((a) => {
-    // Placeholder width is only a drag handle, not a booked production interval.
-    a.conflict = !a.placeholder && items.some((b) => b !== a && !b.placeholder && a.start < b.end && b.start < a.end);
+  // Placeholder width is only a drag handle, not a booked production interval.
+  const booked = items.filter((it) => !it.placeholder);
+  const limit = Math.max(1, Math.floor(capacity) || 1);
+  // One sweep over starts and ends finds the stretches where more orders run
+  // than the line can take. Ends are exclusive: at the same minute an end is
+  // counted before a start, so back-to-back orders never run together. An
+  // order with several pieces on this line counts once while any of them runs,
+  // as the server counts distinct orders.
+  const events = booked.flatMap((b) => {
+    const id = b.wo?.id ?? b.placementKey;
+    return [[b.start, 1, id], [b.end, -1, id]] as [number, number, unknown][];
+  }).sort((x, y) => x[0] - y[0] || x[1] - y[1]);
+  const overloaded: [number, number][] = [];
+  const pieces = new Map<unknown, number>();
+  let running = 0;
+  let from: number | null = null;
+  for (const [t, delta, id] of events) {
+    const before = pieces.get(id) ?? 0;
+    pieces.set(id, before + delta);
+    if (before === 0 && delta > 0) running += 1;
+    else if (before === 1 && delta < 0) running -= 1;
+    if (running > limit && from === null) from = t;
+    else if (running <= limit && from !== null) {
+      if (t > from) overloaded.push([from, t]);
+      from = null;
+    }
+  }
+  booked.forEach((a) => {
+    a.conflict = overloaded.some(([s, e]) => s < a.end && a.start < e);
   });
 
   return { items, totalLanes: Math.max(1, laneEnds.length) };

@@ -15,7 +15,7 @@
 import { writeFileSync, mkdirSync, readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 
-import { CONTRACT, CONTRACT_VERSION, PAGES_GLOBAL, RUNTIME_GLOBAL } from './contract.js';
+import { COMPONENTS_GLOBAL, CONTRACT, CONTRACT_VERSION, PAGES_GLOBAL, RUNTIME_GLOBAL } from './contract.js';
 
 /** Default location of the generated entry, relative to the Vite root. */
 export const RUNTIME_ENTRY = 'resources/js/runtime.generated.js';
@@ -100,10 +100,12 @@ function generate() {
         ...render(tree).slice(1, -1).split('\n'),
         '};',
         '',
-        '// Installed modules push their pages in here; the page resolver reads it',
+        '// Installed modules push their pages (and, below, the components they',
+        '// contribute to display hooks) in here; the resolvers read them',
         '// back. Created before any module script runs, and never replaced, so a',
         '// second module cannot wipe the first one\'s registrations.',
         `window.${PAGES_GLOBAL} = window.${PAGES_GLOBAL} ?? {};`,
+        `window.${COMPONENTS_GLOBAL} = window.${COMPONENTS_GLOBAL} ?? {};`,
         '',
     ].join('\n')}`;
 }

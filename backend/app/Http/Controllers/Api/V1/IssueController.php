@@ -8,8 +8,11 @@ use App\Http\Requests\ResolveIssueRequest;
 use App\Http\Requests\SetDispositionRequest;
 use App\Http\Requests\StoreIssueActionRequest;
 use App\Http\Requests\UpdateIssueActionRequest;
+use App\Http\Requests\UpdateIssueRequest;
 use App\Models\Issue;
 use App\Models\IssueAction;
+use App\Models\Line;
+use App\Models\WorkOrder;
 use App\Services\IssueService;
 use App\Services\Quality\IssueActionService;
 use Illuminate\Http\JsonResponse;
@@ -26,6 +29,8 @@ class IssueController extends Controller
      */
     public function index(Request $request): JsonResponse
     {
+        $this->authorize('viewAny', Issue::class);
+
         $request->validate([
             'line_id' => ['nullable', 'integer', 'exists:lines,id'],
             'work_order_id' => ['nullable', 'integer', 'exists:work_orders,id'],
@@ -33,6 +38,7 @@ class IssueController extends Controller
         ]);
 
         $query = Issue::with(['issueType', 'reportedBy', 'assignedTo', 'workOrder', 'batchStep'])
+            ->visibleTo($request->user())
             ->orderBy('reported_at', 'desc');
 
         // Filter by line_id
@@ -70,6 +76,8 @@ class IssueController extends Controller
      */
     public function show(Issue $issue): JsonResponse
     {
+        $this->authorize('view', $issue);
+
         $issue->load(['issueType', 'reportedBy', 'assignedTo', 'workOrder', 'batchStep']);
 
         return response()->json([
@@ -83,6 +91,12 @@ class IssueController extends Controller
     public function store(CreateIssueRequest $request): JsonResponse
     {
         $data = $request->validated();
+
+        // Only on an order the reporter can see: the tenant scope turns another
+        // tenant's order into a 404, the policy keeps operators to their lines.
+        $this->authorize('create', Issue::class);
+        $this->authorize('view', WorkOrder::findOrFail($data['work_order_id']));
+
         $data['reported_by_id'] = $request->user()->id;
 
         $issue = $this->issueService->createIssue($data);
@@ -98,6 +112,8 @@ class IssueController extends Controller
      */
     public function update(UpdateIssueRequest $request, Issue $issue): JsonResponse
     {
+        $this->authorize('update', $issue);
+
         $issue->update($request->validated());
 
         return response()->json([
@@ -111,6 +127,8 @@ class IssueController extends Controller
      */
     public function acknowledge(Issue $issue, Request $request): JsonResponse
     {
+        $this->authorize('manage', $issue);
+
         try {
             $updatedIssue = $this->issueService->acknowledgeIssue($issue, $request->user()->id);
 
@@ -130,6 +148,8 @@ class IssueController extends Controller
      */
     public function resolve(ResolveIssueRequest $request, Issue $issue): JsonResponse
     {
+        $this->authorize('manage', $issue);
+
         try {
             $updatedIssue = $this->issueService->resolveIssue(
                 $issue,
@@ -152,6 +172,8 @@ class IssueController extends Controller
      */
     public function close(Issue $issue): JsonResponse
     {
+        $this->authorize('close', $issue);
+
         try {
             $updatedIssue = $this->issueService->closeIssue($issue);
 
@@ -172,6 +194,8 @@ class IssueController extends Controller
      */
     public function disposition(SetDispositionRequest $request, Issue $issue): JsonResponse
     {
+        $this->authorize('manage', $issue);
+
         $updated = $this->issueService->setDisposition($issue, $request->validated(), $request->user()->id);
 
         return response()->json([
@@ -185,6 +209,8 @@ class IssueController extends Controller
      */
     public function actions(Issue $issue): JsonResponse
     {
+        $this->authorize('view', $issue);
+
         return response()->json([
             'data' => $this->serializeActions($issue),
         ]);
@@ -195,6 +221,8 @@ class IssueController extends Controller
      */
     public function storeAction(StoreIssueActionRequest $request, Issue $issue, IssueActionService $service): JsonResponse
     {
+        $this->authorize('manage', $issue);
+
         $service->create($issue, $request->validated());
 
         return response()->json([
@@ -207,6 +235,8 @@ class IssueController extends Controller
      */
     public function updateAction(UpdateIssueActionRequest $request, IssueAction $action, IssueActionService $service): JsonResponse
     {
+        $this->authorize('manage', $action->issue()->firstOrFail());
+
         $data = $request->validated();
         $status = $data['status'] ?? null;
         unset($data['status']); // status is a lifecycle transition, not a free field.
@@ -269,6 +299,10 @@ class IssueController extends Controller
             'line_id' => ['required', 'integer', 'exists:lines,id'],
         ]);
 
+        $this->authorize('viewAny', Issue::class);
+        // Line carries the tenant scope, so another tenant's line is a 404.
+        $this->authorize('view', Line::findOrFail($request->integer('line_id')));
+
         $stats = $this->issueService->getLineIssueStats($request->line_id);
 
         return response()->json([
@@ -281,9 +315,8 @@ class IssueController extends Controller
      */
     public function destroy(Request $request, Issue $issue): JsonResponse
     {
-        if (! $request->user()->hasRole('Admin')) {
-            return response()->json(['message' => 'Forbidden'], 403);
-        }
+        $this->authorize('delete', $issue);
+
         $issue->delete();
 
         return response()->json(['message' => 'Issue deleted']);

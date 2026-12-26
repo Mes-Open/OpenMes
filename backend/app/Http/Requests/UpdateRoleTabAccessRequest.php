@@ -22,14 +22,14 @@ class UpdateRoleTabAccessRequest extends FormRequest
             'access' => 'present|array',
             'access.*' => 'array',
             'access.*.*' => ['string', Rule::in(TabRegistry::keys())],
-            // grants = { "<roleName>": ["inspections.perform", ...] } — optional;
-            // a role left out keeps the quality permissions it has.
+            // grants = { "<roleName>": ["inspections.perform", "recipe.view", ...] } —
+            // optional; a role left out keeps the grantable permissions it has.
             'grants' => 'sometimes|array',
             'grants.*' => 'array',
             // No `distinct`: on a nested wildcard it compares across roles, and
             // two roles holding the same grant is the normal case. A repeat
             // within one role is harmless — the controller de-duplicates.
-            'grants.*.*' => ['string', Rule::in(InspectionPermissions::ALL)],
+            'grants.*.*' => ['string', Rule::in([...InspectionPermissions::ALL, \App\Support\RecipeVisibility::PERMISSION])],
         ];
     }
 }

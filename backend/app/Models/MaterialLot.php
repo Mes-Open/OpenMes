@@ -63,6 +63,7 @@ class MaterialLot extends Model
         'inspection_id',
         'issue_id',
         'source_batch_id',
+        'reclassified_from_lot_id',
         'created_by_id',
         'tenant_id',
         'extra_data',
@@ -151,6 +152,18 @@ class MaterialLot extends Model
         return $this->belongsTo(User::class, 'created_by_id');
     }
 
+    /** The lot this one was regraded out of by a reclassification (#99), if any. */
+    public function reclassifiedFrom(): BelongsTo
+    {
+        return $this->belongsTo(self::class, 'reclassified_from_lot_id');
+    }
+
+    /** Lots regraded out of this one by a reclassification (#99). */
+    public function reclassifiedInto(): HasMany
+    {
+        return $this->hasMany(self::class, 'reclassified_from_lot_id');
+    }
+
     public function sublots(): HasMany
     {
         return $this->hasMany(MaterialSublot::class, 'parent_lot_id');
@@ -178,9 +191,16 @@ class MaterialLot extends Model
         return $this->status === self::STATUS_RELEASED && (float) $this->quantity_available > 0;
     }
 
+    /** Expired = the expiry day is before today (plant timezone); a lot is usable through its expiry day. */
     public function isExpired(): bool
     {
-        return $this->expiry_date !== null && $this->expiry_date->isPast();
+        return $this->expiry_date !== null && $this->expiry_date->lt(today());
+    }
+
+    /** Lots that are not expired (no expiry date, or expiring today or later). */
+    public function scopeNotExpired(\Illuminate\Database\Eloquent\Builder $query): \Illuminate\Database\Eloquent\Builder
+    {
+        return $query->where(fn ($q) => $q->whereNull('expiry_date')->orWhere('expiry_date', '>=', today()->toDateString()));
     }
 
     /**

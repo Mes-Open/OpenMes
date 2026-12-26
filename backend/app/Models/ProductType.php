@@ -31,15 +31,48 @@ class ProductType extends Model
         'external_code',
         'external_system',
         'unit_of_measure',
+        // Shelf life (e.g. 24 months): the batch expiry is creation day + this.
+        'shelf_life_value',
+        'shelf_life_unit',
         'is_active',
         'tenant_id',
     ];
+
+    public const SHELF_LIFE_DAYS = 'days';
+
+    public const SHELF_LIFE_MONTHS = 'months';
+
+    public const SHELF_LIFE_UNITS = [self::SHELF_LIFE_DAYS, self::SHELF_LIFE_MONTHS];
 
     protected function casts(): array
     {
         return [
             'is_active' => 'boolean',
+            'shelf_life_value' => 'integer',
         ];
+    }
+
+    public function hasShelfLife(): bool
+    {
+        return $this->shelf_life_value > 0 && in_array($this->shelf_life_unit, self::SHELF_LIFE_UNITS, true);
+    }
+
+    /**
+     * Expiry day of something of this product produced on $productionDate, or
+     * null without a shelf life. Months do not overflow: 31 January + 1 month
+     * is 28/29 February, not 3 March.
+     */
+    public function expiryFrom(\Carbon\CarbonInterface $productionDate): ?\Carbon\CarbonInterface
+    {
+        if (! $this->hasShelfLife()) {
+            return null;
+        }
+
+        $date = $productionDate->copy()->startOfDay();
+
+        return $this->shelf_life_unit === self::SHELF_LIFE_MONTHS
+            ? $date->addMonthsNoOverflow($this->shelf_life_value)
+            : $date->addDays($this->shelf_life_value);
     }
 
     /**
@@ -54,6 +87,12 @@ class ProductType extends Model
         $unit = mb_strtolower(trim((string) $this->unit_of_measure));
 
         return $unit === '' || in_array($unit, self::COUNTED_UNITS, true);
+    }
+
+    /** Decimals a quantity of this product is worked out to. */
+    public function quantityDecimals(): int
+    {
+        return $this->isCountedInPieces() ? 0 : 2;
     }
 
     protected static function booted(): void
@@ -122,6 +161,39 @@ class ProductType extends Model
     public function warehouseStocks(): HasMany
     {
         return $this->hasMany(WarehouseStock::class);
+    }
+
+    /**
+     * What makes this product a semi-finished part, or null when it isn't one.
+     * It is one when another product is made with it, as itself or as a material
+     * its processes produce, or when such a material is a semi-finished one. A
+     * produced material alone doesn't make it one: a product for sale can have
+     * one too, to trace its lots.
+     *
+     * @return array{materials: list<array{code: string, name: string}>, used_in: list<array{code: string|null, name: string}>}|null
+     */
+    public function semiFinishedUse(): ?array
+    {
+        $materials = Material::active()->producedByProduct($this->id)->with('materialType')->orderBy('code')->get();
+        $usedIn = static::active()
+            ->whereKeyNot($this->id)
+            ->whereHas('processTemplates', fn ($template) => $template
+                ->where('is_active', true)
+                ->whereHas('bomItems', fn ($item) => $item->where(fn ($part) => $part
+                    ->where('product_type_id', $this->id)
+                    ->orWhereIn('material_id', $materials->modelKeys()))))
+            ->orderBy('name')
+            ->orderBy('code')
+            ->get();
+
+        if ($usedIn->isEmpty() && ! $materials->contains(fn (Material $material) => $material->materialType?->isSemiFinished())) {
+            return null;
+        }
+
+        return [
+            'materials' => $materials->map->only('code', 'name')->all(),
+            'used_in' => $usedIn->map->only('code', 'name')->all(),
+        ];
     }
 
     /**

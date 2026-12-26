@@ -9,8 +9,10 @@
 // fields that render as a standard card — so a module can contribute without
 // shipping any JSX at all.
 
-
+import { Component } from 'react';
+import { findHookComponent } from './hookComponents';
 import { isSafeHref } from './moduleCards';
+
 // Same target as the page glob in app.jsx (backend/modules), one directory
 // deeper because this file sits in lib/: matches nothing, and yields {}, when
 // no module is installed.
@@ -18,17 +20,11 @@ const moduleComponents = import.meta.glob('../../../modules/*/resources/js/Compo
 
 /**
  * Resolve 'ext:Example/LinePicker' to the component a module ships at
- * `modules/<any>/resources/js/Components/Example/LinePicker.jsx`.
+ * `resources/js/Components/Example/LinePicker.jsx`, whether it was there when
+ * this app was built or installed afterwards.
  */
 export function resolveHookComponent(name) {
-    if (typeof name !== 'string' || ! name.startsWith('ext:')) {
-        return null;
-    }
-
-    const suffix = `/resources/js/Components/${name.slice(4)}.jsx`;
-    const key = Object.keys(moduleComponents).find((path) => path.endsWith(suffix));
-
-    return key ? (moduleComponents[key].default ?? null) : null;
+    return findHookComponent(name, moduleComponents, globalThis.__OPENMES_COMPONENTS__);
 }
 
 /** A contribution that names no component: the same fields a dashboard widget carries. */
@@ -58,13 +54,57 @@ function GenericCard({ title, metric, body, href, external }) {
     );
 }
 
+/** Components already reported as missing: a page asks for them on every render. */
+const reported = new Set();
+
+function reportMissing(component, name) {
+    const message = `Hook component not found: ${component} (${name})`;
+
+    if (! reported.has(message)) {
+        reported.add(message);
+        console.warn(message);
+    }
+}
+
+/**
+ * Shows `fallback` once something in `children` fails to render, so a module's
+ * component never takes the page with it. It stays until the page is opened
+ * again: trying once more would replace `fallback`, and lose what the user did
+ * in it. With `retryOn` there is nothing to lose: a new value of it tries again.
+ */
+class OrFallback extends Component {
+    state = { failed: false };
+
+    static getDerivedStateFromError() {
+        return { failed: true };
+    }
+
+    componentDidCatch(error) {
+        console.error(`[openmes] ${this.props.name}: a module's component failed (${this.props.component ?? 'card'}).`, error);
+        this.props.onFail?.();
+    }
+
+    componentDidUpdate(before, was) {
+        // Not when that very change made it fail.
+        if (was.failed && this.state.failed && before.retryOn !== this.props.retryOn) {
+            this.setState({ failed: false });
+        }
+    }
+
+    render() {
+        return this.state.failed ? this.props.fallback : this.props.children;
+    }
+}
+
 /**
  * Everything contributed to one hook point.
  *
- * Any prop other than `name`/`hooks` is passed to each contributed component as
- * page context, so a module's component can read the record it is rendered for.
+ * Any prop other than `name`/`hooks`/`onFail` is passed to each contributed
+ * component as page context, so a module's component can read the record it is
+ * rendered for. One that fails to render is left out; the rest of the page
+ * stays. `onFail` is then called, for a page that has to show its own control.
  */
-export function Hook({ name, hooks, ...context }) {
+export function Hook({ name, hooks, onFail, ...context }) {
     const contributions = hooks?.[name];
 
     if (! contributions?.length) {
@@ -73,17 +113,22 @@ export function Hook({ name, hooks, ...context }) {
 
     return contributions.map((contribution, i) => {
         const { component, props = {}, ...fields } = contribution;
-        const Component = component ? resolveHookComponent(component) : GenericCard;
+        const Contributed = component ? resolveHookComponent(component) : GenericCard;
 
-        // A module that named a component this build does not contain. Say so
-        // quietly rather than crashing the page it was contributing to.
-        if (! Component) {
-            console.warn(`Hook component not found: ${component} (${name})`);
+        // A module that named a component this installation does not have. Say
+        // so quietly rather than crashing the page it was contributing to.
+        if (! Contributed) {
+            reportMissing(component, name);
 
             return null;
         }
 
-        return <Component key={i} {...fields} {...props} {...context} />;
+        // Another contribution in this one's place gets its chance.
+        return (
+            <OrFallback key={i} name={name} component={component} fallback={null} onFail={onFail} retryOn={JSON.stringify(contribution)}>
+                <Contributed {...fields} {...props} {...context} />
+            </OrFallback>
+        );
     });
 }
 
@@ -94,10 +139,42 @@ export function hasHook(hooks, name) {
 
 /**
  * True when at least one contribution will actually render: it names no
- * component (a generic card) or one this build contains. A hook point that
- * REPLACES a core control asks this rather than hasHook(), so a module whose
- * component is missing from the build never leaves the operator with nothing.
+ * component (a generic card) or one this installation has, compiled in or
+ * registered at runtime. A hook point that REPLACES a core control asks this
+ * rather than hasHook(), so a module whose component is missing never leaves
+ * the operator with nothing.
  */
 export function hasRenderableHook(hooks, name) {
     return (hooks?.[name] ?? []).some((c) => ! c.component || resolveHookComponent(c.component) !== null);
+}
+
+/**
+ * A core control a module may replace. The first contribution whose component
+ * this installation has is drawn instead of `as`, with the same props. Anything
+ * else contributed here is ignored, and if that component fails to render, the
+ * core control takes its place.
+ */
+export function Replaceable({ name, hooks, as: Core, ...props }) {
+    const contribution = (hooks?.[name] ?? []).filter((c) => c.component).filter((c) => {
+        const found = resolveHookComponent(c.component) !== null;
+
+        if (! found) {
+            reportMissing(c.component, name);
+        }
+
+        return found;
+    })[0];
+    const core = <Core {...props} />;
+
+    if (! contribution) {
+        return core;
+    }
+
+    const Replacement = resolveHookComponent(contribution.component);
+
+    return (
+        <OrFallback name={name} component={contribution.component} fallback={core}>
+            <Replacement {...contribution.props} {...props} />
+        </OrFallback>
+    );
 }

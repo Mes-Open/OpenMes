@@ -3,6 +3,7 @@ import { Link } from '@inertiajs/react';
 import { Badge, Button, Icon, StatusBadge, Stepper } from '@openmes/ui';
 import { DataTable } from '@openmes/ui/table';
 import { __, formatNumber } from '../../../lib/i18n';
+import { removedNote } from '../../../lib/batchRemoval';
 import { woStatusBadge, woStatusLabel } from '../work-orders/fields';
 import { materialLotStatusBadge } from '../material-lots/fields';
 import { serialStatusBadge, serialStatusLabel } from '../../../lib/serialStatus';
@@ -30,6 +31,8 @@ const BATCH_META = {
     IN_PROGRESS: { tone: 'active', icon: 'play', label: () => woStatusLabel('IN_PROGRESS') },
     DONE: { tone: 'success', icon: 'circle-check', label: () => woStatusLabel('DONE') },
     CANCELLED: { tone: 'ghost', icon: 'slash', label: () => woStatusLabel('CANCELLED') },
+    // Deleted from the operator screen (#478): cancelled, shown as deleted.
+    REMOVED: { tone: 'critical', icon: 'trash-2', label: () => __('Deleted batch') },
 };
 
 const PALLET_META = {
@@ -254,6 +257,7 @@ function QualityControls({ checks = [] }) {
 /** Reverse trace: the finished orders and units this component ended up in. */
 function RecallImpact({ recall }) {
     const workOrders = recall.work_orders ?? [];
+    const regraded = recall.reclassified_lots ?? [];
     const totals = recall.totals ?? { work_orders: 0, finished_serials: 0 };
     return (
         <Card
@@ -265,6 +269,18 @@ function RecallImpact({ recall }) {
                 </div>
             }
         >
+            {regraded.length > 0 && (
+                <div className="mb-4">
+                    <Field label={`${__('Reclassified into')} (${regraded.length})`}>
+                        <RefChips
+                            items={regraded.map((l) => ({
+                                id: l.lot_number,
+                                title: [l.material, `${__('Available')}: ${qty(l.quantity_available)}`].filter(Boolean).join(' · '),
+                            }))}
+                        />
+                    </Field>
+                </div>
+            )}
             {workOrders.length === 0 ? (
                 <Empty>{__('No downstream consumption recorded yet.')}</Empty>
             ) : (
@@ -293,9 +309,10 @@ function RecallImpact({ recall }) {
                             )}
                         </li>
                     ))}
-                    {recall.truncated && <li className="pt-2 text-[12px] text-om-downtime">{__('Trace truncated (max depth reached).')}</li>}
                 </ul>
             )}
+            {/* Shown even with no orders listed: a cut-off walk may have missed them. */}
+            {recall.truncated && <p className="mt-3 text-[12px] text-om-downtime">{__('Trace truncated (max depth reached).')}</p>}
         </Card>
     );
 }
@@ -310,8 +327,8 @@ export function BatchResult({ data }) {
             <Header
                 kind={__('Finished LOT')}
                 id={b.lot_number}
-                status={<BatchChip status={b.status} size="md" />}
-                facts={[b.work_order?.product, b.work_order?.order_no, __('Batch #:number', { number: b.batch_number })]}
+                status={<BatchChip status={b.removed ? 'REMOVED' : b.status} size="md" />}
+                facts={[b.work_order?.product, b.work_order?.order_no, __('Batch #:number', { number: b.batch_number }), removedNote(b)].filter(Boolean)}
             />
             <div className="flex flex-col gap-4">
                 <Card title={`${__('Ingredient lots')} (${lots.length})`} bodyClassName={lots.length ? '' : 'px-[22px] pb-5'}>
@@ -423,6 +440,14 @@ export function MaterialLotResult({ forward, backward, recall, units = [] }) {
                             </p>
                             <IngredientTree node={backward} />
                         </>
+                    ) : backward.reclassified_from ? (
+                        <>
+                            <p className="mb-3 text-[13px] text-om-muted">
+                                {__('Reclassified from lot')} <Ref id={backward.reclassified_from.lot_number} />
+                                {backward.reclassified_from.material && <> ({backward.reclassified_from.material})</>}
+                            </p>
+                            <IngredientTree node={backward} />
+                        </>
                     ) : (
                         <div className="grid gap-6 sm:grid-cols-3">
                             <Field label={__('Origin')}><span className="font-normal">{__('Inbound raw lot (terminal).')}</span></Field>
@@ -480,7 +505,7 @@ export function PalletResult({ data }) {
                     <div className="grid grid-cols-2 gap-x-6 gap-y-[18px] md:grid-cols-4">
                         <Field label={__('Work Order')} mono><Ref id={wo?.order_no} /></Field>
                         <Field label={__('Customer Order No')} mono><Ref id={wo?.customer_order_no} /></Field>
-                        <Field label={__('Batch')} mono>{batch ? <span className="flex items-center gap-2">#{batch.batch_number}{batch.lot_number && <Ref id={batch.lot_number} />}<BatchChip status={batch.status} /></span> : '—'}</Field>
+                        <Field label={__('Batch')} mono>{batch ? <span className="flex items-center gap-2">#{batch.batch_number}{batch.lot_number && <Ref id={batch.lot_number} />}<BatchChip status={batch.removed ? 'REMOVED' : batch.status} /></span> : '—'}</Field>
                         <Field label={__('Machine')}>{dash(batch?.machine)}</Field>
                     </div>
                 </Card>
@@ -556,8 +581,9 @@ export function OrderResult({ data }) {
                                                 <div className="flex flex-wrap items-center gap-2">
                                                     <span className="font-mono text-om-muted">#{b.batch_number}</span>
                                                     <Ref id={b.lot_number} />
-                                                    <BatchChip status={b.status} />
+                                                    <BatchChip status={b.removed ? 'REMOVED' : b.status} />
                                                 </div>
+                                                {b.removed && <div className="font-mono text-[11px] text-om-muted">{removedNote(b)}</div>}
                                                 {b.output_lots?.length > 0 && <div className="flex items-center gap-2"><span className="font-mono text-[9px] tracking-[0.1em] text-om-faint uppercase">{__('Output lots')}</span><RefChips items={b.output_lots.map((o) => o.lot_number)} /></div>}
                                                 {b.components?.length > 0 && <div className="flex items-center gap-2"><span className="font-mono text-[9px] tracking-[0.1em] text-om-faint uppercase">{__('Components used')}</span><RefChips items={b.components.map((c) => ({ id: c.lot_number, title: c.material }))} /></div>}
                                             </li>
@@ -791,5 +817,82 @@ function ComponentJourneys({ components }) {
                 </ul>
             )}
         </Card>
+    );
+}
+
+/* ── Module results ──────────────────────────────────────────────────── */
+
+/**
+ * Sections a module adds to a trace (filter `traceability.sections`, or the
+ * result of `traceability.resolve`). Labels arrive translated; a column
+ * marked `link` renders its value as an identifier that opens its own trace.
+ *
+ * section: { key, title, columns: [{ key, label, mono?, link? }], rows: [{...}], empty? }
+ */
+export function ModuleSections({ sections = [] }) {
+    if (!sections.length) return null;
+
+    return (
+        <div className="mt-5 flex flex-col gap-5">
+            {sections.map((section) => (
+                <Card key={section.key ?? section.title} title={section.title}
+                    action={<span className="font-mono text-[11px] text-om-muted">{(section.rows ?? []).length}</span>}>
+                    {(section.rows ?? []).length === 0 ? (
+                        <Empty>{section.empty ?? __('Nothing recorded.')}</Empty>
+                    ) : (
+                        <div className="overflow-x-auto">
+                            <table className="w-full text-[13px]">
+                                <thead className="border-b border-om-line">
+                                    <tr>
+                                        {(section.columns ?? []).map((c) => (
+                                            <th key={c.key} className="px-2 py-2 text-left text-[11px] font-medium text-om-muted">{c.label}</th>
+                                        ))}
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    {section.rows.map((row, i) => (
+                                        <tr key={i} className="border-b border-om-line2 last:border-0">
+                                            {(section.columns ?? []).map((c) => (
+                                                <td key={c.key} className={`px-2 py-2 align-top ${c.mono ? 'font-mono' : ''}`}>
+                                                    {c.link ? <Ref id={row[c.key]} /> : (row[c.key] ?? '—')}
+                                                </td>
+                                            ))}
+                                        </tr>
+                                    ))}
+                                </tbody>
+                            </table>
+                        </div>
+                    )}
+                </Card>
+            ))}
+        </div>
+    );
+}
+
+/**
+ * A thing only a module knows (filter `traceability.resolve`).
+ * data: { kind, id, status?, facts: [{ label, value, mono?, link? }], sections: [...] }
+ */
+export function ModuleResult({ data }) {
+    return (
+        <div className="flex flex-col gap-5">
+            <section className="rounded-om border border-om-line bg-om-card px-[22px] py-5">
+                <div className="font-mono text-[10px] tracking-[0.1em] text-om-faint uppercase">{data.kind}</div>
+                <div className="mt-1 flex flex-wrap items-center gap-3">
+                    <span className="font-mono text-[22px] font-semibold text-om-ink">{data.id}</span>
+                    {data.status && <Badge>{data.status}</Badge>}
+                </div>
+                {(data.facts ?? []).length > 0 && (
+                    <div className="mt-4 grid grid-cols-2 gap-4 md:grid-cols-4">
+                        {data.facts.map((f) => (
+                            <Field key={f.label} label={f.label} mono={f.mono}>
+                                {f.link ? <Ref id={f.value} /> : f.value}
+                            </Field>
+                        ))}
+                    </div>
+                )}
+            </section>
+            <ModuleSections sections={data.sections ?? []} />
+        </div>
     );
 }

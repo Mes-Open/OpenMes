@@ -15,7 +15,7 @@ class MachineCounter extends Model
 
     protected function casts(): array
     {
-        return ['last_raw' => 'decimal:2', 'last_read_at' => 'datetime', 'configured_at' => 'datetime', 'is_simulated' => 'boolean', 'reset_required' => 'boolean'];
+        return ['last_raw' => 'decimal:2', 'last_read_at' => 'datetime', 'configured_at' => 'datetime', 'is_simulated' => 'boolean', 'reset_required' => 'boolean', 'follows_active_step' => 'boolean'];
     }
 
     public function connection(): BelongsTo

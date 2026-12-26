@@ -27,6 +27,7 @@ class MaterialReclassification extends Model
         'source_material_id',
         'target_material_id',
         'source_lot_id',
+        'target_lot_id',
         'quantity',
         'from_status',
         'to_status',
@@ -57,6 +58,12 @@ class MaterialReclassification extends Model
     public function sourceLot(): BelongsTo
     {
         return $this->belongsTo(MaterialLot::class, 'source_lot_id');
+    }
+
+    /** The lot the quantity landed in, when a source lot was reclassified. */
+    public function targetLot(): BelongsTo
+    {
+        return $this->belongsTo(MaterialLot::class, 'target_lot_id');
     }
 
     public function performedBy(): BelongsTo

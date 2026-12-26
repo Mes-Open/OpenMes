@@ -7,9 +7,11 @@ use App\Http\Requests\Api\V1\StoreProcessTemplateRequest;
 use App\Http\Requests\Api\V1\StoreTemplateStepRequest;
 use App\Http\Requests\Api\V1\UpdateProcessTemplateRequest;
 use App\Http\Requests\Api\V1\UpdateTemplateStepRequest;
+use App\Http\Requests\DeleteTemplateStepRequest;
 use App\Models\ProcessTemplate;
 use App\Models\ProductType;
 use App\Models\TemplateStep;
+use App\Services\ProcessTemplate\StepBomItems;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -127,10 +129,14 @@ class ProcessTemplateController extends Controller
         ]);
     }
 
-    public function destroyStep(TemplateStep $templateStep): JsonResponse
+    public function destroyStep(DeleteTemplateStepRequest $request, TemplateStep $templateStep, StepBomItems $bomItems): JsonResponse
     {
         $this->authorize('update', $templateStep->processTemplate);
-        $templateStep->delete();
+        DB::transaction(function () use ($request, $templateStep, $bomItems) {
+            // The step's BOM lines go first, as the caller chose (removed or moved).
+            $bomItems->settle($templateStep, $request->validated('bom_items'), $request->integer('move_to_step_id') ?: null);
+            $templateStep->delete();
+        });
 
         return response()->json(['message' => 'Step deleted']);
     }
@@ -154,6 +160,7 @@ class ProcessTemplateController extends Controller
             ], 422);
         }
 
+        $before = \App\Services\ProcessTemplate\TemplateHistory::stepOrder($processTemplate);
         DB::transaction(function () use ($stepIds) {
             // Use temporary high numbers first to avoid uniqueness collisions
             foreach ($stepIds as $i => $id) {
@@ -163,6 +170,10 @@ class ProcessTemplateController extends Controller
                 TemplateStep::where('id', $id)->update(['step_number' => $i + 1]);
             }
         });
+        // Mass update fires no model events: record the new order and tell the
+        // not-started orders here.
+        \App\Services\ProcessTemplate\TemplateHistory::recordReorder($processTemplate, $before, \App\Services\ProcessTemplate\TemplateHistory::stepOrder($processTemplate));
+        app(\App\Services\ProcessTemplate\ProcessTemplateChangePropagator::class)->markDirty($processTemplate->id);
 
         return response()->json([
             'message' => 'Steps reordered',

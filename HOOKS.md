@@ -228,7 +228,7 @@ $menu->addGroupItem('yourmod', 'Overview', url('/modules/your-module'), order: 1
 $menu->addItem('warehouses', 'Certificates', '/admin/certificates', order: 35, icon: 'file-badge', tab: 'materials');
 
 // The supervisor sees their own sidebar; reach it with addSupervisorItem()
-// (groups: orders | production | reports). The module's routes must let Supervisor in.
+// (see "Supervisor sidebar" below). The module's routes must let Supervisor in.
 $menu->addSupervisorItem('production', 'Register', '/admin/register', order: 90, icon: 'list-checks');
 ```
 
@@ -252,6 +252,42 @@ $menu->addOperatorItem('Team', url('/operator/team'), order: 30);
 Operator tabs are Inertia links — the page behind them is a React page under the
 module's `resources/js/Pages/`. They arrive in the browser as `moduleNav.operator`
 and render tinted like sidebar entries.
+
+### Supervisor sidebar
+
+Supervisors have their own menu (their pages live under `/supervisor`), so
+`addItem` / `addGroup` entries, which target the admin sidebar, never reach
+them. A module whose screen a supervisor uses registers it here too:
+
+```php
+// group (orders | production | materials | logistics | reports - any other key
+// throws), label, url, order, optional Lucide icon and badge.
+$menu->addSupervisorItem('production', 'Pallets', url('/modules/pallets'), order: 60, icon: 'boxes', badge: 'BH');
+```
+
+They arrive as `moduleNav.supervisor` and merge into the supervisor dropdowns.
+What a supervisor may open is still decided by the route's own middleware.
+
+### Traceability
+
+The traceability console (`/admin/traceability`) takes two filters, both
+speaking the same section shape:
+
+```php
+// A code core does not know (your carton, your container): return a result
+// for it, or pass $found through. The first module that answers wins.
+$filters->addFilter('traceability.resolve', fn ($found, array $ctx) => $found ?? $this->resolve($ctx['term']));
+
+// Add sections to any result. $ctx: type (batch | material_lot | pallet | serial
+// | component | work_order | customer_order | module), model (what the term
+// resolved to, or null) and term.
+$filters->addFilter('traceability.sections', fn (array $sections, array $ctx) => [...$sections, ...$this->sections($ctx)]);
+```
+
+A result is `['kind', 'id', 'status' => null, 'facts' => [['label', 'value', 'mono', 'link']], 'sections' => [...]]`;
+a section is `['key', 'title', 'columns' => [['key', 'label', 'mono', 'link']], 'rows' => [[...]], 'empty' => null]`.
+Labels are translated by the module. A column or fact with `link` renders its
+value as an identifier that opens its own trace.
 
 ### Translations
 
@@ -334,8 +370,11 @@ from `resources/js/lib/hooks.jsx`. `App\Extension\FilterRegistry` lets a module
 change a value core computed. With no module listening, a page is sent `{}` and every
 filter returns its default — a community install renders exactly what it did before.
 
-A point that **replaces** a core control (marked below) checks `hasHook()` first and
-skips its own control when a module contributed.
+A point that **replaces** a core control (marked below) skips its own control when a
+module contributed something it can render. `<Replaceable name=… hooks={hooks} as={Control} …props />`
+does this for a whole control. It draws the first contributed component this installation
+has, with the control's own props. If there is none, or it fails to render, it draws the
+core control.
 
 ```php
 app(HookRegistry::class)->listen('display.operator.work_order.sections', fn (array $ctx) => [
@@ -346,10 +385,25 @@ app(HookRegistry::class)->listen('display.operator.work_order.sections', fn (arr
 app(FilterRegistry::class)->addFilter('operator.can_logout', fn (bool $can, array $ctx) => $can && ! Panel::isShared($ctx['user']));
 ```
 
-> A `component` (`ext:<Dir>/<Name>`, resolved under
-> `modules/<Name>/resources/js/Components/`) only exists in a build that contained
-> the module. A module installed from a ZIP into a released install must contribute
-> the plain card fields instead.
+> A `component` (`ext:<Dir>/<Name>`) is the module's
+> `resources/js/Components/<Dir>/<Name>.jsx`. A build that contained the module has it
+> compiled in. A module installed from a ZIP registers it at runtime. Building it with
+> `openmesModule()` from `@openmes/module` (and `@vitejs/plugin-react`, for JSX) does
+> that for every `.jsx` file under `resources/js/Components/`. All of them can then only
+> import what `packages/module/contract.js` lists, the module's own files and packages
+> it bundles.
+>
+> - Core's styles cover only the classes core uses, and its translations aren't
+>   extended. Bring your own CSS, and send translated texts in `props`.
+> - A module is one script, so an error while it loads also takes its pages with it. An
+>   older core shares less: use what it may lack only inside components, or have
+>   `requires_core` name a core that has it.
+> - Module scripts are loaded when the app opens. A tab that was already open when the
+>   module was enabled has its components after a reload. Until then they are missing.
+> - A component that fails to render is left out, and the rest of the page stays. At a
+>   point that replaces a core control, that control is shown instead: in all the shift
+>   cells, even if another module's work.
+> - A module built before this contributes plain card fields instead.
 
 ### Display hooks
 
@@ -364,6 +418,7 @@ display.operator.work_order.sections      context: workOrder                 (re
 display.operator.quantity_field           props: value, onChange, variant     (replaces the operator's number input, page-wide)
 display.operator.layout                   (no context)                        (rendered at the top of every operator screen)
 display.admin.layout                      (no context)                        (rendered above the page on every admin screen)
+display.admin.process_templates.graph     props: RoutingGraph's               (replaces the routing graph of a process template)
 display.settings.system.tabs              contribution: slot, title, component (one tab each on Settings → System)
 display.settings.index.cards              context: user; contribution: title, body, href (one card each on Settings)
 display.auth.login.before                 (no context)                        (rendered above the sign-in form)
@@ -379,16 +434,24 @@ The PHP-side context a listener receives:
 | `display.operator.quantity_field` | `WorkstationController::index`, `WorkOrderController::show` + `::queue` | same as the page's other points |
 | `display.operator.layout` | `HandleInertiaRequests` (shared `operatorHooks`) | `user` |
 | `display.admin.layout` | `HandleInertiaRequests` (shared `adminHooks`) | `user` |
+| `display.admin.process_templates.graph` | `Admin\ProcessTemplateManagementController::show` | `processTemplate` |
 | `display.settings.system.tabs` | `SettingsController::showSystemSettings` | — |
 | `display.settings.index.cards` | `SettingsController::index` | `user` |
 | `display.auth.login.before`, `display.auth.login.after` | `AuthController::showLoginForm` | — |
 
 Notes:
 
-- **`quantity_field`** — `QuantityField.jsx` renders the first contribution's
-  component with `value`, `onChange(value)` (the value, not an event), `variant`
+- **`quantity_field`** — `QuantityField.jsx` renders the first contributed component
+  this installation has, with `value`, `onChange(value)` (the value, not an event), `variant`
   (`big` for a modal's single field, `compact` inline) and every other input prop
   (`min`, `max`, `step`, `aria-label`, …) passed through.
+- **`process_templates.graph`** — the component gets everything core's `RoutingGraph`
+  would. To add to that graph rather than build another, render
+  `@core/components/flow/RoutingGraph` with the same props and an `extra`: nodes and
+  edges drawn around the steps, and how to lay them out (described in
+  `RoutingGraph.jsx`). Draw them with `@xyflow/react`, which modules share with core.
+  The steps, their links and editing stay core's. After steps are reordered, the page
+  reloads only the process and its `hooks`, so the listener runs again.
 - **`settings.system.tabs`** — each contribution becomes a tab with value
   `ext-<slot>` (linkable as `?tab=ext-<slot>`) labelled `title`. Its component
   renders outside the core settings form, so core's Save button is not shown
@@ -418,7 +481,11 @@ operator.tabs          list of {key, label, url, prefixes}   the operator top ba
 operator.module_tabs   list of {label, url, order, prefix}   module tabs, per request
 operator.can_logout    bool (default true)                   whether the operator chrome shows its logout button
 production.step_start_blockers  list of strings (default [])  reasons a step may not start; the first one refuses it
+nav.hidden             list of hrefs (default [])            built-in sidebar links to hide (admin and supervisor)
 ```
+
+`nav.hidden` receives `['user' => $user]` and hides only the link - the page keeps
+working at its address. Use it when a module replaces a core screen.
 
 `operator.tabs` and `operator.can_logout` receive `['user' => $user]` as context.
 `operator.module_tabs` runs over what `addOperatorItem()` registered, on every
@@ -433,6 +500,18 @@ operator reads) to refuse the start; core throws it as a `DomainException`, whic
 the operator panel shows and the API returns as 422. Keep the listener read-only
 and cheap: it runs on every start, and on PostgreSQL a failing query inside it
 aborts the start's transaction.
+
+#### Validation rules of the QC template API
+
+```
+validation.api.qc_templates   rule array   POST /api/v1/process-templates/{id}/qc-templates, PATCH /api/v1/qc-templates/{id}
+```
+
+Context: `action` (`store` / `update`) and `template` (the edited
+`QualityCheckTemplate`, `null` on create). A module that keeps its own rules for
+control templates applies them here too, so the API refuses what its screen
+refuses — e.g. a closure on `parameters.*` that rejects a maximum below the
+minimum. Add rules; do not remove core ones.
 
 ---
 
@@ -499,11 +578,13 @@ class SyncToErp implements ShouldQueue
 **Display hooks** (`App\Extension\HookRegistry`): `display.operator.workstation.actor`,
 `display.operator.workstation.shift_cell`, `display.operator.work_order.sections`,
 `display.operator.quantity_field`, `display.operator.layout`,
-`display.admin.layout`, `display.settings.system.tabs`, `display.settings.index.cards`,
+`display.admin.layout`, `display.admin.process_templates.graph`,
+`display.settings.system.tabs`, `display.settings.index.cards`,
 `display.auth.login.before`, `display.auth.login.after`.
 
 **Filters** (`App\Extension\FilterRegistry`): `operator.tabs`,
-`operator.module_tabs`, `operator.can_logout`, `import.entities`.
+`operator.module_tabs`, `operator.can_logout`, `import.entities`,
+`traceability.resolve`, `traceability.sections`, `validation.api.qc_templates`.
 
 ---
 

@@ -18,6 +18,7 @@ This guide covers installation, configuration, and administration of OpenMES.
   - [Process Templates](#process-templates)
 - [Work Orders](#work-orders)
   - [Creating Orders Manually](#creating-orders-manually)
+  - [Cancelling and reopening](#cancelling-and-reopening)
   - [Importing data (Admin → Import)](#importing-data-admin--import)
 - [HR Management](#hr-management)
 - [System Settings](#system-settings)
@@ -34,6 +35,7 @@ This guide covers installation, configuration, and administration of OpenMES.
   - [Installing a Module from ZIP](#installing-a-module-from-zip)
 - [API Tokens](#api-tokens)
 - [Shifts](#shifts)
+- [Dashboard: Production Flow](#dashboard-production-flow)
 - [Audit Logs](#audit-logs)
 - [Maintenance](#maintenance)
 - [Updates](#updates)
@@ -142,6 +144,24 @@ Supervisors get both permissions the first time an installation is upgraded to t
 the roles keep whatever Settings → Access says. Admins always have both. An operator with either
 permission sees an **Inspections** tab in the operator interface.
 
+### Tab Access (Settings → Access)
+
+The table grants each role the tabs of the admin panel (`/admin/...`). Admin always has every tab.
+Keep in mind:
+
+- **The tab table does not touch the Supervisor and Operator screens.** Those come with the role.
+  Taking the *Import* or *Customers & order data* tab from Supervisor removes the admin-panel pages
+  only; a supervisor still imports orders and edits customers on their own screens (`/supervisor/...`).
+- **A tab is not read-only.** A role with a tab can do on its pages everything the role is otherwise
+  allowed to do — create, edit, delete — not only look. There is no view-only level.
+- **Creating and editing work orders needs a permission on top of the *Orders* tab.** Those come with
+  the role and are listed read-only below the table.
+
+The **Quality** table on the same page is different: it is not tied to any tab. The
+[quality permissions](#quality-permissions-inbound-inspections) open the operator's **Inspections**
+view, and with **Quality disposition** a person decides on inspected lots there — with no admin tab at
+all. Removing tabs does not restrict them; untick them in the Quality table.
+
 ### Assigning Lines
 
 Operators see only the lines they are assigned to. Assign lines:
@@ -220,6 +240,33 @@ When creating work orders, selecting a product type automatically selects the as
 3. Save — the order is created with status **Pending**
 
 A supervisor must accept the order before operators can work on it.
+
+### Cancelling and reopening
+
+Cancelling or rejecting an order keeps what its unfinished batches have used and returns
+the rest to stock and to its lots. It works the same from the order page, the status in
+the edit form, the bulk actions, the API, the ERP and machine messages. Finished batches do not change.
+
+- **Recorded usage** (**Materials → Record consumption**) is kept as it is, including
+  scrap. Record it before you cancel the order: it cannot be changed afterwards.
+- **Without a record,** material counts as used for the pieces that its step has passed
+  on, scrapped or holds for rework, and for pieces reported on the order itself. Material issued at the start of a batch belongs to the first step
+  started, so once that step is finished, all of it counts as used.
+- **Lots:** each picked lot keeps what its warehouse was charged for it or, if nothing
+  was charged, its share of what was used. It stays traceable.
+
+No step of a cancelled or rejected order can be started, finished or skipped.
+
+Cancelling a single batch (through the API) follows the same rules, but for good: a
+cancelled batch cannot be reopened. What it used is included in the order's release
+document.
+
+Reopening the order takes the returned material again, from the same lots where they
+still have it. It is refused when there is not enough material and negative stock is
+blocked, when the released lots cannot cover it, or when the material has been deleted.
+
+Orders and batches cancelled before this version are not changed. Any material those
+orders still hold stays reserved.
 
 ### Importing data (Admin → Import)
 
@@ -484,15 +531,30 @@ the order's BOM × produced quantity when it didn't — and a product receipt fo
 produced. Review and post them from this page. To turn generation off, set
 `WAREHOUSE_AUTO_DOCUMENTS=false` in `.env`.
 
-An order for a **semi-finished part** — a product that a manufactured material is made
-by (the material's *producing routing* belongs to that product) — gets a **material
-receipt** into the raw-material warehouse instead of a product receipt, so the part is
-in stock where the next level of the BOM, the net requirements report and lot picking
-look for it. With lot tracking on, each batch that produced something becomes a
-released lot of that material, linked to the batch, so traceability runs from the
-finished product down through every level. The lot holds nothing until the receipt is
-posted. When two manufactured materials are made by the same product, there is no
-telling which one the order made, and it keeps the product receipt.
+An order for a **semi-finished part** gets a **material receipt** into the raw-material
+warehouse instead of a product receipt, so the part is in stock where the next level of
+the BOM, the net requirements report and lot picking look for it. A product is a
+semi-finished part when it makes a manufactured material (the material's *producing
+routing* belongs to that product) and at least one of these is true:
+
+- the material's type is *Semi-Finished Product*;
+- a BOM, active or not, lists the material, or a BOM of another product lists the
+  product. The BOM an open order was created with counts too;
+- operators registered it as a sub-assembly on the label station for this order, or a
+  unit now contains a piece of it or of its lot, added by scan.
+
+If none of these applies yet, or the scans can't tell (a piece with no material, scanned
+with none or the wrong one picked), set the material's type to *Semi-Finished Product*.
+
+With lot tracking on, each batch that produced something becomes a released lot of that
+material, linked to the batch, so traceability runs from the finished product down
+through every level. The lot holds nothing until the receipt is posted. When two
+manufactured materials are made by the same product, there is no telling which one the
+order made, and it keeps the product receipt.
+
+A **product for sale** can make a material too, to trace its lots. It keeps the product
+receipt into the finished-goods warehouse. With lot tracking on, its batches still become lots of that material. These
+lots are for tracing only and stay empty, as the pieces are in stock as the product.
 
 Create a document by hand with **+ New Document**: pick the type, the warehouse, and
 add one line per item. The item picker follows the type — material documents list
@@ -588,6 +650,21 @@ Shifts define working hours for automatic shift-based reporting and module featu
 1. Go to **Admin → Schedule → Shifts**
 2. Create shifts with start time, end time, and name (e.g. "Day Shift", "Night Shift")
 3. Shifts are used by modules (e.g. Packaging) and reports
+
+---
+
+## Dashboard: Production Flow
+
+The **Production Flow** card on the dashboard (under *Last 30 days*) reads four numbers as one set. It counts active lines, the ones the line filter above the card lists, and that filter narrows all four. The card refreshes every minute with the plant overview. Switch it on or off in **Settings → Dashboard Setup**.
+
+| Number | What it counts | Agrees with |
+|---|---|---|
+| **Work in progress** (now) | Orders underway, and batches in progress, each at its stage: the step being worked on, or the step it waits for. *No open step* means every step is done but the batch has not been closed. | The order and operator screens |
+| **Quality yield** | (produced − scrap) ÷ produced: logged scrap over the output of batches completed in the window. Scrap is dated when it was logged and output when the batch closed, so in a window scrap can exceed output; yield then goes below zero and the card says so. | Scrap Reports and the *Scrap rate* tile: yield and scrap rate add up to 100 % |
+| **Output per shift** | Output per plant shift, from the order output record. A night shift belongs to the day it started. Shifts that overlap (a line's own shift over a plant-wide one) each get their whole bar, so output in the overlap counts in both. The average and pcs/h count finished shifts only. Output logged while no shift was scheduled is listed apart. | *Output per hour* for the running shift |
+| **Downtime** | Lost line time: stops clipped to the window, overlapping stops of one line counted once, planned stops left out. The total including planned stops is shown under it. | The *Downtime* section of the plant overview |
+
+Quality yield is not **plan attainment** (produced ÷ planned, shown on the work order report) and not **mass yield** (kg of product per kg of raw material).
 
 ---
 

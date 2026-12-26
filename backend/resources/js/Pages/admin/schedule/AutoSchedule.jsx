@@ -30,7 +30,9 @@ function minutes(value) {
 /** One reason, worded for a planner: material shortages say what is missing. */
 function reasonText(reason) {
     if (reason.code === 'material' && Array.isArray(reason.shortages) && reason.shortages.length) {
-        return reason.shortages.map((s) => __(':material: :missing :unit missing (needs :required, :available in stock)', {
+        return reason.shortages.map((s) => __(s.claimed_qty > 0
+            ? ':material: :missing :unit missing (needs :required, :available left after other orders)'
+            : ':material: :missing :unit missing (needs :required, :available in stock)', {
             material: s.material_name ?? s.material_code,
             missing: formatNumber(s.missing_qty),
             required: formatNumber(s.required_qty),
@@ -707,6 +709,7 @@ export default function AutoSchedule() {
                     <div className="flex flex-wrap items-center gap-2">
                         <Link href="/admin/schedule" className={NAV_LINK}><Icon name="calendar-range" size={14} />{__('Planner')}</Link>
                         <Link href="/admin/schedule/capacity" className={NAV_LINK}><Icon name="chart-no-axes-combined" size={14} />{__('Capacity')}</Link>
+                        <Link href="/admin/schedule/producible" className={NAV_LINK}><Icon name="calculator" size={14} />{__('What we can make')}</Link>
                         <Link href="/admin/schedule/changeover-rules" className={NAV_LINK}><Icon name="repeat" size={14} />{__('Changeover Rules')}</Link>
                     </div>
                 </div>

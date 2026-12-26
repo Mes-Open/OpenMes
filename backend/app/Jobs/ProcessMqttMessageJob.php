@@ -20,6 +20,15 @@ class ProcessMqttMessageJob implements ShouldQueue
 {
     use Dispatchable, InteractsWithQueue, Queueable, SerializesModels;
 
+    /**
+     * Messages from a machine must be applied in the order they arrived (a
+     * counter delta, then a state change, then the next delta). They go on their
+     * own queue, which exactly one worker consumes: the one the primary container
+     * runs. The optional standalone `queue-worker` service only takes `default`,
+     * so scaling out other jobs can never reorder machine messages.
+     */
+    public const QUEUE = 'mqtt';
+
     public int $tries = 3;
 
     public int $timeout = 30;
@@ -32,7 +41,9 @@ class ProcessMqttMessageJob implements ShouldQueue
         // Set when the broker replayed its stored copy of the topic's last
         // message on (re)subscribe — not something the machine just sent.
         private readonly bool $retained = false,
-    ) {}
+    ) {
+        $this->onQueue(self::QUEUE);
+    }
 
     public function handle(MqttMessageParser $parser, ActionExecutor $executor, TenantContext $tenant): void
     {
