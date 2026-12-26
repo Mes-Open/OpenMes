@@ -11,11 +11,12 @@ use Inertia\Testing\AssertableInertia;
 use Tests\TestCase;
 
 /**
- * Settings → API Tokens carries the ERP key section's data: whether the ERP
- * module is on and the scopes an admin can grant, with their descriptions —
- * plus the session-guarded /settings/api-keys endpoints the section calls.
+ * Settings → API Keys carries the permissions an admin can grant, with their
+ * descriptions and headings, plus the session-guarded /settings/api-keys
+ * endpoints the page calls. Neither depends on the ERP integration module:
+ * switching it off only takes its own permissions away.
  */
-class ApiTokensErpKeysTest extends TestCase
+class ApiKeysPageTest extends TestCase
 {
     use RefreshDatabase;
 
@@ -30,26 +31,26 @@ class ApiTokensErpKeysTest extends TestCase
         $this->admin->assignRole('Admin');
     }
 
-    public function test_admin_sees_every_erp_scope_with_label_and_description(): void
+    public function test_admin_sees_every_permission_with_label_description_and_heading(): void
     {
         $this->actingAs($this->admin)
             ->get('/settings/api-tokens')
             ->assertOk()
             ->assertInertia(fn (AssertableInertia $page) => $page
                 ->component('settings/ApiTokens')
-                ->where('erpEnabled', true)
-                ->has('erpScopes', count(ApiScope::cases()))
-                ->where('erpScopes', function ($scopes) {
-                    $row = collect($scopes)->firstWhere('value', 'erp:masterdata:read');
+                ->has('permissions', count(ApiScope::cases()))
+                ->where('permissions', function ($permissions) {
+                    $row = collect($permissions)->firstWhere('value', 'erp:masterdata:read');
 
                     return $row !== null
                         && $row['label'] === 'Read lines, warehouses & product types'
-                        && $row['description'] !== '';
+                        && $row['description'] !== ''
+                        && $row['group'] === 'ERP integration';
                 })
             );
     }
 
-    public function test_erp_section_is_hidden_when_the_module_is_off(): void
+    public function test_the_erp_permissions_are_gone_when_the_module_is_off(): void
     {
         ModuleRegistry::save(['reports']);
 
@@ -57,8 +58,8 @@ class ApiTokensErpKeysTest extends TestCase
             ->get('/settings/api-tokens')
             ->assertOk()
             ->assertInertia(fn (AssertableInertia $page) => $page
-                ->where('erpEnabled', false)
-                ->where('erpScopes', [])
+                ->where('permissions', [])
+                ->has('scopes', 3)
             );
     }
 
@@ -155,13 +156,25 @@ class ApiTokensErpKeysTest extends TestCase
         $this->assertSame(1, ApiKey::count());
     }
 
-    public function test_session_key_endpoints_404_when_the_erp_module_is_off(): void
+    public function test_keys_stay_manageable_when_the_erp_module_is_off(): void
     {
+        [$key] = ApiKey::issue([
+            'name' => 'Odoo', 'scopes' => ['erp:production:read'], 'tenant_id' => $this->admin->tenant_id,
+        ]);
         ModuleRegistry::save(['reports']);
 
-        $this->actingAs($this->admin)->getJson('/settings/api-keys')->assertNotFound();
-        $this->actingAs($this->admin)
-            ->postJson('/settings/api-keys', ['name' => 'x', 'scopes' => ['erp:production:read']])
-            ->assertNotFound();
+        // The key keeps its permission, shown as granting nothing for now.
+        $this->actingAs($this->admin)->getJson('/settings/api-keys')
+            ->assertOk()
+            ->assertJsonPath('data.0.scopes', ['erp:production:read'])
+            ->assertJsonPath('data.0.inactive_scopes', ['erp:production:read']);
+
+        // ERP permissions cannot be granted while the module is off.
+        $this->postJson('/settings/api-keys', ['name' => 'x', 'scopes' => ['erp:production:read']])
+            ->assertUnprocessable()->assertJsonValidationErrors('scopes.0');
+
+        $this->postJson("/settings/api-keys/{$key->id}/toggle-active")->assertOk();
+        $this->deleteJson("/settings/api-keys/{$key->id}")->assertNoContent();
+        $this->assertSoftDeleted('api_keys', ['id' => $key->id]);
     }
 }

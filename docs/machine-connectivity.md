@@ -165,8 +165,8 @@ start by default:
 # Modbus poller for connection 1
 MODBUS_CONNECTION_ID=1 docker compose --profile connectivity up -d modbus-poller
 
-# OPC UA gateway for connection 1 (needs a machine gateway token:
-# Settings → API Tokens → Access: "Machine gateway (OPC UA)")
+# OPC UA gateway for connection 1 (needs a machine gateway key:
+# Settings → API Keys → Access: "Machine gateway (OPC UA)")
 OPCUA_CONNECTION_ID=1 OPENMES_API_TOKEN=xxx \
   docker compose --profile connectivity up -d opcua-gateway
 

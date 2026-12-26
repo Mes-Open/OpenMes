@@ -33,7 +33,7 @@ This guide covers installation, configuration, and administration of OpenMES.
 - [Modules](#modules)
   - [Enabling and Disabling Modules](#enabling-and-disabling-modules)
   - [Installing a Module from ZIP](#installing-a-module-from-zip)
-- [API Tokens](#api-tokens)
+- [API Keys](#api-keys)
 - [Shifts](#shifts)
 - [Dashboard: Production Flow](#dashboard-production-flow)
 - [Audit Logs](#audit-logs)
@@ -615,31 +615,37 @@ See [HOOKS.md](../HOOKS.md) and [development.md](development.md) for how to buil
 
 ---
 
-## API Tokens
+## API Keys
 
-OpenMES provides a token-based REST API for ERP integration, custom dashboards, and automation.
+OpenMES provides a REST API for ERP integration, custom dashboards, and automation. Every
+system that calls it gets its own API key, with only the access it needs.
 
-1. Go to **Settings → API Tokens**
+1. Go to **Settings → API Keys** and click **Create key**
 2. Enter a name (e.g. "ERP Integration")
-3. Pick the **Access** the token gets (see below)
-4. Click **Generate Token**
-5. Copy and store the token immediately — it is not shown again
-6. Use the token in the `Authorization: Bearer <token>` header
-
-A token acts with the permissions of the user who created it. **Access** can only narrow
-that, never widen it:
+3. Pick the **Access** the key gets (see below)
+4. Click **Create**
+5. Copy and store the key immediately — it is not shown again
+6. Send it in the `Authorization: Bearer <key>` header
 
 | Access | Can do | Use it for |
 |---|---|---|
-| **Full API access** | Read and change data | ERP / shop integrations that create orders, automation |
-| **Read-only** | Read data; every request other than GET/HEAD/OPTIONS gets `403 This token is read-only.` | Reporting tools, BI dashboards, AI assistants (MCP) that should look but not touch |
+| **Selected permissions** (default) | Only the permissions you tick. They are grouped: *ERP integration*, plus a group for each installed module that adds its own | ERP systems, terminals, payroll and other machine clients |
+| **Read-only** | Read what you can see; every request other than GET/HEAD/OPTIONS gets `403 This token is read-only.` | Reporting tools, BI dashboards, AI assistants (MCP) that should look but not touch |
+| **Full API access** | Read and change data as you | Shop integrations and automation that need the whole API |
 | **Machine gateway (OPC UA)** | Only the machine-gateway endpoints | The OPC UA gateway container — see [Machine connectivity](machine-connectivity.md) |
 
-A client can ask which access its token has with `GET /api/auth/me` (`token.scope`).
+A key with **selected permissions** belongs to no user account. It opens only the endpoints
+its permissions cover. The *ERP integration* permissions are offered while that module is on;
+switch the module off and they stop working, but the keys stay.
+
+The other three **act as the user who created them**, and never get more than that user's
+role allows. They are listed only for that user. A client can ask which access such a key
+has with `GET /api/auth/me` (`token.scope`).
+
+A key with selected permissions can be paused with **Deactivate**. To remove any key for
+good, click **Delete** next to it.
 
 See [API Documentation](API_DOCUMENTATION.md) for full endpoint reference.
-
-To revoke a token, click the **Revoke** button next to it in the list.
 
 ---
 

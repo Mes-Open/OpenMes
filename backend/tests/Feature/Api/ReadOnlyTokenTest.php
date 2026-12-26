@@ -58,10 +58,9 @@ class ReadOnlyTokenTest extends TestCase
     public function test_admin_creates_a_read_only_token(): void
     {
         $this->actingAs($this->admin)
-            ->post('/settings/api-tokens', ['name' => 'AI assistant', 'scope' => 'read-only'])
-            ->assertRedirect('/settings/api-tokens')
-            ->assertSessionHas('new_token')
-            ->assertSessionHas('new_token_scope', 'read-only');
+            ->postJson('/settings/api-tokens', ['name' => 'AI assistant', 'scope' => 'read-only'])
+            ->assertCreated()
+            ->assertJsonPath('data.scope', 'read-only');
 
         $this->assertSame(['read'], $this->admin->tokens()->sole()->abilities);
     }

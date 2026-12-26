@@ -2,10 +2,10 @@
 
 namespace App\Http\Controllers\Api\V1\Erp;
 
-use App\Enums\ApiScope;
 use App\Http\Controllers\Controller;
 use App\Models\ApiKey;
 use App\Models\Tenant;
+use App\Support\ApiScopeRegistry;
 use App\Support\ModuleRegistry;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -26,14 +26,15 @@ class KeyIntrospectionController extends Controller
         /** @var ApiKey $key */
         $key = $request->attributes->get('api_key');
 
-        $scopes = array_values(array_intersect(ApiScope::values(), $key->scopes ?? []));
+        $available = ApiScopeRegistry::values();
+        $scopes = array_values(array_intersect($available, $key->scopes ?? []));
         $tenant = $key->tenant_id !== null ? Tenant::find($key->tenant_id, ['id', 'name']) : null;
 
         return response()->json([
             'data' => [
                 'name' => $key->name,
                 'scopes' => $scopes,
-                'missing_scopes' => array_values(array_diff(ApiScope::values(), $scopes)),
+                'missing_scopes' => array_values(array_diff($available, $scopes)),
                 'tenant' => $tenant ? ['id' => $tenant->id, 'name' => $tenant->name] : null,
                 'expires_at' => $key->expires_at?->toIso8601String(),
                 'modules' => [

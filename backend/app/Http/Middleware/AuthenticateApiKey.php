@@ -10,7 +10,7 @@ use Illuminate\Http\Request;
 use Symfony\Component\HttpFoundation\Response;
 
 /**
- * Authenticates ERP integration requests by API key. The key travels in the
+ * Authenticates machine-to-machine requests by API key. The key travels in the
  * `X-Api-Key` header, or as `Authorization: Bearer <key>`. On success the
  * resolved ApiKey is attached to the request (`api_key` attribute) for the
  * scope middleware and controllers, and the request-scoped TenantContext is

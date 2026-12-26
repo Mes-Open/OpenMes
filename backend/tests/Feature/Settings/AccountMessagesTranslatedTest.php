@@ -89,13 +89,4 @@ class AccountMessagesTranslatedTest extends TestCase
             ->get('/settings/pin')
             ->assertSessionHas('error', 'Logowanie PIN-em nie zostało włączone przez administratora.');
     }
-
-    public function test_token_revoked_message_is_translated(): void
-    {
-        $token = $this->user->createToken('ERP')->accessToken;
-
-        $this->actingAs($this->user)
-            ->delete('/settings/api-tokens/'.$token->id)
-            ->assertSessionHas('success', 'Token został unieważniony.');
-    }
 }

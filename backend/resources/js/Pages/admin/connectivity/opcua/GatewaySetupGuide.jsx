@@ -59,7 +59,7 @@ export default function GatewaySetupGuide({ open = true }) {
                         href="/settings/api-tokens?scope=machine-gateway"
                         className="mt-2 inline-block text-om-accent hover:underline text-xs font-medium"
                     >
-                        {__('Create one in Settings → API Tokens')} →
+                        {__('Create one in Settings → API Keys')} →
                     </Link>
                 </Step>
 

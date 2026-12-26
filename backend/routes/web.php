@@ -253,15 +253,16 @@ Route::middleware('auth')->group(function () {
         Route::get('/pin', [\App\Http\Controllers\Web\SettingsController::class, 'showPinForm'])->name('pin');
         Route::post('/pin', [\App\Http\Controllers\Web\SettingsController::class, 'updatePin'])->name('update-pin');
         Route::delete('/pin', [\App\Http\Controllers\Web\SettingsController::class, 'removePin'])->name('remove-pin');
-        // Admin-only API token management
+        // Settings → API Keys. A key that acts as a user (full, read-only or
+        // machine gateway access) is a personal access token.
         Route::get('/api-tokens', [\App\Http\Controllers\Web\SettingsController::class, 'showApiTokens'])->name('api-tokens')->middleware('role:Admin');
         Route::post('/api-tokens', [\App\Http\Controllers\Web\SettingsController::class, 'createApiToken'])->name('api-tokens.create')->middleware('role:Admin');
         Route::delete('/api-tokens/{token}', [\App\Http\Controllers\Web\SettingsController::class, 'revokeApiToken'])->name('api-tokens.revoke')->middleware('role:Admin');
-        // Admin-only ERP integration API keys, for the ERP section of the API Tokens
-        // page. Same controller and Form Request as /api/v1/api-keys, but on the
-        // session (web) guard so the page works whatever SANCTUM_STATEFUL_DOMAINS
-        // says — the same reason /api/collections lives here.
-        Route::middleware(['role:Admin', 'module:erp'])->group(function () {
+        // The same page's keys with selected permissions. Same controller and Form
+        // Request as /api/v1/api-keys, but on the session (web) guard so the page
+        // works whatever SANCTUM_STATEFUL_DOMAINS says — the same reason
+        // /api/collections lives here.
+        Route::middleware('role:Admin')->group(function () {
             Route::get('/api-keys', [\App\Http\Controllers\Api\V1\ApiKeyController::class, 'index'])->name('api-keys.index');
             Route::post('/api-keys', [\App\Http\Controllers\Api\V1\ApiKeyController::class, 'store'])->name('api-keys.store');
             Route::post('/api-keys/{apiKey}/toggle-active', [\App\Http\Controllers\Api\V1\ApiKeyController::class, 'toggleActive'])->name('api-keys.toggle-active');

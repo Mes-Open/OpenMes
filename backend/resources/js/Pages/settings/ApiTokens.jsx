@@ -1,216 +1,292 @@
 // Geist White restyle: light-only v1 — om-* tokens, @openmes/ui controls.
-import { useState } from 'react';
-import { Head, Link, useForm, usePage } from '@inertiajs/react';
-import { Button, ConfirmDialog, Dropdown, TextField } from '@openmes/ui';
+import { useCallback, useEffect, useState } from 'react';
+import { Head, Link, usePage } from '@inertiajs/react';
+import { Badge, Button, ConfirmDialog, InlineAlert, useToast } from '@openmes/ui';
 import AppLayout from '../../layouts/AppLayout';
-import { __ } from '../../lib/i18n';
-import ErpApiKeys from './ErpApiKeys';
+import { apiCall, apiGet } from '../../lib/http';
+import { __, formatDateTime, timeAgo } from '../../lib/i18n';
+import ApiKeyForm from './ApiKeyForm';
+
+/**
+ * Settings → API Keys: every key, whatever it may do, in one list.
+ *
+ * Two kinds of credential sit behind it. A `token` acts as the admin who made
+ * it (full, read-only or machine gateway access); a `key` holds selected
+ * permissions and belongs to no user. Both are written over fetch on the
+ * session guard, so the page works whatever SANCTUM_STATEFUL_DOMAINS says, and
+ * stay on the page, so feedback is a toast, not a flash.
+ */
+const ENDPOINT = { token: '/settings/api-tokens', key: '/settings/api-keys' };
+
+const asRow = (kind) => (row) => ({ ...row, kind, uid: `${kind}-${row.id}` });
 
 export default function ApiTokens() {
-    const { tokens, newToken, newTokenName, newTokenScope, appUrl, csrf_token, scopes = [], erpEnabled, erpScopes, erpKeyHooks = {} } = usePage().props;
-    const [copied, setCopied] = useState(false);
-    // Pending revoke confirmation — holds the token row + its <form> element so
-    // confirming submits the exact same native DELETE form.
-    const [revoke, setRevoke] = useState(null);
+    const { tokens = [], appUrl, scopes = [], permissions = [], keyHooks = {} } = usePage().props;
+    const toast = useToast();
 
     // `?scope=machine-gateway` — the OPC UA connection page links here to create
-    // the gateway's token, so the right scope is already picked.
+    // the gateway's key, so the form opens with that access already picked.
     const requestedScope = new URLSearchParams(window.location.search).get('scope');
-    const initialScope = scopes.some((sc) => sc.value === requestedScope) ? requestedScope : 'full';
+    const requestedAccess = scopes.some((s) => s.value === requestedScope) ? requestedScope : null;
 
-    const { data, setData, post, processing, errors, reset } = useForm({ name: '', scope: initialScope });
-    const selectedScope = scopes.find((sc) => sc.value === data.scope);
+    const [rows, setRows] = useState(() => tokens.map(asRow('token')));
+    const [loadState, setLoadState] = useState('loading'); // loading | ready | failed
+    const [creating, setCreating] = useState(requestedAccess !== null);
+    const [revealed, setRevealed] = useState(null); // { name, secret, scope }
+    const [copied, setCopied] = useState(false);
+    const [deleting, setDeleting] = useState(null);
 
-    function handleCreate(e) {
-        e.preventDefault();
-        post('/settings/api-tokens', {
-            onSuccess: () => reset('name'),
-        });
+    const loadKeys = useCallback(async () => {
+        setLoadState('loading');
+        try {
+            const res = await apiGet(ENDPOINT.key);
+            if (!res.ok) throw new Error();
+            const body = await res.json();
+            const keys = (Array.isArray(body?.data) ? body.data : []).map(asRow('key'));
+            setRows((cur) => [...cur.filter((r) => r.kind !== 'key'), ...keys]);
+            setLoadState('ready');
+        } catch {
+            setLoadState('failed');
+        }
+    }, []);
+
+    useEffect(() => {
+        loadKeys();
+    }, [loadKeys]);
+
+    const sorted = [...rows].sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
+
+    function failed() {
+        toast({ severity: 'error', title: __('Could not save the key.') });
     }
 
-    function handleCopy() {
-        if (newToken) {
-            navigator.clipboard.writeText(newToken).then(() => {
-                setCopied(true);
-                setTimeout(() => setCopied(false), 2000);
-            });
+    function handleCreated({ kind, row, plaintext }) {
+        setRows((cur) => [asRow(kind)(row), ...cur]);
+        setRevealed({ name: row.name, secret: plaintext, scope: row.scope });
+        setCopied(false);
+        setCreating(false);
+        toast({ severity: 'success', title: __('Key created.') });
+    }
+
+    async function toggleActive(row) {
+        try {
+            const res = await apiCall(`${ENDPOINT.key}/${row.id}/toggle-active`, 'POST');
+            if (!res.ok) throw new Error();
+            const { data } = await res.json();
+            setRows((cur) => cur.map((r) => (r.uid === row.uid ? { ...r, is_active: data.is_active } : r)));
+            toast({ severity: 'success', title: data.is_active ? __('Key activated.') : __('Key deactivated.') });
+        } catch {
+            failed();
         }
+    }
+
+    async function destroy(row) {
+        try {
+            const res = await apiCall(`${ENDPOINT[row.kind]}/${row.id}`, 'DELETE');
+            if (!res.ok) throw new Error();
+            setRows((cur) => cur.filter((r) => r.uid !== row.uid));
+            toast({ severity: 'success', title: __('Key deleted.') });
+        } catch {
+            failed();
+        }
+    }
+
+    function copy() {
+        navigator.clipboard?.writeText(revealed.secret).then(() => {
+            setCopied(true);
+            setTimeout(() => setCopied(false), 2000);
+        });
     }
 
     const exampleUrl = appUrl ?? window.location.origin;
 
     return (
         <div className="max-w-4xl mx-auto">
-            <Head title={__('API Tokens')} />
+            <Head title={__('API Keys')} />
 
             <div className="flex items-center gap-3 mb-6">
-                <Link href="/settings" className="text-om-muted hover:text-om-ink transition-colors">
-                    <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <Link href="/settings" aria-label={__('Settings')} className="text-om-muted hover:text-om-ink transition-colors">
+                    <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden>
                         <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M15 19l-7-7 7-7" />
                     </svg>
                 </Link>
-                <div>
-                    <h1 className="text-[26px] font-semibold tracking-[-0.02em] text-om-ink">{__('API Tokens')}</h1>
-                    <p className="text-om-muted text-[12.5px] mt-0.5">{__('Manage personal access tokens for external integrations')}</p>
+                <div className="flex-1">
+                    <h1 className="text-[26px] font-semibold tracking-[-0.02em] text-om-ink">{__('API Keys')}</h1>
+                    <p className="text-om-muted text-[12.5px] mt-0.5">{__('Give other systems access to OpenMES, each with its own permissions')}</p>
                 </div>
-            </div>
-
-            {/* New token one-time reveal */}
-            {newToken && (
-                <div className="mb-6 p-4 bg-om-downtime-bg border border-om-line rounded-om">
-                    <div className="flex items-start gap-3">
-                        <svg className="w-5 h-5 text-om-downtime mt-0.5 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M12 9v2m0 4h.01M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z" />
-                        </svg>
-                        <div className="flex-1">
-                            <p className="text-[13px] font-semibold text-om-ink mb-1">{__('Token created: :name', { name: newTokenName })}</p>
-                            <p className="text-om-muted text-[12.5px] mb-3">{__('Copy this token now — it will not be shown again.')}</p>
-                            {newTokenScope === 'machine-gateway' && (
-                                <div className="mb-3">
-                                    <p className="text-om-muted text-[12.5px] mb-1">
-                                        {__('Set it as OPENMES_API_TOKEN in the .env file next to docker-compose.yml, then apply it from that folder with the command below. A plain docker compose restart keeps the old token.')}
-                                    </p>
-                                    <code className="block bg-om-chip rounded-om-sm px-3 py-2 font-mono text-xs break-all text-om-ink select-all">
-                                        OPCUA_CONNECTION_ID=&lt;id&gt; docker compose --profile connectivity up -d opcua-gateway
-                                    </code>
-                                </div>
-                            )}
-                            <div className="flex items-center gap-2">
-                                <code className="flex-1 bg-om-chip rounded-om-sm px-3 py-2 font-mono text-[13px] break-all text-om-ink select-all">
-                                    {newToken}
-                                </code>
-                                <Button type="button" variant="secondary" onClick={handleCopy} className="flex-shrink-0">
-                                    <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z" />
-                                    </svg>
-                                    {copied ? __('Copied!') : __('Copy')}
-                                </Button>
-                            </div>
-                        </div>
-                    </div>
-                </div>
-            )}
-
-            {/* Create Token */}
-            <div className="bg-om-card border border-om-line rounded-om p-6 mb-6">
-                <h2 className="text-[15px] font-semibold tracking-[-0.01em] text-om-ink mb-4 pb-3 border-b border-om-line">{__('Generate New Token')}</h2>
-                <form onSubmit={handleCreate} className="flex items-start gap-3">
-                    <TextField
-                        className="flex-1"
-                        label={__('Token Name')}
-                        id="token_name"
-                        value={data.name}
-                        onChange={(v) => setData('name', v)}
-                        error={errors.name}
-                        placeholder={__('e.g. PrestaShop Integration')}
-                        required
-                    />
-                    <div className="w-56 shrink-0">
-                        <div className="mb-[7px] font-mono text-[9.5px] uppercase tracking-[0.08em] text-om-faint">{__('Access')}</div>
-                        <Dropdown
-                            options={scopes}
-                            value={data.scope}
-                            onChange={(v) => setData('scope', v)}
-                            aria-label={__('Access')}
-                            searchable={false}
-                            className="w-full"
-                        />
-                        {errors.scope && <p className="text-om-blocked text-[11.5px] mt-1">{errors.scope}</p>}
-                    </div>
-                    <Button type="submit" variant="accent" loading={processing} className="mt-[22px]">
-                        {__('Generate Token')}
+                {!creating && (
+                    <Button type="button" variant="accent" onClick={() => setCreating(true)}>
+                        {__('Create key')}
                     </Button>
-                </form>
-                {/* What the picked scope allows — read-only vs full matters most when
-                    the token is handed to a reporting tool or an AI assistant. */}
-                {selectedScope?.description && (
-                    <p className="text-om-muted text-[12px] mt-2">{selectedScope.description}</p>
                 )}
             </div>
 
-            {/* Token List */}
-            <div className="bg-om-card border border-om-line rounded-om p-6">
-                <h2 className="text-[15px] font-semibold tracking-[-0.01em] text-om-ink mb-4 pb-3 border-b border-om-line">{__('Active Tokens')}</h2>
-                {!tokens || tokens.length === 0 ? (
-                    <p className="text-om-muted text-[12.5px] py-4 text-center">{__('No tokens generated yet.')}</p>
-                ) : (
+            {revealed && (
+                <InlineAlert severity="warning" title={__('Key created: :name', { name: revealed.name })} className="mb-6">
+                    <p className="mb-2">{__('Copy this key now — it will not be shown again.')}</p>
+                    {revealed.scope === 'machine-gateway' && (
+                        <div className="mb-3">
+                            <p className="mb-1">
+                                {__('Set it as OPENMES_API_TOKEN in the .env file next to docker-compose.yml, then apply it from that folder with the command below. A plain docker compose restart keeps the old key.')}
+                            </p>
+                            <code className="block bg-om-chip rounded-om-sm px-3 py-2 font-mono text-xs break-all text-om-ink">
+                                OPCUA_CONNECTION_ID=&lt;id&gt; docker compose --profile connectivity up -d opcua-gateway
+                            </code>
+                        </div>
+                    )}
+                    <div className="flex items-center gap-2">
+                        <code className="flex-1 bg-om-chip rounded-om-sm px-3 py-2 font-mono text-[13px] break-all text-om-ink select-all">
+                            {revealed.secret}
+                        </code>
+                        <Button type="button" variant="secondary" onClick={copy} className="flex-shrink-0">
+                            {copied ? __('Copied!') : __('Copy')}
+                        </Button>
+                    </div>
+                </InlineAlert>
+            )}
+
+            <section className="bg-om-card border border-om-line rounded-om p-6">
+                {creating && (
+                    <ApiKeyForm
+                        scopes={scopes}
+                        permissions={permissions}
+                        hooks={keyHooks}
+                        initialAccess={requestedAccess}
+                        onCreated={handleCreated}
+                        onFailed={failed}
+                        onCancel={() => setCreating(false)}
+                    />
+                )}
+
+                {loadState === 'failed' && (
+                    <InlineAlert severity="error" title={__('Could not load the keys.')} className="mb-4">
+                        <button type="button" onClick={loadKeys} className="text-om-accent hover:underline font-medium">
+                            {__('Try again')}
+                        </button>
+                    </InlineAlert>
+                )}
+                {loadState === 'loading' && rows.length === 0 && (
+                    <p className="text-om-muted text-[12.5px] py-4 text-center">{__('Loading…')}</p>
+                )}
+                {loadState === 'ready' && rows.length === 0 && (
+                    <p className="text-om-muted text-[12.5px] py-4 text-center">{__('No API keys yet.')}</p>
+                )}
+
+                {rows.length > 0 && (
                     <div className="divide-y divide-om-line">
-                        {tokens.map((token) => (
-                            <div key={token.id} className="flex items-center justify-between py-3">
-                                <div className="flex-1">
-                                    <p className="text-[13.5px] font-medium text-om-ink">
-                                        {token.name}
-                                        {token.scope !== 'full' && (
-                                            <span className="ml-2 text-[11px] px-2 py-0.5 bg-om-chip text-om-muted rounded-full font-normal">
-                                                {token.scope_label}
-                                            </span>
-                                        )}
-                                    </p>
-                                    <p className="text-[11.5px] text-om-muted mt-0.5">
-                                        {__('Created by :name', { name: token.tokenable_name ?? __('Unknown') })}
-                                        &nbsp;&middot;&nbsp;{token.created_at_formatted}
-                                        {token.last_used_at_human
-                                            ? <>&nbsp;&middot;&nbsp;{__('Last used :time', { time: token.last_used_at_human })}</>
-                                            : <>&nbsp;&middot;&nbsp;{__('Never used')}</>}
-                                    </p>
-                                </div>
-                                <form
-                                    method="POST"
-                                    action={`/settings/api-tokens/${token.id}`}
-                                    onSubmit={(e) => {
-                                        // Confirm via ConfirmDialog instead of window.confirm;
-                                        // on confirm the same native form is submitted.
-                                        e.preventDefault();
-                                        setRevoke({ token, form: e.currentTarget });
-                                    }}
-                                >
-                                    <input type="hidden" name="_token" value={csrf_token} />
-                                    <input type="hidden" name="_method" value="DELETE" />
-                                    <button type="submit" className="text-om-blocked hover:underline text-[12.5px] font-medium">
-                                        {__('Revoke')}
-                                    </button>
-                                </form>
-                            </div>
+                        {sorted.map((row) => (
+                            <KeyRow
+                                key={row.uid}
+                                row={row}
+                                permissions={permissions}
+                                onToggle={() => toggleActive(row)}
+                                onDelete={() => setDeleting(row)}
+                            />
                         ))}
                     </div>
                 )}
-            </div>
+                <p className="text-om-muted text-[11.5px] mt-4 pt-3 border-t border-om-line">
+                    {__('A key that acts as a user is listed only for that user.')}
+                </p>
+            </section>
 
-
-            {revoke && (
+            {deleting && (
                 <ConfirmDialog
                     open
-                    onClose={() => setRevoke(null)}
-                    onConfirm={() => revoke.form.submit()}
-                    title={__("Revoke token ':name'? This cannot be undone.", { name: revoke.token.name })}
-                    confirmLabel={__('Revoke')}
+                    onClose={() => setDeleting(null)}
+                    onConfirm={() => {
+                        destroy(deleting);
+                        setDeleting(null);
+                    }}
+                    title={deleting.kind === 'key'
+                        ? __("Delete key ':name'? Its webhooks will be deactivated.", { name: deleting.name })
+                        : __("Delete key ':name'? Whatever uses it stops working.", { name: deleting.name })}
+                    confirmLabel={__('Delete')}
                     cancelLabel={__('Cancel')}
                 />
             )}
 
-            {/* ERP integration keys — scoped machine credentials for /api/v1/erp */}
-            {erpEnabled && <ErpApiKeys scopes={erpScopes ?? []} hooks={erpKeyHooks} />}
-
-            {/* Usage Info */}
-            <div className="bg-om-card border border-om-line rounded-om p-6 mt-6">
+            <section className="bg-om-card border border-om-line rounded-om p-6 mt-6">
                 <h2 className="text-[15px] font-semibold tracking-[-0.01em] text-om-ink mb-3">{__('How to use')}</h2>
                 <p className="text-[12.5px] text-om-muted mb-3">
-                    {__('Include the token in the')} <code className="bg-om-chip px-1 rounded font-mono text-[12px] text-om-ink">Authorization</code> {__('header for all API requests:')}
+                    {__('Send the key in the Authorization header of every request. A key with selected permissions opens only the endpoints those permissions cover.')}
                 </p>
-                <pre className="bg-om-chip text-om-ink font-mono text-[12px] rounded-om-sm p-4 overflow-x-auto">{`Authorization: Bearer <your-token>
+                <pre className="bg-om-chip text-om-ink font-mono text-[12px] rounded-om-sm p-4 overflow-x-auto">{`Authorization: Bearer <your-key>
 
-# Example — create a work order:
+# Example — create a work order (full access):
 POST ${exampleUrl}/api/v1/work-orders
 Content-Type: application/json
-Authorization: Bearer <your-token>
+Authorization: Bearer <your-key>
 
 {
   "order_no": "PS-0001234",
   "planned_qty": 5,
   "description": "From PrestaShop order #1234"
 }`}</pre>
+            </section>
+        </div>
+    );
+}
+
+function KeyRow({ row, permissions, onToggle, onDelete }) {
+    const isKey = row.kind === 'key';
+
+    return (
+        <div className="flex items-start justify-between gap-3 py-3">
+            <div className="flex-1 min-w-0">
+                <p className="text-[13.5px] font-medium text-om-ink">
+                    {row.name}
+                    {isKey && <span className="ml-2 font-mono text-[11.5px] text-om-muted">{row.key_prefix}…</span>}
+                    {isKey && !row.is_active && <span className="ml-2 text-[11.5px] text-om-muted">{__('Inactive')}</span>}
+                </p>
+                <div className="flex flex-wrap items-center gap-1 mt-1.5">
+                    {isKey ? (
+                        <>
+                            {(row.scopes ?? []).map((scope) => (
+                                <PermissionBadge
+                                    key={scope}
+                                    scope={scope}
+                                    label={permissions.find((p) => p.value === scope)?.label}
+                                    inactive={(row.inactive_scopes ?? []).includes(scope)}
+                                />
+                            ))}
+                            {(row.labels ?? []).map((label) => <Badge key={`label-${label}`}>{label}</Badge>)}
+                        </>
+                    ) : (
+                        <>
+                            <Badge variant={row.scope === 'full' ? 'outline' : 'neutral'}>{row.scope_label}</Badge>
+                            <span className="text-[11.5px] text-om-muted">{__('acts as :name', { name: row.acts_as })}</span>
+                        </>
+                    )}
+                </div>
+                <p className="text-[11.5px] text-om-muted mt-1.5">
+                    {formatDateTime(row.created_at)}
+                    {' · '}
+                    {row.last_used_at ? __('Last used :time', { time: timeAgo(row.last_used_at) }) : __('Never used')}
+                </p>
+            </div>
+            <div className="flex items-center gap-3 flex-shrink-0">
+                {isKey && (
+                    <button type="button" onClick={onToggle} className="text-om-accent hover:underline text-[12.5px] font-medium">
+                        {row.is_active ? __('Deactivate') : __('Activate')}
+                    </button>
+                )}
+                <button type="button" onClick={onDelete} className="text-om-blocked hover:underline text-[12.5px] font-medium">
+                    {__('Delete')}
+                </button>
             </div>
         </div>
+    );
+}
+
+function PermissionBadge({ scope, label, inactive }) {
+    if (!inactive) return <Badge title={scope}>{label ?? scope}</Badge>;
+
+    return (
+        <Badge title={__('The module behind this permission is disabled, so it grants nothing.')}>
+            <span className="line-through mr-1.5">{scope}</span>
+            {__('module disabled')}
+        </Badge>
     );
 }
 

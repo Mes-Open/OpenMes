@@ -91,7 +91,7 @@ After this track, the trainee can:
 - API tokens for integrations
 - Shifts, HR basics, audit logs, updates overview
 
-**Materials:** [System Settings](../admin-guide.md#system-settings), [Modules](../admin-guide.md#modules), [API Tokens](../admin-guide.md#api-tokens), [Audit Logs](../admin-guide.md#audit-logs), [Updates](../admin-guide.md#updates)
+**Materials:** [System Settings](../admin-guide.md#system-settings), [Modules](../admin-guide.md#modules), [API Keys](../admin-guide.md#api-keys), [Audit Logs](../admin-guide.md#audit-logs), [Updates](../admin-guide.md#updates)
 
 ### 7. Day-two operations (20 min)
 

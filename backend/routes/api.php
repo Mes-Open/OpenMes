@@ -209,7 +209,7 @@ Route::prefix('v1/erp')->middleware(['module:erp', 'auth.apikey'])->group(functi
 });
 
 // Machine gateway bridge (OPC UA sidecar / external REST gateways). A token
-// scoped to `machine-gateway` (Settings → API Tokens) may call these and nothing
+// scoped to `machine-gateway` (Settings → API Keys) may call these and nothing
 // else: RejectMachineGatewayToken runs on the whole `api` group and exempts only
 // the `api.machine-gateway.*` names below. Full `*` tokens and sessions pass.
 Route::prefix('v1/machine-connections/{machineConnection}')
@@ -442,16 +442,16 @@ Route::prefix('v1')->middleware('auth:sanctum')->group(function () {
         Route::post('/integrations/{integration}/toggle-active', [IntegrationConfigController::class, 'toggleActive']);
         Route::delete('/integrations/{integration}', [IntegrationConfigController::class, 'destroy']);
 
-        // ERP integration API keys (machine-to-machine credentials for the
-        // /v1/erp/* endpoints). The plaintext secret is returned only from store.
-        // Gated on the ERP module: disabling it 404s key management too.
-        Route::middleware('module:erp')->group(function () {
-            Route::get('/api-keys', [ApiKeyController::class, 'index']);
-            Route::post('/api-keys', [ApiKeyController::class, 'store']);
-            Route::patch('/api-keys/{apiKey}', [ApiKeyController::class, 'update']);
-            Route::post('/api-keys/{apiKey}/toggle-active', [ApiKeyController::class, 'toggleActive']);
-            Route::delete('/api-keys/{apiKey}', [ApiKeyController::class, 'destroy']);
-        });
+        // API keys with granted scopes (machine-to-machine credentials for the
+        // /v1/erp/* endpoints and the modules' own). The plaintext secret is
+        // returned only from store. Not gated on the ERP module: a module's
+        // scopes need keys too, and with ERP off its scopes are not grantable.
+        Route::get('/api-keys', [ApiKeyController::class, 'index']);
+        Route::get('/api-keys/scopes', [ApiKeyController::class, 'scopes']);
+        Route::post('/api-keys', [ApiKeyController::class, 'store']);
+        Route::patch('/api-keys/{apiKey}', [ApiKeyController::class, 'update']);
+        Route::post('/api-keys/{apiKey}/toggle-active', [ApiKeyController::class, 'toggleActive']);
+        Route::delete('/api-keys/{apiKey}', [ApiKeyController::class, 'destroy']);
         Route::get('/custom-fields', [CustomFieldDefinitionController::class, 'index']);
         Route::get('/custom-fields/meta', [CustomFieldDefinitionController::class, 'formMeta']);
         Route::post('/custom-fields', [CustomFieldDefinitionController::class, 'store']);

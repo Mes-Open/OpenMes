@@ -56,7 +56,7 @@ export default function RuntimePanel({ runtime }) {
                             <p className="text-xs text-om-muted">
                                 {__('Replace <token> with a machine gateway token.')}{' '}
                                 <Link href={token_url} className="text-om-accent hover:underline font-medium">
-                                    {__('Create one in Settings → API Tokens')}
+                                    {__('Create one in Settings → API Keys')}
                                 </Link>
                             </p>
                         )}

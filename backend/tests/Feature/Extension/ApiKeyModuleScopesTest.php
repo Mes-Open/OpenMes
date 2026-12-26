@@ -1,0 +1,189 @@
+<?php
+
+namespace Tests\Feature\Extension;
+
+use App\Enums\ApiScope;
+use App\Extension\FilterRegistry;
+use App\Models\ApiKey;
+use App\Models\User;
+use App\Support\ApiScopeRegistry;
+use App\Support\ModuleRegistry;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Route;
+use Tests\TestCase;
+
+/**
+ * A module can register scopes of its own for API keys (#345), so a key for
+ * its endpoints is granted exactly what it needs. Core scopes stay core's: a
+ * module can neither change them nor add one under the `erp:` prefix.
+ */
+class ApiKeyModuleScopesTest extends TestCase
+{
+    use RefreshDatabase;
+
+    private const READ = 'piecework:payroll:read';
+
+    private const WRITE = 'piecework:entries:write';
+
+    private User $admin;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->seed(\Database\Seeders\RolesAndPermissionsSeeder::class);
+
+        $this->admin = User::factory()->create();
+        $this->admin->assignRole('Admin');
+    }
+
+    /** What an enabled module does in its provider's boot(). */
+    private function registerScopes(): void
+    {
+        app(FilterRegistry::class)->addFilter('api.scopes', fn (array $scopes) => $scopes + [
+            self::READ => ['label' => 'Piecework: read closed months', 'description' => 'Export closed payroll months.'],
+            self::WRITE => 'Piecework: register entries',
+        ]);
+    }
+
+    /** The module disabled: its provider never boots, so nothing is registered. */
+    private function disableModule(): void
+    {
+        $this->app->forgetInstance(FilterRegistry::class);
+    }
+
+    private function moduleRoute(): void
+    {
+        Route::middleware(['auth.apikey', 'scope:'.self::READ])->get('/api/test/piecework/months', fn () => ['ok' => true]);
+    }
+
+    public function test_without_a_module_the_scopes_are_the_core_ones(): void
+    {
+        $this->assertSame(ApiScope::values(), ApiScopeRegistry::values());
+        $this->assertSame(['core'], array_values(array_unique(array_column(ApiScopeRegistry::options(), 'source'))));
+    }
+
+    public function test_a_module_scope_is_offered_granted_and_enforced(): void
+    {
+        $this->registerScopes();
+        $this->moduleRoute();
+
+        $props = $this->actingAs($this->admin)->get('/settings/api-tokens')->assertOk()->viewData('page')['props'];
+        $this->assertSame([
+            'value' => self::READ,
+            'label' => 'Piecework: read closed months',
+            'description' => 'Export closed payroll months.',
+            'source' => 'module',
+            'module' => 'piecework',
+            'group' => 'Piecework',
+        ], collect($props['permissions'])->firstWhere('value', self::READ));
+
+        $granted = $this->postJson('/settings/api-keys', ['name' => 'Payroll', 'scopes' => [self::READ]])
+            ->assertCreated()
+            ->assertJsonPath('data.scopes', [self::READ])
+            ->assertJsonPath('data.inactive_scopes', [])
+            ->json('plaintext_key');
+        $other = $this->postJson('/settings/api-keys', ['name' => 'Scale', 'scopes' => [self::WRITE]])
+            ->assertCreated()->json('plaintext_key');
+
+        $this->getJson('/api/test/piecework/months', ['X-Api-Key' => $granted])->assertOk();
+        $this->getJson('/api/test/piecework/months', ['X-Api-Key' => $other])->assertForbidden();
+
+        $me = $this->getJson('/api/v1/erp/me', ['X-Api-Key' => $granted])->assertOk();
+        $this->assertSame([self::READ], $me->json('data.scopes'));
+        $this->assertContains(self::WRITE, $me->json('data.missing_scopes'));
+    }
+
+    public function test_a_module_cannot_touch_core_scopes_or_the_reserved_prefix(): void
+    {
+        app(FilterRegistry::class)->addFilter('api.scopes', fn () => [
+            'erp:orders:import' => 'Harmless',
+            'erp:payroll:read' => 'Looks like core',
+            self::READ => 'Piecework: read closed months',
+        ]);
+
+        $this->assertSame([...ApiScope::values(), self::READ], ApiScopeRegistry::values());
+        $this->assertSame(
+            ApiScope::OrdersImport->label(),
+            collect(ApiScopeRegistry::options())->firstWhere('value', 'erp:orders:import')['label'],
+        );
+        $this->assertFalse(ApiScopeRegistry::exists('erp:payroll:read'));
+    }
+
+    public function test_a_malformed_scope_is_dropped_and_logged_without_losing_the_others(): void
+    {
+        Log::spy();
+        $bad = ['payroll', 'piecework:read', 'Piecework:payroll:read', 'piecework:payroll:read:all', "piecework:pay,roll:read\n"];
+        app(FilterRegistry::class)->addFilter('api.scopes', fn (array $scopes) => $scopes
+            + array_fill_keys($bad, 'Bad')
+            + ['piecework:nameless:read' => ['description' => 'No label'], 'no key', self::READ => 'Good']);
+
+        $this->assertSame([...ApiScope::values(), self::READ], ApiScopeRegistry::values());
+        Log::shouldHaveReceived('warning')->atLeast()->times(count($bad));
+    }
+
+    public function test_scopes_of_a_disabled_module_grant_nothing_and_survive_an_edit(): void
+    {
+        $this->registerScopes();
+        $this->moduleRoute();
+        [$key, $plaintext] = ApiKey::issue([
+            'name' => 'Payroll', 'scopes' => ['erp:production:read', self::READ], 'tenant_id' => $this->admin->tenant_id,
+        ]);
+        $this->getJson('/api/test/piecework/months', ['X-Api-Key' => $plaintext])->assertOk();
+
+        $this->disableModule();
+
+        $this->getJson('/api/test/piecework/months', ['X-Api-Key' => $plaintext])->assertForbidden();
+        $this->getJson('/api/v1/erp/me', ['X-Api-Key' => $plaintext])->assertJsonPath('data.scopes', ['erp:production:read']);
+
+        $this->actingAs($this->admin, 'sanctum');
+        $this->getJson('/api/v1/api-keys')->assertOk()
+            ->assertJsonPath('data.0.scopes', ['erp:production:read', self::READ])
+            ->assertJsonPath('data.0.inactive_scopes', [self::READ]);
+
+        // Editing the key keeps what it already holds, and grants nothing new from the module.
+        $this->patchJson("/api/v1/api-keys/{$key->id}", ['name' => 'Payroll 2', 'scopes' => ['erp:production:read', self::READ]])
+            ->assertOk()->assertJsonPath('data.name', 'Payroll 2');
+        $this->patchJson("/api/v1/api-keys/{$key->id}", ['name' => 'Payroll 2', 'scopes' => [self::READ, self::WRITE]])
+            ->assertUnprocessable()->assertJsonValidationErrors('scopes.1');
+        $this->postJson('/api/v1/api-keys', ['name' => 'New', 'scopes' => [self::READ]])
+            ->assertUnprocessable()->assertJsonValidationErrors('scopes.0');
+
+        // Enabled again: the key works as before.
+        $this->registerScopes();
+        $this->getJson('/api/test/piecework/months', ['X-Api-Key' => $plaintext])->assertOk();
+    }
+
+    public function test_an_admin_can_list_the_scopes_over_the_api(): void
+    {
+        $this->registerScopes();
+
+        $this->getJson('/api/v1/api-keys/scopes')->assertUnauthorized();
+
+        $supervisor = User::factory()->create();
+        $supervisor->assignRole('Supervisor');
+        $this->actingAs($supervisor, 'sanctum')->getJson('/api/v1/api-keys/scopes')->assertForbidden();
+
+        $scopes = collect($this->actingAs($this->admin, 'sanctum')->getJson('/api/v1/api-keys/scopes')->assertOk()->json('data'));
+        $this->assertSame('core', $scopes->firstWhere('value', 'erp:orders:import')['source']);
+        $this->assertSame('module', $scopes->firstWhere('value', self::WRITE)['source']);
+        $this->assertSame('', $scopes->firstWhere('value', self::WRITE)['description']);
+
+    }
+
+    public function test_a_module_scope_works_without_the_erp_module(): void
+    {
+        $this->registerScopes();
+        $this->moduleRoute();
+        ModuleRegistry::save(['reports']);
+
+        $this->assertSame([self::READ, self::WRITE], ApiScopeRegistry::values());
+
+        $plaintext = $this->actingAs($this->admin)
+            ->postJson('/settings/api-keys', ['name' => 'Payroll', 'scopes' => [self::READ]])
+            ->assertCreated()->json('plaintext_key');
+
+        // Bearer is the one header the page tells an admin to use for every key.
+        $this->getJson('/api/test/piecework/months', ['Authorization' => 'Bearer '.$plaintext])->assertOk();
+    }
+}

@@ -20,12 +20,12 @@ class CreateApiTokenRequest extends FormRequest
     {
         return [
             'name' => ['required', 'string', 'max:100'],
-            'scope' => ['sometimes', 'string', Rule::enum(ApiTokenScope::class)],
+            'scope' => ['required', 'string', Rule::enum(ApiTokenScope::class)],
         ];
     }
 
     public function scope(): ApiTokenScope
     {
-        return ApiTokenScope::from($this->validated('scope', ApiTokenScope::Full->value));
+        return ApiTokenScope::from($this->validated('scope'));
     }
 }

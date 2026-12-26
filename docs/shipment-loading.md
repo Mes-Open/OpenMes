@@ -132,7 +132,7 @@ A scan on a confirmed or cancelled shipment → `422`. Another tenant's shipment
 `POST /api/v1/erp/shipments` (scope `erp:shipments:write`) and
 `GET /api/v1/erp/shipments/{shipment_no}` / `GET /api/v1/erp/shipments?since=` (scope
 `erp:shipments:read`) — see [API Documentation → Shipments (ERP)](API_DOCUMENTATION.md#shipments-erp).
-Both scopes are granted per key in *Settings → API Tokens → ERP API keys*.
+Both scopes are granted per key in *Settings → API Keys → Selected permissions*.
 
 ### Load result
 

@@ -103,13 +103,14 @@ class ApiKeyManagementTest extends TestCase
             ->assertStatus(403);
     }
 
-    public function test_key_management_404s_when_the_erp_module_is_disabled(): void
+    public function test_keys_are_managed_without_the_erp_module_but_its_scopes_are_not_grantable(): void
     {
         ModuleRegistry::save(['reports']); // enabled set without 'erp'
 
-        $this->actingAs($this->admin, 'sanctum')
-            ->getJson('/api/v1/api-keys')
-            ->assertStatus(404);
+        $this->actingAs($this->admin, 'sanctum')->getJson('/api/v1/api-keys')->assertOk();
+        $this->getJson('/api/v1/api-keys/scopes')->assertOk()->assertJsonPath('data', []);
+        $this->postJson('/api/v1/api-keys', ['name' => 'x', 'scopes' => ['erp:orders:import']])
+            ->assertUnprocessable()->assertJsonValidationErrors('scopes.0');
     }
 
     // ── Key lifecycle → owned webhooks (T2a) ─────────────────────────────

@@ -6,12 +6,14 @@ namespace Tests\Feature\Settings;
 
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Laravel\Sanctum\PersonalAccessToken;
 use Spatie\Permission\Models\Role;
 use Tests\TestCase;
 
 /**
- * Settings → API Tokens: a token can be created with full access or scoped to
- * the machine gateway, which is what the OPC UA sidecar should run with.
+ * Settings → API Keys: a key that acts as its creator is made with an explicit
+ * access — full, read-only, or scoped to the machine gateway, which is what the
+ * OPC UA sidecar should run with.
  */
 class ApiTokenScopeTest extends TestCase
 {
@@ -33,24 +35,28 @@ class ApiTokenScopeTest extends TestCase
     {
         $admin = $this->userWithRole('Admin');
 
-        $this->actingAs($admin)
-            ->post('/settings/api-tokens', ['name' => 'OPC UA gateway', 'scope' => 'machine-gateway'])
-            ->assertRedirect('/settings/api-tokens')
-            ->assertSessionHas('new_token')
-            ->assertSessionHas('new_token_scope', 'machine-gateway');
+        $created = $this->actingAs($admin)
+            ->postJson('/settings/api-tokens', ['name' => 'OPC UA gateway', 'scope' => 'machine-gateway'])
+            ->assertCreated()
+            ->assertJsonPath('data.name', 'OPC UA gateway')
+            ->assertJsonPath('data.scope', 'machine-gateway')
+            ->assertJsonPath('data.acts_as', $admin->name);
 
         $token = $admin->tokens()->sole();
         $this->assertSame(['machine-gateway'], $token->abilities);
+        $this->assertTrue($token->is(PersonalAccessToken::findToken($created->json('plaintext_key'))));
     }
 
-    public function test_token_without_scope_keeps_full_access(): void
+    public function test_full_access_has_to_be_asked_for(): void
     {
         $admin = $this->userWithRole('Admin');
 
         $this->actingAs($admin)
-            ->post('/settings/api-tokens', ['name' => 'ERP'])
-            ->assertRedirect('/settings/api-tokens');
+            ->postJson('/settings/api-tokens', ['name' => 'ERP'])
+            ->assertUnprocessable()->assertJsonValidationErrors('scope');
+        $this->assertSame(0, $admin->tokens()->count());
 
+        $this->postJson('/settings/api-tokens', ['name' => 'ERP', 'scope' => 'full'])->assertCreated();
         $this->assertSame(['*'], $admin->tokens()->sole()->abilities);
     }
 
@@ -59,8 +65,8 @@ class ApiTokenScopeTest extends TestCase
         $admin = $this->userWithRole('Admin');
 
         $this->actingAs($admin)
-            ->post('/settings/api-tokens', ['name' => 'X', 'scope' => 'root'])
-            ->assertSessionHasErrors('scope');
+            ->postJson('/settings/api-tokens', ['name' => 'X', 'scope' => 'root'])
+            ->assertUnprocessable()->assertJsonValidationErrors('scope');
 
         $this->assertSame(0, $admin->tokens()->count());
     }
@@ -70,8 +76,8 @@ class ApiTokenScopeTest extends TestCase
         $admin = $this->userWithRole('Admin');
 
         $this->actingAs($admin)
-            ->post('/settings/api-tokens', ['scope' => 'machine-gateway'])
-            ->assertSessionHasErrors('name');
+            ->postJson('/settings/api-tokens', ['scope' => 'machine-gateway'])
+            ->assertUnprocessable()->assertJsonValidationErrors('name');
     }
 
     public function test_non_admin_cannot_create_a_token(): void

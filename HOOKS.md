@@ -482,6 +482,7 @@ operator.module_tabs   list of {label, url, order, prefix}   module tabs, per re
 operator.can_logout    bool (default true)                   whether the operator chrome shows its logout button
 production.step_start_blockers  list of strings (default [])  reasons a step may not start; the first one refuses it
 nav.hidden             list of hrefs (default [])            built-in sidebar links to hide (admin and supervisor)
+api.scopes             scope => label map                    scopes an API key can be granted
 ```
 
 `nav.hidden` receives `['user' => $user]` and hides only the link - the page keeps
@@ -500,6 +501,33 @@ operator reads) to refuse the start; core throws it as a `DomainException`, whic
 the operator panel shows and the API returns as 422. Keep the listener read-only
 and cheap: it runs on every start, and on PostgreSQL a failing query inside it
 aborts the start's transaction.
+
+#### API key scopes
+
+A module with REST endpoints for machine clients (a terminal, a payroll system) can
+let an admin grant a key exactly those endpoints:
+
+```php
+app(FilterRegistry::class)->addFilter('api.scopes', fn (array $scopes) => $scopes + [
+    'piecework:payroll:read' => [
+        'label' => __('Piecework: read closed months'),
+        'description' => __('Export closed payroll months.'),   // optional
+    ],
+    'piecework:entries:write' => __('Piecework: register entries'),
+]);
+
+Route::middleware(['auth.apikey', 'scope:piecework:payroll:read'])
+    ->get('/api/v1/piecework/months', MonthController::class);
+```
+
+- **Name:** `<module>:<resource>:<action>`, each part `a-z`, `0-9` or `_`. A malformed
+  scope, or one without a label, is ignored and logged; the others still register.
+- **Core's scopes are fixed:** a module cannot change or remove them, or add one that
+  starts with `erp:`.
+- **On screen:** *Settings → API Keys* lists them under a heading made from the first part
+  of the name (`piecework` → *Piecework*). They do not need the ERP integration module.
+- **Module disabled:** its scopes can no longer be granted and stop working. Keys keep
+  them, listed under `inactive_scopes`, and they work again once the module is enabled.
 
 #### Validation rules of the QC template API
 
@@ -584,7 +612,8 @@ class SyncToErp implements ShouldQueue
 
 **Filters** (`App\Extension\FilterRegistry`): `operator.tabs`,
 `operator.module_tabs`, `operator.can_logout`, `import.entities`,
-`traceability.resolve`, `traceability.sections`, `validation.api.qc_templates`.
+`traceability.resolve`, `traceability.sections`, `validation.api.qc_templates`,
+`api.scopes`.
 
 ---
 

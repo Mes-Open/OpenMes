@@ -2,8 +2,8 @@
 
 namespace App\Http\Requests\Api\V1;
 
-use App\Enums\ApiScope;
 use App\Http\Requests\Concerns\AllowsModuleFields;
+use App\Support\ApiScopeRegistry;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
 
@@ -31,7 +31,9 @@ class ApiKeyRequest extends FormRequest
                 Rule::exists('integration_configs', 'id')->whereNull('deleted_at'),
             ],
             'scopes' => ['required', 'array', 'min:1'],
-            'scopes.*' => [Rule::in(ApiScope::values())],
+            // What the key already holds may stay: a scope of a disabled module
+            // must not block an unrelated edit (#345).
+            'scopes.*' => [Rule::in([...ApiScopeRegistry::values(), ...($this->route('apiKey')?->scopes ?? [])])],
             'ip_allowlist' => ['nullable', 'array'],
             'ip_allowlist.*' => ['ip'],
             'expires_at' => ['nullable', 'date', 'after:now'],

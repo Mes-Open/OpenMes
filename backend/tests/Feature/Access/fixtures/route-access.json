@@ -3250,6 +3250,13 @@
             "Operator": "deny",
             "no-role": "deny"
         },
+        "GET api/v1/api-keys/scopes": {
+            "guest": "deny",
+            "Admin": "allow",
+            "Supervisor": "deny",
+            "Operator": "deny",
+            "no-role": "deny"
+        },
         "GET api/v1/attachments": {
             "payload": true,
             "guest": "deny",

@@ -56,8 +56,11 @@ All API endpoints (except `/api/health` and `/api/auth/login`) require a Bearer 
 
 **Via the web UI** (recommended):
 1. Log in as Admin
-2. Go to **Settings → API Tokens**
-3. Pick the token's **Access** — *Full API access*, *Read-only* or *Machine gateway (OPC UA)* — then create it and copy it
+2. Go to **Settings → API Keys** and click **Create key**
+3. Pick the key's **Access** — *Full API access*, *Read-only* or *Machine gateway (OPC UA)* — then create it and copy it
+
+The fourth access, *Selected permissions*, makes a key for the ERP and module endpoints
+only — see [API Keys and Scopes](#api-keys-and-scopes).
 
 A **read-only** token is refused (`403`, `"This token is read-only."`) on every request
 other than `GET`, `HEAD` and `OPTIONS`, on core and module routes alike. Every token is also
@@ -1804,8 +1807,8 @@ off every endpoint below returns 404.
 
 ### API Keys and Scopes
 
-These endpoints do **not** use user tokens. They authenticate with a per-integration
-API key, created in **Settings → API Keys**, and are authorized per endpoint by scope.
+These endpoints do **not** use user tokens. They authenticate with an API key created in
+**Settings → API Keys** with *Selected permissions*, and are authorized per endpoint by scope.
 
 ```http
 POST /api/v1/erp/products/import
@@ -1828,14 +1831,20 @@ Content-Type: application/json
 | `erp:shipments:read` | Read shipment load results — loaded, missing, unexpected |
 | `erp:webhooks:manage` | Register and manage the key's own outgoing webhooks |
 
+Installed modules can add scopes for their own endpoints, named
+`<module>:<resource>:<action>`. `GET /api/v1/api-keys/scopes` (Admin) lists every scope a
+key can be granted, with `value`, `label`, `description`, `source` (`core` or `module`),
+`module` and `group` (the heading it is listed under). When a module is disabled, its scopes
+stop working; a key that holds them lists them under `inactive_scopes`. The same goes for the
+`erp:` scopes and the ERP integration module. Managing keys does not need that module.
+
 A key sees only its own tenant's data. Missing, inactive or expired key → `401`; key
 without the required scope → `403`.
 
-In **Settings → API Tokens**, the **ERP API keys** section (shown while the ERP
-integration module is on) lists keys, creates one with a name, scopes and optional
-expiry — the full `omk_…` key is shown **once**, right after creation — and revokes
-keys. Changing a key's scopes or IP allowlist is done through
-`PATCH /api/v1/api-keys/{id}` (admin session).
+**Settings → API Keys** lists keys, creates one with a name and permissions — the full
+`omk_…` key is shown **once**, right after creation — and deactivates or deletes them.
+Setting an expiry or an IP allowlist, or changing a key's scopes, is done through
+`POST /api/v1/api-keys` and `PATCH /api/v1/api-keys/{id}` (admin session).
 
 **Import response contract.** Every `*/import` endpoint processes rows
 independently and answers with a per-row report — one unresolvable reference never
