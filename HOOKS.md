@@ -526,8 +526,11 @@ Route::middleware(['auth.apikey', 'scope:piecework:payroll:read'])
   starts with `erp:`.
 - **On screen:** *Settings → API Keys* lists them under a heading made from the first part
   of the name (`piecework` → *Piecework*). They do not need the ERP integration module.
-- **Module disabled:** its scopes can no longer be granted and stop working. Keys keep
-  them, listed under `inactive_scopes`, and they work again once the module is enabled.
+- **Module disabled:** its scopes can no longer be granted and stop working at once, also in
+  a server worker that has not been reloaded yet. Keys keep them, listed under
+  `inactive_scopes`, and they work again once the module is enabled. Register the filter
+  directly in the provider's `boot()`, not in a later callback: that is how core knows
+  which module a scope belongs to.
 
 #### Validation rules of the QC template API
 

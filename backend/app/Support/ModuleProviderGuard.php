@@ -2,6 +2,7 @@
 
 namespace App\Support;
 
+use App\Extension\FilterRegistry;
 use Illuminate\Contracts\Foundation\Application;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\ServiceProvider;
@@ -57,7 +58,8 @@ class ModuleProviderGuard extends ServiceProvider
         }
 
         try {
-            $this->app->call([$this->inner, $phase]);
+            $this->app->make(FilterRegistry::class)
+                ->registeringFor($this->module, fn () => $this->app->call([$this->inner, $phase]));
         } catch (\Throwable $e) {
             Log::error("module.provider_{$phase}_failed", [
                 'module' => $this->module,

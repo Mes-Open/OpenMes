@@ -26,15 +26,21 @@ class KeyIntrospectionController extends Controller
         /** @var ApiKey $key */
         $key = $request->attributes->get('api_key');
 
-        $available = ApiScopeRegistry::values();
-        $scopes = array_values(array_intersect($available, $key->scopes ?? []));
+        $available = collect(ApiScopeRegistry::options());
+        $scopes = $available->pluck('value')->intersect($key->scopes ?? [])->values();
+        // Another module's scopes are only for modules this key already works
+        // with: which modules are installed is not every integration's business.
+        $modules = $available->whereIn('value', $scopes)->pluck('module')->filter();
+        $missing = $available
+            ->filter(fn (array $scope) => $scope['source'] === 'core' || $modules->contains($scope['module']))
+            ->pluck('value')->diff($scopes)->values();
         $tenant = $key->tenant_id !== null ? Tenant::find($key->tenant_id, ['id', 'name']) : null;
 
         return response()->json([
             'data' => [
                 'name' => $key->name,
                 'scopes' => $scopes,
-                'missing_scopes' => array_values(array_diff($available, $scopes)),
+                'missing_scopes' => $missing,
                 'tenant' => $tenant ? ['id' => $tenant->id, 'name' => $tenant->name] : null,
                 'expires_at' => $key->expires_at?->toIso8601String(),
                 'modules' => [

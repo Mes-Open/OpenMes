@@ -4,6 +4,7 @@ namespace App\Support;
 
 use App\Enums\ApiScope;
 use App\Extension\FilterRegistry;
+use App\Services\ModuleManager;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 
@@ -68,8 +69,16 @@ final class ApiScopeRegistry
     /** @return list<array{value: string, label: string, description: string, source: string, module: string, group: string}> */
     private static function moduleOptions(): array
     {
+        $registry = app(FilterRegistry::class);
+        if (! $registry->has('api.scopes')) {
+            return [];
+        }
+
         $core = array_column(ApiScope::options(), 'label', 'value');
-        $added = array_diff_key((array) app(FilterRegistry::class)->filter('api.scopes', $core), $core);
+        // Asked now, not at boot: a worker that has not been reloaded yet still
+        // holds the scopes of a module disabled a moment ago.
+        $enabled = app(ModuleManager::class)->enabledNames();
+        $added = array_diff_key((array) $registry->filter('api.scopes', $core, enabledModules: $enabled), $core);
 
         $options = [];
         foreach ($added as $scope => $meta) {

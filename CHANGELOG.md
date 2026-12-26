@@ -22,6 +22,13 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
   module is disabled its scopes stop working, and the key's row says so.
   `GET /api/v1/api-keys/scopes` lists every scope that can be granted (#345).
 
+### Fixed
+
+- **Switching a module on or off over the API now takes effect at once.**
+  `POST /api/v1/system/modules/{name}/enable` and `/disable` changed the setting, but the running
+  server kept the module's pages and endpoints as they were until a restart. They now reload it,
+  as the Modules page already did (#345).
+
 ## [0.31.0] - 2026-12-25
 
 ### Security

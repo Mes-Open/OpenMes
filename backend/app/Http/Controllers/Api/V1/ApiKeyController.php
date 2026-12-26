@@ -27,7 +27,8 @@ class ApiKeyController extends Controller
         return array_filter($data, fn ($key) => ! str_starts_with((string) $key, 'module_'), ARRAY_FILTER_USE_KEY);
     }
 
-    private function present(ApiKey $key): array
+    /** @param  list<string>|null  $available  ApiScopeRegistry::values(), when the caller already has it */
+    private function present(ApiKey $key, ?array $available = null): array
     {
         return [
             'id' => $key->id,
@@ -35,7 +36,7 @@ class ApiKeyController extends Controller
             'key_prefix' => $key->key_prefix,
             'scopes' => $key->scopes,
             // Held but granting nothing: their module is disabled (#345).
-            'inactive_scopes' => array_values(array_diff($key->scopes ?? [], ApiScopeRegistry::values())),
+            'inactive_scopes' => array_values(array_diff($key->scopes ?? [], $available ?? ApiScopeRegistry::values())),
             'ip_allowlist' => $key->ip_allowlist,
             'is_active' => $key->is_active,
             'integration_config_id' => $key->integration_config_id,
@@ -51,8 +52,9 @@ class ApiKeyController extends Controller
 
     public function index(): JsonResponse
     {
+        $available = ApiScopeRegistry::values();
         $keys = ApiKey::orderByDesc('created_at')->get()
-            ->map(fn (ApiKey $k) => $this->present($k));
+            ->map(fn (ApiKey $k) => $this->present($k, $available));
 
         return response()->json(['data' => $keys]);
     }

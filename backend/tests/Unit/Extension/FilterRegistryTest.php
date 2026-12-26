@@ -52,6 +52,29 @@ class FilterRegistryTest extends TestCase
         $this->assertSame('hello world', $registry->filter('greeting', 'hello', ['name' => 'world']));
     }
 
+    public function test_filters_of_modules_no_longer_enabled_can_be_skipped(): void
+    {
+        $registry = new FilterRegistry;
+        $registry->addFilter('list', fn ($v) => [...$v, 'core']);
+        $registry->registeringFor('Payroll', fn () => $registry->addFilter('list', fn ($v) => [...$v, 'payroll']));
+        $registry->registeringFor('Scales', fn () => $registry->addFilter('list', fn ($v) => [...$v, 'scales']));
+
+        $this->assertSame(['core', 'scales'], $registry->filter('list', [], enabledModules: ['Scales']));
+        $this->assertSame(['core', 'payroll', 'scales'], $registry->filter('list', []));
+    }
+
+    public function test_a_provider_that_fails_does_not_own_the_filters_added_after_it(): void
+    {
+        $registry = new FilterRegistry;
+        try {
+            $registry->registeringFor('Broken', fn () => throw new \RuntimeException('boot failed'));
+        } catch (\RuntimeException) {
+        }
+        $registry->addFilter('list', fn ($v) => [...$v, 'core']);
+
+        $this->assertSame(['core'], $registry->filter('list', [], enabledModules: []));
+    }
+
     public function test_a_filter_returning_null_is_ignored_rather_than_trusted(): void
     {
         // A filter that forgot to return would otherwise wipe the tab matrix and

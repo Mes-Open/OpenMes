@@ -4,7 +4,9 @@ namespace App\Services;
 
 use App\Support\CoreVersionConstraint;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Log;
 
 class ModuleManager
@@ -168,6 +170,57 @@ class ModuleManager
         $this->saveEnabled($enabled);
 
         $this->unpublishAssets($name);
+    }
+
+    /**
+     * Make an enabled, disabled, installed or removed module take effect on the
+     * running server. Every path that changes the module list calls this.
+     *
+     * Routes as well as config: a module registers its own routes with
+     * loadRoutesFrom, which Laravel skips entirely while a route cache is in
+     * place — so on a production install the module's pages would 404.
+     */
+    public function applyToRunningServer(): void
+    {
+        foreach (['config:clear', 'route:clear'] as $command) {
+            try {
+                Artisan::call($command);
+            } catch (\Exception) {
+                // Non-fatal
+            }
+        }
+
+        $this->reloadWorkers();
+    }
+
+    /**
+     * Under Octane the booted application lives in memory between requests, so
+     * clearing caches is not enough — the workers still hold the routes they
+     * loaded and the providers they registered at boot. Without this, disabling
+     * a module leaves every one of its pages serving normally until somebody
+     * restarts the server by hand, which for a paid module is not an
+     * inconvenience but a hole.
+     */
+    private function reloadWorkers(): void
+    {
+        if (! class_exists(\Laravel\Octane\Octane::class)) {
+            return;
+        }
+
+        // Hooked to Octane's own end-of-request event, not app()->terminating():
+        // Octane serves each request from a sandbox container that is flushed
+        // before Laravel would reach those callbacks, so a terminating callback
+        // registered here never runs and the reload silently never happens.
+        //
+        // Waiting for the event also keeps the reload off the critical path —
+        // reloading mid-request can take down the worker still holding the
+        // response the admin is waiting for. RoadRunner reloads gracefully, so
+        // in-flight requests finish.
+        Event::listen(\Laravel\Octane\Events\RequestTerminated::class, function () {
+            // Resolved from the container so a test can swap it; see that class
+            // for why the reload cannot be done in-process from an HTTP worker.
+            app(OctaneReloader::class)->reload();
+        });
     }
 
     /**

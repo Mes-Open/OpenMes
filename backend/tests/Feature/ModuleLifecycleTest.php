@@ -64,6 +64,20 @@ class ModuleLifecycleTest extends TestCase
         $reloader->shouldHaveReceived('reload');
     }
 
+    #[\PHPUnit\Framework\Attributes\TestWith(['enable'])]
+    #[\PHPUnit\Framework\Attributes\TestWith(['disable'])]
+    public function test_switching_a_module_over_the_api_reloads_the_workers_too(string $action): void
+    {
+        $reloader = $this->spyReloader();
+
+        $this->actingAs($this->admin(), 'sanctum')
+            ->postJson("/api/v1/system/modules/ExampleShowcase/{$action}")
+            ->assertOk();
+        $this->terminateRequest();
+
+        $reloader->shouldHaveReceived('reload');
+    }
+
     public function test_the_reload_does_not_go_through_artisan(): void
     {
         // The bug this pins down: the reload used to be

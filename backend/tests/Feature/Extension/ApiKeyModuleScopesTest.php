@@ -6,11 +6,14 @@ use App\Enums\ApiScope;
 use App\Extension\FilterRegistry;
 use App\Models\ApiKey;
 use App\Models\User;
+use App\Services\ModuleManager;
 use App\Support\ApiScopeRegistry;
+use App\Support\ModuleProviderGuard;
 use App\Support\ModuleRegistry;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Route;
+use Illuminate\Support\ServiceProvider;
 use Tests\TestCase;
 
 /**
@@ -92,6 +95,16 @@ class ApiKeyModuleScopesTest extends TestCase
         $me = $this->getJson('/api/v1/erp/me', ['X-Api-Key' => $granted])->assertOk();
         $this->assertSame([self::READ], $me->json('data.scopes'));
         $this->assertContains(self::WRITE, $me->json('data.missing_scopes'));
+    }
+
+    public function test_a_key_is_not_told_about_modules_it_has_nothing_to_do_with(): void
+    {
+        $this->registerScopes();
+        [, $plaintext] = ApiKey::issue(['name' => 'Odoo', 'scopes' => ['erp:orders:import'], 'tenant_id' => $this->admin->tenant_id]);
+
+        $missing = $this->getJson('/api/v1/erp/me', ['X-Api-Key' => $plaintext])->assertOk()->json('data.missing_scopes');
+
+        $this->assertSame(array_values(array_diff(ApiScope::values(), ['erp:orders:import'])), $missing);
     }
 
     public function test_a_module_cannot_touch_core_scopes_or_the_reserved_prefix(): void
@@ -185,5 +198,42 @@ class ApiKeyModuleScopesTest extends TestCase
 
         // Bearer is the one header the page tells an admin to use for every key.
         $this->getJson('/api/test/piecework/months', ['Authorization' => 'Bearer '.$plaintext])->assertOk();
+    }
+
+    /**
+     * An Octane worker keeps the filters of a module booted before it was
+     * disabled, so the registry instance is deliberately not reset here.
+     */
+    public function test_disabling_a_module_over_the_api_stops_its_scopes_in_a_worker_that_still_holds_them(): void
+    {
+        $this->bootModuleInThisWorker('ExampleShowcase');
+        $this->moduleRoute();
+        app(ModuleManager::class)->enable('ExampleShowcase');
+        $plaintext = $this->actingAs($this->admin, 'sanctum')
+            ->postJson('/api/v1/api-keys', ['name' => 'Payroll', 'scopes' => [self::READ]])
+            ->assertCreated()->json('plaintext_key');
+        $this->getJson('/api/test/piecework/months', ['X-Api-Key' => $plaintext])->assertOk();
+
+        $this->postJson('/api/v1/system/modules/ExampleShowcase/disable')->assertOk();
+
+        $this->getJson('/api/test/piecework/months', ['X-Api-Key' => $plaintext])->assertForbidden();
+        $this->assertNotContains(self::READ, $this->getJson('/api/v1/api-keys/scopes')->json('data.*.value'));
+        $this->getJson('/api/v1/api-keys')->assertJsonPath('data.0.inactive_scopes', [self::READ]);
+        $this->postJson('/api/v1/api-keys', ['name' => 'New', 'scopes' => [self::READ]])
+            ->assertUnprocessable()->assertJsonValidationErrors('scopes.0');
+    }
+
+    /** Boots a provider the way ModuleManager::loadEnabled() does for an enabled module. */
+    private function bootModuleInThisWorker(string $name): void
+    {
+        $provider = new class($this->app) extends ServiceProvider
+        {
+            public function boot(FilterRegistry $filters): void
+            {
+                $filters->addFilter('api.scopes', fn (array $scopes) => $scopes + ['piecework:payroll:read' => 'Piecework: read closed months']);
+            }
+        };
+
+        (new ModuleProviderGuard($this->app, $provider, $name))->boot();
     }
 }

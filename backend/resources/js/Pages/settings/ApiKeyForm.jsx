@@ -161,7 +161,8 @@ export default function ApiKeyForm({ scopes, permissions, hooks, initialAccess, 
                 <Button type="submit" variant="accent" loading={processing}>
                     {__('Create')}
                 </Button>
-                <Button type="button" variant="secondary" onClick={onCancel}>
+                {/* Not while saving: the answer carries the secret, shown once. */}
+                <Button type="button" variant="secondary" onClick={onCancel} disabled={processing}>
                     {__('Cancel')}
                 </Button>
             </div>

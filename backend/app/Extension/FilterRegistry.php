@@ -28,8 +28,11 @@ namespace App\Extension;
  */
 class FilterRegistry
 {
-    /** @var array<string, list<array{order: int, fn: callable}>> */
+    /** @var array<string, list<array{order: int, fn: callable, module: ?string}>> */
     private array $filters = [];
+
+    /** The module whose provider is running right now; owns the filters it adds. */
+    private ?string $registering = null;
 
     /**
      * Transform a named value whenever the application computes it.
@@ -44,7 +47,20 @@ class FilterRegistry
      */
     public function addFilter(string $name, callable $fn, int $order = 50): void
     {
-        $this->filters[$name][] = ['order' => $order, 'fn' => $fn];
+        $this->filters[$name][] = ['order' => $order, 'fn' => $fn, 'module' => $this->registering];
+    }
+
+    /** Run a module's provider, recording the filters it adds as that module's. */
+    public function registeringFor(string $module, callable $register): void
+    {
+        $previous = $this->registering;
+        $this->registering = $module;
+
+        try {
+            $register();
+        } finally {
+            $this->registering = $previous;
+        }
     }
 
     public function has(string $name): bool
@@ -56,9 +72,14 @@ class FilterRegistry
      * Run a value through its filters. With none registered the value is
      * returned untouched — that is the community path, and it must stay free.
      *
+     * `$enabledModules` skips the filters of any other module. An Octane worker
+     * keeps a module's filters until it is reloaded, so a value that grants
+     * access passes the current list instead of trusting what was booted.
+     *
      * @param  array<string, mixed>  $context
+     * @param  list<string>|null  $enabledModules
      */
-    public function filter(string $name, mixed $value, array $context = []): mixed
+    public function filter(string $name, mixed $value, array $context = [], ?array $enabledModules = null): mixed
     {
         if (! $this->has($name)) {
             return $value;
@@ -68,6 +89,10 @@ class FilterRegistry
         usort($filters, fn ($a, $b) => $a['order'] <=> $b['order']);
 
         foreach ($filters as $filter) {
+            if ($enabledModules !== null && $filter['module'] !== null && ! in_array($filter['module'], $enabledModules, true)) {
+                continue;
+            }
+
             $result = ($filter['fn'])($value, $context);
 
             if ($result !== null) {

@@ -8452,5 +8452,17 @@
     "This line has :count workstation.|This line has :count workstations.": "Dây chuyền này có :count trạm làm việc.|Dây chuyền này có :count trạm làm việc.",
     "This time slot would put more than :count work orders on this line at the same time.": "Khung giờ này sẽ xếp nhiều hơn :count lệnh sản xuất trên dây chuyền này cùng lúc.",
     "Schedule it anyway, or pick a different slot.": "Vẫn xếp lịch hoặc chọn khung giờ khác.",
-    "Only IN_PROGRESS work orders can be completed.": "Chỉ có thể hoàn thành các lệnh sản xuất đang thực hiện (IN_PROGRESS)."
+    "Only IN_PROGRESS work orders can be completed.": "Chỉ có thể hoàn thành các lệnh sản xuất đang thực hiện (IN_PROGRESS).",
+    "Give other systems access to OpenMES, each with its own permissions": "Cấp quyền truy cập OpenMES cho các hệ thống khác, mỗi hệ thống có quyền riêng",
+    "Give other systems access, each with its own permissions": "Cấp quyền truy cập cho các hệ thống khác, mỗi hệ thống có quyền riêng",
+    "No API keys yet.": "Chưa có khóa API nào.",
+    "A key that acts as a user is listed only for that user.": "Khóa hoạt động thay mặt một người dùng chỉ hiển thị cho người dùng đó.",
+    "Delete key ':name'? Whatever uses it stops working.": "Xóa khóa ':name'? Mọi thứ đang dùng khóa này sẽ ngừng hoạt động.",
+    "Send the key in the Authorization header of every request. A key with selected permissions opens only the endpoints those permissions cover.": "Gửi khóa trong tiêu đề Authorization của mọi yêu cầu. Khóa có quyền được chọn chỉ mở các điểm cuối thuộc những quyền đó.",
+    "acts as :name": "hoạt động với tư cách :name",
+    "The module behind this permission is disabled, so it grants nothing.": "Mô-đun của quyền này đã bị vô hiệu hóa nên quyền không có hiệu lực.",
+    "module disabled": "mô-đun đã bị vô hiệu hóa",
+    "Selected permissions": "Quyền được chọn",
+    "Only what you tick below. Not tied to a user account.": "Chỉ những gì bạn chọn bên dưới. Không gắn với tài khoản người dùng.",
+    "Select at least one permission.": "Chọn ít nhất một quyền."
 }

@@ -95,6 +95,7 @@ class SystemController extends Controller
             return response()->json(['message' => 'Forbidden'], 403);
         }
         $manager->enable($name);
+        $manager->applyToRunningServer();
 
         return response()->json(['message' => "Module {$name} enabled"]);
     }
@@ -105,6 +106,7 @@ class SystemController extends Controller
             return response()->json(['message' => 'Forbidden'], 403);
         }
         $manager->disable($name);
+        $manager->applyToRunningServer();
 
         return response()->json(['message' => "Module {$name} disabled"]);
     }

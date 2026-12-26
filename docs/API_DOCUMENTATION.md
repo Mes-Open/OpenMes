@@ -1885,7 +1885,9 @@ GET /api/v1/erp/me                           # any valid key, no scope needed
 
 Tells an integration what its key may do, so it can report a missing scope up front
 instead of failing on a `403` later. Rate limited like the other reads (`erp-read`).
-The key's id, prefix, hash and IP allowlist are never returned.
+The key's id, prefix, hash and IP allowlist are never returned. `missing_scopes` covers
+the ERP scopes; those of an installed module appear only when the key already holds
+another scope of that module.
 
 ```json
 {

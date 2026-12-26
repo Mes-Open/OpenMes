@@ -1,11 +1,12 @@
 // Geist White restyle: light-only v1 — om-* tokens, @openmes/ui controls.
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Head, Link, usePage } from '@inertiajs/react';
 import { Badge, Button, ConfirmDialog, InlineAlert, useToast } from '@openmes/ui';
 import AppLayout from '../../layouts/AppLayout';
 import { apiCall, apiGet } from '../../lib/http';
 import { __, formatDateTime, timeAgo } from '../../lib/i18n';
 import ApiKeyForm from './ApiKeyForm';
+import { fetchSettled } from './fetchSettled';
 
 /**
  * Settings → API Keys: every key, whatever it may do, in one list.
@@ -36,13 +37,17 @@ export default function ApiTokens() {
     const [copied, setCopied] = useState(false);
     const [deleting, setDeleting] = useState(null);
 
+    const changes = useRef(0); // keys created, switched or deleted on this page
+
     const loadKeys = useCallback(async () => {
         setLoadState('loading');
         try {
-            const res = await apiGet(ENDPOINT.key);
-            if (!res.ok) throw new Error();
-            const body = await res.json();
-            const keys = (Array.isArray(body?.data) ? body.data : []).map(asRow('key'));
+            const keys = await fetchSettled(async () => {
+                const res = await apiGet(ENDPOINT.key);
+                if (!res.ok) throw new Error();
+                const body = await res.json();
+                return (Array.isArray(body?.data) ? body.data : []).map(asRow('key'));
+            }, () => changes.current);
             setRows((cur) => [...cur.filter((r) => r.kind !== 'key'), ...keys]);
             setLoadState('ready');
         } catch {
@@ -61,7 +66,10 @@ export default function ApiTokens() {
     }
 
     function handleCreated({ kind, row, plaintext }) {
-        setRows((cur) => [asRow(kind)(row), ...cur]);
+        const added = asRow(kind)(row);
+        changes.current += 1;
+        // The list may have arrived first and already hold the new key.
+        setRows((cur) => [added, ...cur.filter((r) => r.uid !== added.uid)]);
         setRevealed({ name: row.name, secret: plaintext, scope: row.scope });
         setCopied(false);
         setCreating(false);
@@ -73,6 +81,7 @@ export default function ApiTokens() {
             const res = await apiCall(`${ENDPOINT.key}/${row.id}/toggle-active`, 'POST');
             if (!res.ok) throw new Error();
             const { data } = await res.json();
+            changes.current += 1;
             setRows((cur) => cur.map((r) => (r.uid === row.uid ? { ...r, is_active: data.is_active } : r)));
             toast({ severity: 'success', title: data.is_active ? __('Key activated.') : __('Key deactivated.') });
         } catch {
@@ -84,6 +93,7 @@ export default function ApiTokens() {
         try {
             const res = await apiCall(`${ENDPOINT[row.kind]}/${row.id}`, 'DELETE');
             if (!res.ok) throw new Error();
+            changes.current += 1;
             setRows((cur) => cur.filter((r) => r.uid !== row.uid));
             toast({ severity: 'success', title: __('Key deleted.') });
         } catch {
