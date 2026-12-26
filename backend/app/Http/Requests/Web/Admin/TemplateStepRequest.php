@@ -38,9 +38,9 @@ abstract class TemplateStepRequest extends FormRequest
             'instruction' => 'nullable|string',
             'requires_confirmation' => 'boolean',
             'quantity_entry' => ['nullable', Rule::in(TemplateStep::QUANTITY_ENTRIES)],
-            'estimated_duration_minutes' => 'nullable|integer|min:0',
-            'setup_time_minutes' => 'nullable|integer|min:0',
-            'run_time_per_unit_minutes' => 'nullable|numeric|min:0',
+            'estimated_duration_minutes' => ['nullable', 'numeric', 'decimal:0,3', 'min:0', 'max:100000'],
+            'setup_time_minutes' => ['nullable', 'numeric', 'decimal:0,3', 'min:0', 'max:100000'],
+            'run_time_per_unit_minutes' => ['nullable', 'numeric', 'decimal:0,3', 'min:0', 'max:100000'],
             // Equipment key:value parameters (temperature, humidity, …) — a flat map.
             'parameters' => ['nullable', 'array', self::keyValueMapRule()],
             'parameters.*' => 'nullable|string|max:1000',

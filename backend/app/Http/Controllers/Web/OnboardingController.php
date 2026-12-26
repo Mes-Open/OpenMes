@@ -62,6 +62,7 @@ class OnboardingController extends Controller
         $dataset = $request->validated()['dataset'];
 
         try {
+            \App\Support\DemoAccountCredentials::reset();
             foreach (DemoDatasetRegistry::seedersFor($dataset) as $seeder) {
                 Artisan::call('db:seed', ['--class' => $seeder, '--force' => true]);
             }
@@ -78,10 +79,12 @@ class OnboardingController extends Controller
 
         $this->markCompleted();
 
-        return redirect()->route('admin.dashboard')->with('success', __(
-            'Sample data loaded successfully: :company. Lines, work orders, operators and product types have been created.',
-            ['company' => DemoDatasetRegistry::labelFor($dataset)],
-        ));
+        return redirect()->route('admin.dashboard')
+            ->with('demoAccounts', \App\Support\DemoAccountCredentials::all())
+            ->with('success', __(
+                'Sample data loaded successfully: :company. Lines, work orders, operators and product types have been created.',
+                ['company' => DemoDatasetRegistry::labelFor($dataset)],
+            ));
     }
 
     /**

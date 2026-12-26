@@ -94,7 +94,7 @@ class ProcessSegmentTest extends TestCase
             'estimated_duration_minutes' => 120,
         ]);
 
-        $this->assertSame(45, $fallback->fresh('processSegment')->effectiveDuration());
-        $this->assertSame(120, $override->fresh('processSegment')->effectiveDuration());
+        $this->assertSame(45.0, $fallback->fresh('processSegment')->effectiveDuration());
+        $this->assertSame(120.0, $override->fresh('processSegment')->effectiveDuration());
     }
 }

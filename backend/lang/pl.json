@@ -8328,5 +8328,10 @@
     "Schedule it anyway, or pick a different slot.": "Zaplanuj mimo to lub wybierz inny slot.",
     "Only IN_PROGRESS work orders can be completed.": "Można zakończyć tylko zlecenia w toku (IN_PROGRESS).",
     "Reclassified into": "Przeklasyfikowano do",
-    "Reclassified from lot": "Przeklasyfikowano z partii"
+    "Reclassified from lot": "Przeklasyfikowano z partii",
+    "Example accounts created": "Utworzono konta przykładowe",
+    "Shown once — copy them now": "Pokazane tylko raz — skopiuj je teraz",
+    "I have saved these": "Zapisałem je",
+    "These passwords are shown only now": "Te hasła są pokazane tylko teraz",
+    "Each account must set a new password at first sign-in. Save or share these credentials before closing — they cannot be shown again.": "Każde konto musi ustawić nowe hasło przy pierwszym logowaniu. Zapisz lub przekaż te dane przed zamknięciem — nie da się ich pokazać ponownie."
 }

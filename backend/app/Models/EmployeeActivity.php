@@ -4,6 +4,7 @@ namespace App\Models;
 
 use App\Models\Concerns\HasTenant;
 use App\Models\Concerns\SoftDeletesWithAudit;
+use App\Traits\Auditable;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -14,7 +15,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
  */
 class EmployeeActivity extends Model
 {
-    use HasFactory, HasTenant;
+    use Auditable, HasFactory, HasTenant;
     use SoftDeletesWithAudit;
 
     public const TYPES = [
