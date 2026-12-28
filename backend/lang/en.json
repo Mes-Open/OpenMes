@@ -8333,5 +8333,19 @@
     "Shown once — copy them now": "Shown once — copy them now",
     "I have saved these": "I have saved these",
     "These passwords are shown only now": "These passwords are shown only now",
-    "Each account must set a new password at first sign-in. Save or share these credentials before closing — they cannot be shown again.": "Each account must set a new password at first sign-in. Save or share these credentials before closing — they cannot be shown again."
+    "Each account must set a new password at first sign-in. Save or share these credentials before closing — they cannot be shown again.": "Each account must set a new password at first sign-in. Save or share these credentials before closing — they cannot be shown again.",
+    "Unknown connection": "Unknown connection",
+    "Signals": "Signals",
+    "First → last signal": "First → last signal",
+    "Longest silence": "Longest silence",
+    "latest :shown of :total": "latest :shown of :total",
+    "Machine data": "Machine data",
+    "signals": "signals",
+    "No machine data was recorded for this batch. Readings are tied to a batch when a connected machine reports while one of its steps is running on that workstation.": "No machine data was recorded for this batch. Readings are tied to a batch when a connected machine reports while one of its steps is running on that workstation.",
+    "No machine data was recorded for this order. Readings are tied to an order when a connected machine reports while one of its steps is running on that workstation.": "No machine data was recorded for this order. Readings are tied to an order when a connected machine reports while one of its steps is running on that workstation.",
+    "There is more machine data than one trace reads; the summary covers the first :count signals.": "There is more machine data than one trace reads; the summary covers the first :count signals.",
+    "Devices": "Devices",
+    "Measured values": "Measured values",
+    "Alarms": "Alarms",
+    "State changes": "State changes"
 }

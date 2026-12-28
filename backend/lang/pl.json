@@ -8333,5 +8333,19 @@
     "Shown once — copy them now": "Pokazane tylko raz — skopiuj je teraz",
     "I have saved these": "Zapisałem je",
     "These passwords are shown only now": "Te hasła są pokazane tylko teraz",
-    "Each account must set a new password at first sign-in. Save or share these credentials before closing — they cannot be shown again.": "Każde konto musi ustawić nowe hasło przy pierwszym logowaniu. Zapisz lub przekaż te dane przed zamknięciem — nie da się ich pokazać ponownie."
+    "Each account must set a new password at first sign-in. Save or share these credentials before closing — they cannot be shown again.": "Każde konto musi ustawić nowe hasło przy pierwszym logowaniu. Zapisz lub przekaż te dane przed zamknięciem — nie da się ich pokazać ponownie.",
+    "Unknown connection": "Nieznane połączenie",
+    "Signals": "Sygnały",
+    "First → last signal": "Pierwszy → ostatni sygnał",
+    "Longest silence": "Najdłuższa cisza",
+    "latest :shown of :total": "ostatnie :shown z :total",
+    "Machine data": "Dane z maszyn",
+    "signals": "sygnałów",
+    "No machine data was recorded for this batch. Readings are tied to a batch when a connected machine reports while one of its steps is running on that workstation.": "Dla tej partii nie zapisano danych z maszyn. Odczyt trafia do partii, gdy podłączona maszyna wysyła dane w czasie, gdy na jej stanowisku trwa jeden z kroków tej partii.",
+    "No machine data was recorded for this order. Readings are tied to an order when a connected machine reports while one of its steps is running on that workstation.": "Dla tego zlecenia nie zapisano danych z maszyn. Odczyt trafia do zlecenia, gdy podłączona maszyna wysyła dane w czasie, gdy na jej stanowisku trwa jeden z kroków tego zlecenia.",
+    "There is more machine data than one trace reads; the summary covers the first :count signals.": "Danych z maszyn jest więcej, niż odczytuje jedno śledzenie; podsumowanie obejmuje pierwsze :count sygnałów.",
+    "Devices": "Urządzenia",
+    "Measured values": "Mierzone wartości",
+    "Alarms": "Alarmy",
+    "State changes": "Zmiany stanu"
 }

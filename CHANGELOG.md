@@ -7,6 +7,17 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+### Added
+
+- **Machine data in Traceability.** Tracing a work order or a batch now shows what the machines
+  recorded while it was made, using the production context stored on every machine event.
+  - **Devices:** every connection and workstation that reported, its link status now, first and
+    last signal, good and rejected counts, and the longest silence while a step was running, so
+    a gap in the record stands out.
+  - **Measured values:** min, max, average, sample count and last reading for each telemetry
+    value (temperature, pressure, recipe...).
+  - **Alarms and state changes:** newest first, each with the batch and step it happened in.
+
 ### Fixed
 
 - **Interactive 3D viewers for engineering documents now open.** Uploading the HTML viewer

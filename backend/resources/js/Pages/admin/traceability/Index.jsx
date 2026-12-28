@@ -124,8 +124,8 @@ export default function TraceabilityIndex() {
                     )}
 
                     {result?.type === 'pallet' && <PalletResult data={result.data} />}
-                    {(result?.type === 'work_order' || result?.type === 'customer_order') && <OrderResult data={result.data} />}
-                    {result?.type === 'batch' && <BatchResult data={result.data} />}
+                    {(result?.type === 'work_order' || result?.type === 'customer_order') && <OrderResult data={result.data} machineData={result.machine_data ?? null} />}
+                    {result?.type === 'batch' && <BatchResult data={result.data} machineData={result.machine_data ?? null} />}
                     {result?.type === 'material_lot' && <MaterialLotResult forward={result.forward} backward={result.backward} recall={result.recall} units={result.units ?? []} />}
                     {result?.type === 'serial' && <SerialResult unit={result.data} recall={result.recall} components={result.components} installed={result.installed} installedIn={result.installed_in} />}
                     {result?.type === 'component' && <ComponentResult data={result.data} />}
