@@ -54,27 +54,35 @@ return [
         'bin', 'glb', 'gltf', 'obj', 'stl', 'txt', 'xml',
     ],
 
-    // Short-lived signed viewer URLs (seconds).
-    'viewer_url_ttl' => (int) env('ENGINEERING_VIEWER_TTL', 300),
+    // How long one opened viewer keeps working. Viewers load parts of a large
+    // assembly on demand, so this covers an operator keeping it open for a step.
+    'viewer_url_ttl' => (int) env('ENGINEERING_VIEWER_TTL', 1800),
 
     /*
-     | Content-Security-Policy served with every viewer response. `{origin}` is
-     | substituted at request time with the app's scheme://host[:port] (from
-     | APP_URL). We name the explicit origin rather than 'self' on purpose: the
-     | package is framed in a sandbox WITHOUT allow-same-origin, so its document
-     | origin is opaque and 'self' would match nothing — an explicit host still
-     | authorises the package's own (signed) subresources. `connect-src 'none'`
-     | means package JS cannot call the app's API at all (there is no supported
-     | dynamic-fetch path), so even if the frame ever shared the app origin it
-     | could not act against `/api/*`. `default-src 'none'` blocks external
-     | loads/exfiltration; frame-ancestors is appended with the app origin so
-     | only the MES app may embed it.
+     | Content-Security-Policy served with every viewer response. `{package}` is
+     | replaced with the absolute URL of this one package's directory (scheme,
+     | host and the capability path, ending in a slash), so every fetch source
+     | below matches the package's own files and nothing else on the server.
      |
-     | `sandbox allow-scripts` (no allow-same-origin) forces the package into an
-     | OPAQUE origin at the CSP level too, so it holds even if the response is
-     | opened as a top-level document (a leaked signed URL), not just inside the
-     | sandboxed <iframe>. Scripts still load because the source directives name
-     | the explicit host, which matches regardless of the opaque document origin.
+     | `sandbox allow-scripts` without `allow-same-origin` puts the document at an
+     | opaque origin, also when a leaked URL is opened outside the iframe. That is
+     | the isolation boundary, and the reason the script sources can be generous:
+     | CAD exporters write single-file viewers with inline scripts, and WebGL
+     | viewers compile shaders and WebAssembly at runtime. Allowing that gives the
+     | package nothing it did not already have through its own .js files, because
+     | the package author writes those too.
+     |
+     | `connect-src` is the package prefix only, so viewer code can read its model
+     | files but cannot call `/api`, another document or an external host.
+     | `frame-ancestors` is appended at request time.
      */
-    'viewer_csp' => "sandbox allow-scripts; default-src 'none'; script-src {origin}; style-src {origin} 'unsafe-inline'; img-src {origin} data: blob:; font-src {origin} data:; connect-src 'none'; worker-src {origin} blob:; media-src {origin} blob:; object-src 'none'; base-uri 'none'; form-action 'none'",
+    'viewer_csp' => "sandbox allow-scripts; default-src 'none'; "
+        ."script-src {package} 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval' blob: data:; "
+        ."style-src {package} 'unsafe-inline' blob: data:; "
+        .'img-src {package} data: blob:; '
+        .'font-src {package} data: blob:; '
+        .'connect-src {package} data: blob:; '
+        .'worker-src {package} blob:; '
+        .'media-src {package} data: blob:; '
+        ."frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'",
 ];

@@ -498,6 +498,11 @@ class RouteAccessSnapshotTest extends TestCase
             ]],
             $uri === 'admin/schedule/employees/add' => ['query' => ['worker_id' => $this->recordFor(Worker::class)?->getKey()]],
             $uri === 'api/collections/{name}' => ['params' => ['name' => $this->coreShapes()[0]]],
+            // The viewer authorises by a capability token in the path, not by role;
+            // a well-formed token with a wrong MAC reaches that check.
+            $uri === 'engineering/viewer/{document}/{token}/{path}' => ['params' => [
+                'document' => '1', 'token' => '9999999999.'.str_repeat('0', 64), 'path' => 'index.html',
+            ]],
             str_ends_with($uri, 'batch-step-outputs/{batchStepOutputValue}/file') => ['params' => [
                 'batchStepOutputValue' => $this->variant(BatchStepOutputValue::class, ['file_path' => 'step-outputs/snapshot.png']),
             ]],

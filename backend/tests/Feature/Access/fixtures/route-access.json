@@ -4582,10 +4582,7 @@
             "Operator": "allow",
             "no-role": "allow"
         },
-        "GET engineering/viewer/{engineeringDocument}/{path}": {
-            "unresolved": [
-                "path"
-            ],
+        "GET engineering/viewer/{document}/{token}/{path}": {
             "guest": "deny",
             "Admin": "deny",
             "Supervisor": "deny",
