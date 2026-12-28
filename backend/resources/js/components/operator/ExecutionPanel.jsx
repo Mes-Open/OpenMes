@@ -4,6 +4,7 @@ import { Icon } from '@openmes/ui';
 import LabelPrintMenu from '../LabelPrintMenu';
 import { CompleteReworkModal, ConfirmTimesModal, LotPickModal, SkipStepModal, canSkipStep } from './StepModals';
 import { apiGet } from '../../lib/http';
+import { isSafeHref } from '../../lib/moduleCards';
 import { __, formatNumber } from '../../lib/i18n';
 import { batchLabel, dueInfo, fmtQty, monoLabelCls, statusMeta } from './operatorUi';
 
@@ -466,14 +467,19 @@ function StepTime({ step, inflight, onTime }) {
     );
 }
 
-/** Operator and machine time, each with its own on/off button while it may run. */
-function TimeRows({ t, running, busy, onTime }) {
+/**
+ * Operator and machine time, each with its own on/off button while it may run.
+ * A module that clocks operators on itself (the `operator.step_time` filter) may
+ * add a note, and a link shown in place of core's clock on / off button.
+ */
+export function TimeRows({ t, running, busy, onTime }) {
     const rows = [
         {
             kind: 'labor',
             label: __('Operator time'),
             minutes: t.labor_minutes,
-            detail: t.operators_on > 0 ? __(':count clocked on', { count: t.operators_on }) : null,
+            detail: [t.operators_on > 0 ? __(':count clocked on', { count: t.operators_on }) : null, t.labor_note].filter(Boolean).join(' · '),
+            link: isSafeHref(t.labor_link?.url) ? t.labor_link : null,
             on: t.clocked_on,
             startLabel: __('Clock on'),
             stopLabel: __('Clock off'),
@@ -501,7 +507,12 @@ function TimeRows({ t, running, busy, onTime }) {
                                 {__(':min min', { min: formatNumber(r.minutes ?? 0) })}{r.detail ? ` · ${r.detail}` : ''}
                             </div>
                         </div>
-                        {running && (
+                        {running && r.link && (
+                            <a href={r.link.url} className="text-[12.5px] font-semibold rounded-[8px] px-3.5 py-2 whitespace-nowrap bg-om-chip text-om-ink hover:brightness-95">
+                                {r.link.label}
+                            </a>
+                        )}
+                        {running && !r.link && (
                             <button
                                 type="button"
                                 disabled={isBusy}

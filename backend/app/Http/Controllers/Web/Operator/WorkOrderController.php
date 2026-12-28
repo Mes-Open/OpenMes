@@ -8,6 +8,7 @@ use App\Models\BatchStep;
 use App\Models\IssueType;
 use App\Models\LineStatus;
 use App\Models\ScrapReason;
+use App\Models\User;
 use App\Models\WorkOrder;
 use App\Models\Workstation;
 use App\Services\Production\OperatorWorkstationSelection;
@@ -464,8 +465,8 @@ class WorkOrderController extends Controller
         $steps = collect();
         if ($batch) {
             $time = app(\App\Services\Production\StepTimeService::class);
-            $userId = (int) $request->user()->id;
-            $steps = $batch->steps->sortBy('step_number')->values()->map(function (BatchStep $step) use ($batch, $workOrder, $instructions, $transfer, $time, $userId) {
+            $user = $request->user();
+            $steps = $batch->steps->sortBy('step_number')->values()->map(function (BatchStep $step) use ($batch, $workOrder, $instructions, $transfer, $time, $user) {
                 $step->setRelation('batch', $batch->withoutRelations()->setRelation('workOrder', $workOrder->withoutRelations())->setRelation('steps', $batch->steps));
                 $done = $step->checklistCompletions->pluck('checklist_item_id')->all();
                 $recorded = $step->outputValues->pluck('output_id')->all();
@@ -495,7 +496,7 @@ class WorkOrderController extends Controller
                     'photo' => $instructions['stepPhotos'][$step->step_number] ?? null,
                     'media' => $instructions['stepMedia'][$step->step_number] ?? [],
                     // Operator and machine time (#400): totals so far and what is running now.
-                    'time' => $this->stepTime($step, $time, $userId),
+                    'time' => $this->stepTime($step, $time, $user),
                 ];
                 $step->unsetRelation('batch');
 
@@ -555,17 +556,75 @@ class WorkOrderController extends Controller
             ->all();
     }
 
-    /** @return array{labor_minutes: int, machine_minutes: int, clocked_on: bool, operators_on: int, machine_running: bool} */
-    private function stepTime(BatchStep $step, \App\Services\Production\StepTimeService $time, int $userId): array
+    /** @return array{labor_minutes: int, machine_minutes: int, clocked_on: bool, operators_on: int, machine_running: bool, labor_note?: string, labor_link?: array{label: string, url: string}} */
+    private function stepTime(BatchStep $step, \App\Services\Production\StepTimeService $time, User $user): array
     {
         $open = $step->timeEntries->whereNull('ended_at')->whereNull('rework_operation_id');
         $labor = $open->where('kind', \App\Models\BatchStepTimeEntry::KIND_LABOR);
 
-        return $time->liveTotals($step) + [
-            'clocked_on' => $labor->contains(fn ($e) => (int) $e->user_id === $userId),
+        return $this->filterStepTime($time->liveTotals($step) + [
+            'clocked_on' => $labor->contains(fn ($e) => (int) $e->user_id === (int) $user->id),
             'operators_on' => $labor->count(),
             'machine_running' => $open->contains('kind', \App\Models\BatchStepTimeEntry::KIND_MACHINE),
-        ];
+        ], $step, $user);
+    }
+
+    /**
+     * Let a module add the operators it clocks on itself (`operator.step_time`):
+     * someone sharing their time between several orders has no open entry in core.
+     * Only the operator half can change, and only to values the panel can draw.
+     *
+     * @param  array<string, mixed>  $time
+     * @return array<string, mixed>
+     */
+    private function filterStepTime(array $time, BatchStep $step, User $user): array
+    {
+        // The panel is how the step gets done: a module that fails loses its
+        // addition, never the panel.
+        try {
+            $filtered = app(\App\Extension\FilterRegistry::class)->filter('operator.step_time', $time, ['step' => $step, 'user' => $user]);
+        } catch (\Throwable $e) {
+            report($e);
+
+            return $time;
+        }
+        if (! is_array($filtered)) {
+            return $time;
+        }
+
+        foreach (['labor_minutes', 'operators_on'] as $key) {
+            if (is_numeric($filtered[$key] ?? null)) {
+                $time[$key] = max(0, (int) $filtered[$key]);
+            }
+        }
+
+        $note = $filtered['labor_note'] ?? null;
+        if (is_string($note) && trim($note) !== '') {
+            $time['labor_note'] = $note;
+        }
+
+        // While core's own entry runs, its Clock off is the only thing that ends
+        // it, so nothing takes that button's place.
+        if ($time['clocked_on'] || ! isset($filtered['labor_link'])) {
+            return $time;
+        }
+
+        $label = $filtered['labor_link']['label'] ?? null;
+        $url = $filtered['labor_link']['url'] ?? null;
+        if (! is_string($label) || trim($label) === '' || ! \App\Extension\HookRegistry::isSafeHref($url)) {
+            \Log::warning('A module contributed a step time link without a label, or that is neither a path on this site nor an http(s) URL; it is not shown.', [
+                'filter' => 'operator.step_time',
+            ]);
+
+            return $time;
+        }
+
+        // Clocked on by the module counts only along with the way to clock off
+        // again: core's button would refuse to end time core does not have.
+        $time['labor_link'] = ['label' => $label, 'url' => $url];
+        $time['clocked_on'] = ($filtered['clocked_on'] ?? null) === true;
+
+        return $time;
     }
 
     /**
