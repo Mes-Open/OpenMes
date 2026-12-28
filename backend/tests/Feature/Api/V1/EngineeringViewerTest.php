@@ -5,10 +5,10 @@ namespace Tests\Feature\Api\V1;
 use App\Models\EngineeringDocument;
 use App\Models\Material;
 use App\Models\User;
+use App\Services\Engineering\EngineeringViewerUrl;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Storage;
-use Illuminate\Support\Facades\URL;
 use Tests\TestCase;
 use ZipArchive;
 
@@ -143,7 +143,7 @@ class EngineeringViewerTest extends TestCase
             ->assertOk()
             ->json('data.url');
 
-        // The signed URL serves the entry point (no auth session needed).
+        // The capability URL serves the entry point (no auth session needed).
         $res = $this->get($url)
             ->assertOk()
             ->assertHeader('X-Content-Type-Options', 'nosniff');
@@ -158,48 +158,123 @@ class EngineeringViewerTest extends TestCase
         $this->assertStringContainsString('MODEL', $res->getContent());
     }
 
-    public function test_entry_html_asset_urls_are_rewritten_to_signed_ones(): void
+    /** Prefix (".../engineering/viewer/{id}/{token}/") of the URL the API issues. */
+    private function viewerPrefix(int $id): string
     {
-        $id = $this->upload($this->zip([
-            'index.html' => '<html><head><link rel="stylesheet" href="assets/app.css"></head>'
-                .'<body><script src="app.js"></script>'
-                .'<a href="https://example.com/x">ext</a></body></html>',
-            'app.js' => 'console.log("hi")',
-            'assets/app.css' => 'body{color:red}',
-        ]));
-
-        $entryUrl = $this->actingAs($this->admin)
+        $url = $this->actingAs($this->admin)
             ->getJson("/api/v1/engineering-documents/{$id}/viewer-url")->assertOk()->json('data.url');
 
-        $html = $this->get($entryUrl)->assertOk()->getContent();
-
-        // External URL untouched; relative refs now carry their own signature.
-        $this->assertStringContainsString('href="https://example.com/x"', $html);
-        $this->assertStringNotContainsString('src="app.js"', $html);
-        $this->assertMatchesRegularExpression('/src="[^"]*signature=/', $html);
-
-        // A rewritten root-level asset resolves and serves the right file + type.
-        preg_match('/src="([^"]+app\.js[^"]*)"/', $html, $m);
-        $this->assertNotEmpty($m[1] ?? null);
-        $js = $this->get(html_entity_decode($m[1]))->assertOk()->assertSee('console.log');
-        $this->assertStringStartsWith('text/javascript', $js->headers->get('Content-Type'));
-
-        // A subdirectory asset round-trips through the wildcard route too.
-        preg_match('/href="([^"]+app\.css[^"]*)"/', $html, $c);
-        $this->assertNotEmpty($c[1] ?? null);
-        $css = $this->get(html_entity_decode($c[1]))->assertOk();
-        $this->assertStringStartsWith('text/css', $css->headers->get('Content-Type'));
+        return substr($url, 0, strrpos($url, '/') + 1);
     }
 
-    public function test_viewer_requires_a_valid_signature(): void
+    public function test_relative_assets_load_from_the_same_prefix_without_rewriting(): void
+    {
+        // A viewer pulls its model through fetch(), imports modules and loads
+        // fonts from CSS. Those relative URLs keep the page's directory, so they
+        // must work with nothing rewritten in the HTML.
+        $html = '<html><head><link rel="stylesheet" href="assets/app.css"></head>'
+            .'<body><script src="viewer.js"></script></body></html>';
+        $id = $this->upload($this->zip([
+            'index.html' => $html,
+            'viewer.js' => 'fetch("model/assembly.json")',
+            'assets/app.css' => 'body{color:red}',
+            'model/assembly.json' => '{"name":"ASSEMBLY-1000"}',
+        ]));
+        $prefix = $this->viewerPrefix($id);
+
+        $this->assertSame($html, $this->get($prefix.'index.html')->assertOk()->getContent());
+
+        $js = $this->get($prefix.'viewer.js')->assertOk();
+        $this->assertStringStartsWith('text/javascript', $js->headers->get('Content-Type'));
+
+        $css = $this->get($prefix.'assets/app.css')->assertOk();
+        $this->assertStringStartsWith('text/css', $css->headers->get('Content-Type'));
+
+        // The sandboxed package runs at an opaque origin, so its own fetches are
+        // cross-origin and need CORS, without credentials.
+        $model = $this->get($prefix.'model/assembly.json')->assertOk()
+            ->assertHeader('Access-Control-Allow-Origin', '*')
+            ->assertSee('ASSEMBLY-1000', false);
+        $this->assertNull($model->headers->get('Access-Control-Allow-Credentials'));
+    }
+
+    public function test_csp_scopes_every_source_to_the_package_and_allows_inline_viewers(): void
+    {
+        $id = $this->upload($this->zip(['index.html' => '<script>render()</script>']));
+        $prefix = $this->viewerPrefix($id);
+
+        $csp = $this->get($prefix.'index.html')->assertOk()->headers->get('Content-Security-Policy');
+        $directives = collect(explode(';', $csp))
+            ->map(fn ($d) => trim($d))->filter()
+            ->mapWithKeys(fn ($d) => [strtok($d, ' ') => $d]);
+
+        // Single-file CAD exports carry their viewer inline, WebGL viewers compile
+        // WebAssembly at runtime.
+        $this->assertStringContainsString("'unsafe-inline'", $directives['script-src']);
+        $this->assertStringContainsString("'wasm-unsafe-eval'", $directives['script-src']);
+
+        // Every fetch directive names this package's prefix and no broader source:
+        // not the bare app origin, not 'self', not a wildcard.
+        $origin = rtrim(url('/'), '/');
+        foreach (['script-src', 'style-src', 'img-src', 'font-src', 'connect-src', 'worker-src', 'media-src'] as $name) {
+            $sources = array_slice(explode(' ', $directives[$name]), 1);
+            $this->assertContains($prefix, $sources, $name);
+            $this->assertNotContains($origin, $sources, $name);
+            $this->assertNotContains($origin.'/', $sources, $name);
+            $this->assertNotContains("'self'", $sources, $name);
+            $this->assertNotContains('*', $sources, $name);
+            foreach ($sources as $source) {
+                $this->assertFalse(
+                    str_starts_with($source, 'http') && $source !== $prefix,
+                    "{$name} allows {$source}",
+                );
+            }
+        }
+
+        $this->assertSame("default-src 'none'", $directives['default-src']);
+        $this->assertSame("frame-src 'none'", $directives['frame-src']);
+        $this->assertSame("form-action 'none'", $directives['form-action']);
+        $this->assertSame('frame-ancestors '.$origin, $directives['frame-ancestors']);
+        $this->assertSame('sandbox allow-scripts', $directives['sandbox']);
+    }
+
+    public function test_viewer_requires_a_valid_token(): void
     {
         $doc = EngineeringDocument::factory()->create([
             'entity_type' => 'material', 'entity_id' => $this->material->id,
             'package_type' => 'interactive_html', 'entry_point' => 'index.html',
         ]);
+        $other = EngineeringDocument::factory()->create([
+            'entity_type' => 'material', 'entity_id' => $this->material->id,
+            'package_type' => 'interactive_html', 'entry_point' => 'index.html',
+        ]);
+        $urls = app(EngineeringViewerUrl::class);
+        $valid = $urls->make($doc);
+        $token = explode('/', $valid)[6];
+        [$expires, $mac] = explode('.', $token);
 
-        // Unsigned request is rejected by the `signed` middleware.
-        $this->get("/engineering/viewer/{$doc->id}/index.html")->assertForbidden();
+        // No token at all, or the old query-string signature: no route matches.
+        $this->get("/engineering/viewer/{$doc->id}/index.html")->assertNotFound();
+
+        // Tampered MAC, or an expiry pushed forward without re-signing.
+        $this->get("/engineering/viewer/{$doc->id}/{$expires}.".str_repeat('0', 64).'/index.html')->assertForbidden();
+        $this->get("/engineering/viewer/{$doc->id}/".($expires + 3600).".{$mac}/index.html")->assertForbidden();
+
+        // A token for one document does not open another.
+        $this->get("/engineering/viewer/{$other->id}/{$token}/index.html")->assertForbidden();
+
+        // A document id that does not exist answers like a bad token.
+        $this->get('/engineering/viewer/999999/'.$token.'/index.html')->assertForbidden();
+
+        // Replacing the document's file invalidates links issued for the old one.
+        $doc->forceFill(['checksum' => hash('sha256', 'replaced')])->save();
+        $this->get($valid)->assertForbidden();
+        $valid = $urls->make($doc->fresh());
+        $this->get($valid)->assertNotFound(); // token accepted; the factory row has no extracted files
+
+        // An expired token is refused.
+        $this->travel((int) config('engineering.viewer_url_ttl') + 1)->seconds();
+        $this->get($valid)->assertForbidden();
     }
 
     public function test_non_interactive_document_has_no_viewer(): void
@@ -218,11 +293,8 @@ class EngineeringViewerTest extends TestCase
         $id = $this->upload($this->zip(['index.html' => 'ok']));
         $doc = EngineeringDocument::find($id);
 
-        // A signed URL pointing at a traversal path must 404, not escape the dir.
-        $url = URL::temporarySignedRoute('engineering.viewer', now()->addMinutes(5), [
-            'engineeringDocument' => $doc->id, 'path' => '../../../.env',
-        ]);
-
-        $this->get($url)->assertNotFound();
+        // A valid token pointing at a traversal path must 404, not escape the dir.
+        $this->get(app(EngineeringViewerUrl::class)->make($doc, '../../../.env'))->assertNotFound();
+        $this->get(app(EngineeringViewerUrl::class)->make($doc, 'a/../../../../.env'))->assertNotFound();
     }
 }

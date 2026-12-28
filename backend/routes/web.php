@@ -1150,14 +1150,15 @@ Route::middleware('auth')->group(function () {
     });
 });
 
-// Engineering interactive-HTML viewer (#179 Phase 3). Reached ONLY via a
-// short-lived signed URL and loaded inside a sandboxed <iframe>. Session/cookie
-// middleware is stripped so the app's auth cookie is never handed to the
-// package; the signature is the sole authorization. The response carries a
-// strict CSP + nosniff (see EngineeringViewerController).
-Route::get('/engineering/viewer/{engineeringDocument}/{path}', [\App\Http\Controllers\EngineeringViewerController::class, 'serve'])
+// Engineering interactive-HTML viewer (#179). Reached ONLY through a
+// short-lived capability URL (the `{token}` path segment, checked in the
+// controller — see EngineeringViewerUrl) and loaded inside a sandboxed <iframe>.
+// Session/cookie middleware is stripped so the app's auth cookie is never handed
+// to the package. The response carries the package-scoped CSP + nosniff.
+Route::get('/engineering/viewer/{document}/{token}/{path}', [\App\Http\Controllers\EngineeringViewerController::class, 'serve'])
+    ->where('document', '[0-9]{1,12}')
+    ->where('token', '[0-9]+\.[a-f0-9]{64}')
     ->where('path', '.*')
-    ->middleware('signed')
     ->withoutMiddleware([
         \Illuminate\Session\Middleware\StartSession::class,
         \Illuminate\Session\Middleware\AuthenticateSession::class,

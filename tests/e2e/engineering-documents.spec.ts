@@ -29,7 +29,7 @@ $app->make(Illuminate\\Contracts\\Console\\Kernel::class)->bootstrap();`;
 // Idempotent teardown — force-delete the E2E artifacts (all soft-delete models).
 const CLEAR = `
 App\\Models\\WorkOrder::withTrashed()->where('order_no','E2E-WO-1')->forceDelete();
-App\\Models\\EngineeringDocument::withTrashed()->where('original_filename','${DOC}')->forceDelete();
+App\\Models\\EngineeringDocument::withTrashed()->whereIn('original_filename',['${DOC}','e2e-bracket.step','e2e-inline-viewer.html','e2e-probe-viewer.html'])->forceDelete();
 $pt = App\\Models\\ProductType::withTrashed()->where('code','E2E-PT')->first();
 if ($pt) {
     App\\Models\\ProductRevision::withTrashed()->where('product_type_id',$pt->id)->forceDelete();
@@ -148,4 +148,50 @@ test('operator: sees and can download the documents frozen onto the work order',
 
   const download = page.getByRole('link', { name: 'Download' }).first();
   await expect(download).toHaveAttribute('href', /\/api\/v1\/engineering-documents\/\d+\/download$/);
+});
+
+// The interactive viewer must actually run what CAD tools export: a single HTML
+// file with its viewer inline, or a package whose script fetches its own model.
+// And whatever the package's script tries beyond its own files must fail.
+test('admin: interactive packages render in the sandboxed viewer, and stay contained', async ({ page }) => {
+  await login(page, ADMIN, PASS);
+  await page.goto(`/admin/subassemblies/${ids.sub}`);
+  await expect(page.getByRole('heading', { name: 'Engineering documents' })).toBeVisible();
+
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'e2e-viewer-'));
+  const single = path.join(dir, 'e2e-inline-viewer.html');
+  fs.writeFileSync(single, `<!doctype html><body><p id="out">not run</p><script>
+    document.getElementById('out').textContent = 'INLINE VIEWER OK';
+  </script></body>`);
+
+  // A package whose script reaches for the app API, an external host and the
+  // parent page. Each attempt reports what happened.
+  const probe = path.join(dir, 'e2e-probe-viewer.html');
+  fs.writeFileSync(probe, `<!doctype html><body><pre id="r"></pre><script>
+    const out = [];
+    const log = (k, v) => { out.push(k + '=' + v); document.getElementById('r').textContent = out.sort().join(' '); };
+    fetch('/api/v1/user', { credentials: 'include' }).then(() => log('api', 'LEAK'), () => log('api', 'blocked'));
+    fetch('https://example.com/').then(() => log('external', 'LEAK'), () => log('external', 'blocked'));
+    try { log('cookie', document.cookie === undefined ? 'blocked' : 'LEAK'); } catch (e) { log('cookie', 'blocked'); }
+    try { log('parent', parent.document ? 'LEAK' : 'blocked'); } catch (e) { log('parent', 'blocked'); }
+  </script></body>`);
+
+  for (const [file, rev] of [[single, 'V1'], [probe, 'V2']]) {
+    await page.setInputFiles('input[type="file"]', file);
+    await page.fill('input[placeholder="e.g. A"]', rev);
+    await page.getByRole('button', { name: 'Upload' }).click();
+    await expect(page.getByText(path.basename(file))).toBeVisible({ timeout: 15_000 });
+  }
+
+  const open = async (name: string) => {
+    await page.getByRole('row', { name: new RegExp(name) }).getByRole('button', { name: 'View' }).click();
+    return page.frameLocator('iframe[sandbox="allow-scripts"]');
+  };
+
+  const inline = await open('e2e-inline-viewer.html');
+  await expect(inline.locator('#out')).toHaveText('INLINE VIEWER OK');
+  await page.keyboard.press('Escape');
+
+  const contained = await open('e2e-probe-viewer.html');
+  await expect(contained.locator('#r')).toHaveText('api=blocked cookie=blocked external=blocked parent=blocked');
 });

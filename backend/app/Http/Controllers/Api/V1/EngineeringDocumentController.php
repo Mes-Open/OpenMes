@@ -8,10 +8,10 @@ use App\Http\Controllers\Controller;
 use App\Http\Requests\StoreEngineeringDocumentRequest;
 use App\Models\EngineeringDocument;
 use App\Services\Engineering\EngineeringDocumentService;
+use App\Services\Engineering\EngineeringViewerUrl;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Storage;
-use Illuminate\Support\Facades\URL;
 use Symfony\Component\HttpFoundation\HeaderUtils;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 
@@ -21,7 +21,7 @@ use Symfony\Component\HttpFoundation\StreamedResponse;
  * `manage engineering documents`. Files are streamed from the private disk with
  * X-Content-Type-Options: nosniff; only PDF/image are inline, everything else is
  * a forced download. Interactive-HTML packages are viewed through the sandboxed,
- * signed `engineering.viewer` route (see `viewerUrl()`).
+ * capability-URL `engineering.viewer` route (see `viewerUrl()`).
  */
 class EngineeringDocumentController extends Controller
 {
@@ -153,11 +153,7 @@ class EngineeringDocumentController extends Controller
             'This document has no interactive viewer.'
         );
 
-        $url = URL::temporarySignedRoute(
-            'engineering.viewer',
-            now()->addSeconds((int) config('engineering.viewer_url_ttl', 300)),
-            ['engineeringDocument' => $engineeringDocument->id, 'path' => $engineeringDocument->entry_point],
-        );
+        $url = app(EngineeringViewerUrl::class)->make($engineeringDocument);
 
         return response()->json(['data' => ['url' => $url, 'entry_point' => $engineeringDocument->entry_point]]);
     }

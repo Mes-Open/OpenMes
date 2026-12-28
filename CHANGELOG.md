@@ -33,6 +33,19 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
 - **API keys show when they expire**, and an expired key no longer looks like a working one (#345).
 - **Creating an API key over the API is checked more strictly.** An integration of another tenant
   can no longer be linked, and `scopes` and `ip_allowlist` must be plain lists (#345).
+- **Interactive 3D viewers for engineering documents now open.** Uploading the HTML viewer
+  exported from a CAD tool used to show an empty frame.
+  - A single-file export, which carries its viewer and model inside the HTML, runs again.
+    This is the usual output of CAD "save as HTML" exports.
+  - In a .zip package, the viewer can load its own model data, modules, fonts and images by
+    relative path, so packages work as exported, without editing their HTML.
+  - Viewers that compile WebAssembly at runtime work too.
+  - Each viewer can still reach only its own files. It cannot call the OpenMES API, open
+    another document, contact an outside server, read the user's session or change the
+    page around it.
+  - A viewer link now stays valid for 30 minutes instead of 5, so large assemblies that load
+    parts on demand keep working while an operator has the viewer open. Set
+    `ENGINEERING_VIEWER_TTL` (seconds) to change it.
 
 ## [0.31.0] - 2026-12-25
 
