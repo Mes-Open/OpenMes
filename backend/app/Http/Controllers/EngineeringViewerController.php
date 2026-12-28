@@ -4,23 +4,31 @@ namespace App\Http\Controllers;
 
 use App\Enums\EngineeringPackageType;
 use App\Models\EngineeringDocument;
+use App\Services\Engineering\EngineeringViewerUrl;
 use Illuminate\Http\Response;
 use Illuminate\Support\Facades\Storage;
-use Illuminate\Support\Facades\URL;
 
 /**
- * Serves the files of an extracted interactive-HTML package (#179 Phase 3) as
- * ACTIVE content, isolated from the app. Reached only through a short-lived
- * SIGNED URL (no session — so the app's auth cookie is never handed to the
- * package), with a strict Content-Security-Policy, `nosniff`, and
- * `frame-ancestors` pinned to the app origin so only the MES app may embed it.
- * Meant to be loaded inside a sandboxed <iframe>.
+ * Serves the files of an extracted interactive-HTML package (#179) as ACTIVE
+ * content, isolated from the app.
  *
- * The browser fetches a page's relative assets (css/js/images) WITHOUT the
- * entry's signature, so for HTML we rewrite each static `src`/`href` to its own
- * short-lived signed viewer URL — every request stays individually signed.
- * (Assets pulled in dynamically by JS are not rewritten; package those inline
- * or reference them from markup.)
+ * Authorisation is a short-lived capability in the URL path (see
+ * EngineeringViewerUrl), tied to the document and its file checksum, not a session: the route runs without session or
+ * cookie middleware, so the app's auth cookie is never handed to the package.
+ *
+ * Isolation does not depend on what the package's own JavaScript does. The
+ * package is the author's viewer, so its scripts, inline or not, are trusted
+ * to render; what keeps them harmless is:
+ *
+ *  - `sandbox allow-scripts` without `allow-same-origin`, in the CSP itself, so
+ *    the document always runs at an opaque origin, even when a leaked URL is
+ *    opened as a top-level page. It cannot read the app's cookies or storage,
+ *    touch the parent page, navigate the top window, open popups or submit forms.
+ *  - every fetch source in the CSP pinned to this one package's URL prefix. The
+ *    package can load its own files and nothing else: not `/api`, not another
+ *    engineering document, not an external host.
+ *  - `frame-ancestors` pinned to the origin that served it, which is the OpenMES
+ *    page that asked for the URL, so no other site can embed it.
  */
 class EngineeringViewerController extends Controller
 {
@@ -36,8 +44,16 @@ class EngineeringViewerController extends Controller
         'glb' => 'model/gltf-binary', 'gltf' => 'model/gltf+json',
     ];
 
-    public function serve(EngineeringDocument $engineeringDocument, string $path): Response
+    public function __construct(private EngineeringViewerUrl $urls) {}
+
+    public function serve(int $document, string $token, string $path): Response
     {
+        // The token is checked before the document is looked up, and every
+        // failure answers the same 403, so the route does not reveal which
+        // document ids exist.
+        abort_unless($this->urls->isWellFormed($token), 403);
+        $engineeringDocument = EngineeringDocument::find($document);
+        abort_unless($engineeringDocument && $this->urls->isValid($engineeringDocument, $token), 403);
         abort_unless($engineeringDocument->package_type === EngineeringPackageType::InteractiveHtml, 404);
 
         $clean = $this->safePath($path);
@@ -49,29 +65,29 @@ class EngineeringViewerController extends Controller
         $ext = strtolower(pathinfo($clean, PATHINFO_EXTENSION));
         $contentType = self::TYPES[$ext] ?? 'application/octet-stream';
 
-        $body = $disk->get($full);
-        if (in_array($ext, ['html', 'htm'], true)) {
-            $body = $this->signAssetUrls($body, $engineeringDocument->id, $clean);
-        }
+        $prefix = $this->urls->prefix($engineeringDocument->id, $token);
+        $csp = str_replace('{package}', $prefix, config('engineering.viewer_csp'))
+            .'; frame-ancestors '.request()->getSchemeAndHttpHost();
 
-        // Pin the CSP to the app's exact origin (scheme://host[:port]). Used for
-        // both the source directives (`{origin}` placeholder) and frame-ancestors,
-        // so the sandboxed, opaque-origin package can still load its own signed
-        // subresources while only the MES app may embed it.
-        $origin = $this->appOrigin();
-        $csp = str_replace('{origin}', $origin, config('engineering.viewer_csp')).'; frame-ancestors '.$origin;
-
-        return response($body, 200, [
+        return response($disk->get($full), 200, [
             'Content-Type' => $contentType,
             'Content-Security-Policy' => $csp,
             'X-Content-Type-Options' => 'nosniff',
             'Referrer-Policy' => 'no-referrer',
             'Cache-Control' => 'private, max-age=60',
-            'X-Frame-Options' => 'SAMEORIGIN',
+            // The sandboxed package runs at an opaque origin ("null"), so every
+            // file it fetches (model data, ES modules, fonts) is a cross-origin
+            // request and needs CORS. No credentials are ever involved: the route
+            // reads no cookies and the capability is in the URL.
+            'Access-Control-Allow-Origin' => '*',
+            'Cross-Origin-Resource-Policy' => 'cross-origin',
         ]);
     }
 
-    /** Reject traversal / absolute / null-byte paths; return the cleaned package-relative path. */
+    /**
+     * Reject absolute paths, NUL bytes and any `..` segment, so a request can
+     * never leave the document's own extraction directory.
+     */
     private function safePath(string $path): string
     {
         $clean = str_replace('\\', '/', $path);
@@ -80,89 +96,8 @@ class EngineeringViewerController extends Controller
             404,
         );
 
-        // Reject any `..` path SEGMENT explicitly (not just the `../` substring, so a
-        // bare or trailing `..` is caught too) rather than relying on the storage
-        // layer's normalisation as the only backstop.
         abort_if(in_array('..', explode('/', $clean), true), 404);
 
         return $clean;
-    }
-
-    /** The app's exact origin: scheme://host[:port], derived from APP_URL. */
-    private function appOrigin(): string
-    {
-        $parts = parse_url((string) config('app.url'));
-        $scheme = $parts['scheme'] ?? 'https';
-        $host = $parts['host'] ?? 'localhost';
-        $port = isset($parts['port']) ? ':'.$parts['port'] : '';
-
-        return "{$scheme}://{$host}{$port}";
-    }
-
-    /**
-     * Rewrite static, package-relative src/href references in an HTML page to
-     * their own short-lived signed viewer URLs. Absolute/protocol-relative,
-     * data:, blob:, mailto:, root-absolute and fragment refs are left untouched.
-     */
-    private function signAssetUrls(string $html, int $id, string $entryPath): string
-    {
-        $expires = now()->addSeconds(max((int) config('engineering.viewer_url_ttl', 300), 60));
-        $baseDir = str_contains($entryPath, '/') ? substr($entryPath, 0, strrpos($entryPath, '/')) : '';
-
-        $rewritten = preg_replace_callback(
-            '/\b(src|href)\s*=\s*(["\'])(?!https?:|\/\/|data:|blob:|mailto:|#)([^"\']+)\2/i',
-            function (array $m) use ($id, $expires, $baseDir) {
-                $ref = $m[3];
-                $refPath = preg_split('/[?#]/', $ref)[0];
-                if ($refPath === '' || str_starts_with($refPath, '/')) {
-                    return $m[0];
-                }
-                $resolved = $this->resolveRelative($baseDir, $refPath);
-                if ($resolved === null) {
-                    return $m[0];
-                }
-                $url = URL::temporarySignedRoute('engineering.viewer', $expires, [
-                    'engineeringDocument' => $id,
-                    'path' => $resolved,
-                ]);
-
-                // Preserve a fragment (#…): it is client-only, never sent to the
-                // server, so re-appending it doesn't affect signature validation. A
-                // query string is intentionally dropped — it would invalidate the
-                // signature, and a signed URL is already unique per generation.
-                $hash = strpbrk($ref, '#');
-                if ($hash !== false) {
-                    $url .= $hash;
-                }
-
-                return $m[1].'='.$m[2].$url.$m[2];
-            },
-            $html,
-        );
-
-        return $rewritten ?? $html;
-    }
-
-    /** Join a relative ref onto the entry's directory and normalise; null if it escapes the package. */
-    private function resolveRelative(string $baseDir, string $ref): ?string
-    {
-        $parts = [];
-        $combined = ($baseDir !== '' ? $baseDir.'/' : '').$ref;
-        foreach (explode('/', $combined) as $seg) {
-            if ($seg === '' || $seg === '.') {
-                continue;
-            }
-            if ($seg === '..') {
-                if (empty($parts)) {
-                    return null;
-                }
-                array_pop($parts);
-
-                continue;
-            }
-            $parts[] = $seg;
-        }
-
-        return $parts === [] ? null : implode('/', $parts);
     }
 }
