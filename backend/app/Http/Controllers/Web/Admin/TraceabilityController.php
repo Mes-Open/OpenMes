@@ -11,6 +11,7 @@ use App\Models\ProductType;
 use App\Models\SerialUnit;
 use App\Models\SerialUnitComponent;
 use App\Models\WorkOrder;
+use App\Services\Traceability\MachineDataTrace;
 use App\Services\Traceability\SerialTraceService;
 use App\Services\Traceability\TraceabilityService;
 use App\Support\UnitSerialisation;
@@ -33,6 +34,7 @@ class TraceabilityController extends Controller
     public function __construct(
         private readonly TraceabilityService $tracer,
         private readonly SerialTraceService $serials,
+        private readonly MachineDataTrace $machineData,
     ) {}
 
     public function index(Request $request)
@@ -58,6 +60,8 @@ class TraceabilityController extends Controller
                 $result = [
                     'type' => 'batch',
                     'data' => $this->mapBatch($this->tracer->batchGenealogy($resolved['model'])),
+                    // What the machines recorded while the batch was made.
+                    'machine_data' => $this->machineData->forBatch($resolved['model']),
                 ];
             } elseif ($resolved && $resolved['type'] === 'material_lot') {
                 $lot = $resolved['model'];
@@ -98,6 +102,7 @@ class TraceabilityController extends Controller
                 $result = [
                     'type' => 'work_order',
                     'data' => $this->tracer->workOrderTrace($workOrder),
+                    'machine_data' => $this->machineData->forWorkOrder($workOrder),
                 ];
             } elseif (WorkOrder::where('customer_order_no', $term)->exists()) {
                 // Customer order number is non-unique → aggregate all matching WOs.

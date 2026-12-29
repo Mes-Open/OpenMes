@@ -87,6 +87,27 @@ while no step, or more than one, is running wait for review. A workstation has
 at most one following good-count channel, and a step with its own pinned
 good-count channel is left to that channel.
 
+#### Reading it back in Traceability
+
+*Traceability* shows this data under **Machine data** when you trace a work
+order (by its number) or a batch (by its finished LOT):
+
+- **Devices**: each connection and workstation that reported, with the
+  connection's link status now, its first and last signal for the order, the
+  good and rejected parts it counted, and the **longest silence**: the longest
+  stretch with no signal from it while one step was running there. Pauses
+  between steps or batches do not count, so a long silence is a gap in the
+  record worth checking.
+- **Measured values**: one row per telemetry value (temperature, pressure,
+  recipe...), with samples, min, max, average and the last reading.
+  Non-numeric values show the last reading only.
+- **Alarms** and **State changes**, newest first, each with the batch and step
+  it happened in. The lists show the latest 100; the heading gives the total.
+
+A trace reads up to 200,000 events; above that the summary says it is partial.
+Readings recorded before production context existed, or while no single step
+was running, belong to no order and do not appear here.
+
 ---
 
 ## Supported protocols
