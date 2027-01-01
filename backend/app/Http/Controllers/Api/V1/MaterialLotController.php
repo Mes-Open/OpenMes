@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api\V1;
 
 use App\Http\Controllers\Controller;
+use App\Http\Requests\Api\V1\ConsumeMaterialLotRequest;
 use App\Http\Requests\Api\V1\IndexMaterialLotRequest;
 use App\Http\Requests\Api\V1\MaterialLotWhereUsedRequest;
 use App\Models\BatchStep;
@@ -12,9 +13,7 @@ use App\Models\MaterialSublot;
 use App\Services\Traceability\LotWhereUsedService;
 use App\Services\Traceability\TraceabilityService;
 use Illuminate\Http\JsonResponse;
-use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Validation\Rule;
 
 /**
  * Read API + consumption recording for {@see MaterialLot}.
@@ -182,14 +181,9 @@ class MaterialLotController extends Controller
      * own decrement-and-status update happen atomically — partial writes would
      * leave the lot/qty out of sync with the audit trail.
      */
-    public function consume(Request $request, MaterialLot $materialLot): JsonResponse
+    public function consume(ConsumeMaterialLotRequest $request, MaterialLot $materialLot): JsonResponse
     {
-        $data = $request->validate([
-            'batch_step_id' => ['required', 'integer', 'exists:batch_steps,id'],
-            'quantity' => ['required', 'numeric', 'gt:0'],
-            'sublot_id' => ['nullable', 'integer', Rule::exists('material_sublots', 'id')
-                ->where('parent_lot_id', $materialLot->id)],
-        ]);
+        $data = $request->validated();
 
         if (! $materialLot->isAvailable()) {
             return response()->json([

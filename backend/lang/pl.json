@@ -8333,5 +8333,6 @@
     "Shown once — copy them now": "Pokazane tylko raz — skopiuj je teraz",
     "I have saved these": "Zapisałem je",
     "These passwords are shown only now": "Te hasła są pokazane tylko teraz",
-    "Each account must set a new password at first sign-in. Save or share these credentials before closing — they cannot be shown again.": "Każde konto musi ustawić nowe hasło przy pierwszym logowaniu. Zapisz lub przekaż te dane przed zamknięciem — nie da się ich pokazać ponownie."
+    "Each account must set a new password at first sign-in. Save or share these credentials before closing — they cannot be shown again.": "Każde konto musi ustawić nowe hasło przy pierwszym logowaniu. Zapisz lub przekaż te dane przed zamknięciem — nie da się ich pokazać ponownie.",
+    "This action is unauthorized.": "Nie masz uprawnień do wykonania tej czynności."
 }
