@@ -7,7 +7,23 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
-## [0.31.1] - 2026-12-26
+## [0.31.1] - 2027-01-01
+
+### Security
+
+- **Signing in through the API asks for the two-factor code too.** An account with two-factor
+  authentication on gets a token from `POST /api/auth/login` only together with the current
+  authenticator code or a recovery code, as on the web sign-in. Without one, the login answers
+  `422` with `two_factor_required`, and the mobile app then asks for the code. Wrong codes count
+  against one limit per account on the web and the API. `POST /api/auth/refresh` keeps the
+  abilities of the token it replaces.
+- **Unit and lot actions over the API follow the same line rules as the SN label station.**
+  Holding, releasing and registering a serial unit, recording its steps, binding components and
+  booking a lot onto a batch step apply to the orders of the caller's own lines (admins and
+  supervisors: any line), and need an account with a role.
+- **An account always keeps a role when edited through the API.** `PATCH /api/v1/users/{id}`
+  with an empty `role` is refused with a `422`, as in the admin panel and on account creation.
+  Leaving `role` out keeps the roles the account has.
 
 ### Fixed
 
