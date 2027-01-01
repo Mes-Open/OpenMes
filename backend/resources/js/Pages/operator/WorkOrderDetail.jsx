@@ -14,7 +14,7 @@ import useConfirm from '../../components/useConfirm';
 import { removedNote } from '../../lib/batchRemoval';
 import { Hook } from '../../lib/hooks';
 import EngineeringViewerModal from '../../components/EngineeringViewerModal';
-import { packageMeta, isInteractive, formatBytes } from '../../components/engineeringDocuments';
+import { packageMeta, isInteractive, formatBytes } from '../../components/engineeringDocumentsMeta';
 import { apiGet, apiCall } from '../../lib/http';
 import { customFieldInitial, customFieldProps, submitForm } from '../../lib/customFieldForm';
 import { __, formatDate, formatDateTime, formatNumber, todayInPlant } from '../../lib/i18n';

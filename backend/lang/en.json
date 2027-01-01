@@ -8333,5 +8333,6 @@
     "Shown once — copy them now": "Shown once — copy them now",
     "I have saved these": "I have saved these",
     "These passwords are shown only now": "These passwords are shown only now",
-    "Each account must set a new password at first sign-in. Save or share these credentials before closing — they cannot be shown again.": "Each account must set a new password at first sign-in. Save or share these credentials before closing — they cannot be shown again."
+    "Each account must set a new password at first sign-in. Save or share these credentials before closing — they cannot be shown again.": "Each account must set a new password at first sign-in. Save or share these credentials before closing — they cannot be shown again.",
+    "This action is unauthorized.": "This action is unauthorized."
 }

@@ -10,7 +10,7 @@ import {
     isInteractive,
     lifecycleMeta,
     packageMeta,
-} from './engineeringDocuments';
+} from './engineeringDocumentsMeta';
 
 const BASE = '/api/v1/engineering-documents';
 

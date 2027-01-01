@@ -89,6 +89,37 @@ Response:
 }
 ```
 
+**Accounts with two-factor authentication.** The password alone gets no token. The
+first request answers `422` with `"two_factor_required": true` and an error on `code`;
+send the login again with the current code from the authenticator app, or with one of
+the account's recovery codes (each works once):
+
+```http
+POST /api/auth/login
+Content-Type: application/json
+
+{ "username": "admin", "password": "your-password", "code": "123456" }
+```
+
+```json
+{ "username": "admin", "password": "your-password", "recovery_code": "ABCD-EFGH" }
+```
+
+A wrong code is a `422` on `code` (or `recovery_code`). After five wrong codes in a
+minute the account waits before it may try again; the web sign-in counts the same
+attempts. Integrations that cannot answer a code use a token created under
+**Settings → API Tokens** instead of signing in.
+
+### Refreshing a Token
+
+```http
+POST /api/auth/refresh
+Authorization: Bearer 1|abc123...
+```
+
+Replaces the calling token with a new one that expires later. The new token has the
+same abilities as the one it replaces.
+
 ### Using the Token
 
 Include the token in every request:
@@ -808,7 +839,11 @@ orders the caller may see.
 
 Per-unit traceability: every serialised product (a serial number, optionally a
 process serial number, PSN) with its history of labels, components, test
-verdicts, packing and shipping. Requires a Sanctum token; any role.
+verdicts, packing and shipping. Requires a Sanctum token. Looking units up is
+open to any role. Writes (registering, holding, releasing, recording a step,
+binding a component) need an account with a role and stay on the orders of
+the caller's own lines: an operator gets `403` for a unit, order or step of
+another line; admins and supervisors act on any line.
 
 #### List / Look Up Units
 
@@ -975,6 +1010,22 @@ GET /api/v1/material-lots/{id}                       # the lot with material, in
 GET /api/v1/material-lots/{id}/genealogy/forward     # batch steps / work orders that consumed it, plus a recall view
 GET /api/v1/material-lots/{id}/genealogy/backward    # inspection, supplier and the upstream lots it was made from
 ```
+
+#### Book a Lot onto a Batch Step
+
+```http
+POST /api/v1/material-lots/{id}/consume
+Content-Type: application/json
+
+{ "batch_step_id": <id>, "quantity": 5, "sublot_id": <id, optional> }
+```
+
+Records the lot as used by the step (genealogy) and takes the quantity off the
+lot. The lot must be released and not expired, and its material must be on the
+order's recipe when the order has one (`422` otherwise). Needs an account with a
+role that may see the step's work order: an operator books onto the orders of
+their own lines only (`403` for another line's step); admins and supervisors
+onto any.
 
 #### Where-Used (unit level)
 

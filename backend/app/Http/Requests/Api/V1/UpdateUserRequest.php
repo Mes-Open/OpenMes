@@ -21,13 +21,23 @@ class UpdateUserRequest extends FormRequest
             'username' => ['sometimes', 'required', 'string', 'max:255', Rule::unique('users', 'username')->ignore($userId)],
             'email' => ['sometimes', 'required', 'string', 'email', 'max:255', Rule::unique('users', 'email')->ignore($userId)],
             'account_type' => ['sometimes', 'required', 'in:user,workstation'],
-            'role' => ['sometimes', 'nullable', 'exists:roles,name'],
+            // A person's account always holds a role, as it does when created:
+            // left out, the roles it has stay; sent empty, it is refused rather
+            // than stripping every role. A workstation account is always an
+            // Operator, whatever is sent.
+            'role' => ['sometimes', Rule::requiredIf(fn () => $this->targetAccountType() === 'user'), 'nullable', 'string', 'exists:roles,name'],
             'workstation_id' => ['sometimes', 'nullable', 'integer', 'exists:workstations,id'],
             'worker_id' => ['sometimes', 'nullable', 'integer', 'exists:workers,id', Rule::unique('users', 'worker_id')->whereNull('deleted_at')->ignore($userId)],
             'force_password_change' => ['sometimes', 'boolean'],
             'line_ids' => ['sometimes', 'nullable', 'array'],
             'line_ids.*' => ['integer', 'exists:lines,id'],
         ];
+    }
+
+    /** The account type after this update: the one sent, else the one it has. */
+    private function targetAccountType(): ?string
+    {
+        return $this->input('account_type') ?? $this->route('user')?->account_type;
     }
 
     public function messages(): array
