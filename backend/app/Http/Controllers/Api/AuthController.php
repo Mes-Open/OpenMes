@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api;
 
 use App\Enums\ApiTokenScope;
 use App\Http\Controllers\Controller;
+use App\Http\Requests\Api\ApiLoginRequest;
 use App\Services\Auth\AuthService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -18,16 +19,13 @@ class AuthController extends Controller
     /**
      * Login and generate API token.
      */
-    public function login(Request $request): JsonResponse
+    public function login(ApiLoginRequest $request): JsonResponse
     {
-        $request->validate([
-            'username' => 'required|string',
-            'password' => 'required|string',
-        ]);
-
         $result = $this->authService->login(
-            $request->input('username'),
-            $request->input('password')
+            $request->validated('username'),
+            $request->validated('password'),
+            $request->validated('code'),
+            $request->validated('recovery_code'),
         );
 
         return response()->json([
@@ -104,14 +102,19 @@ class AuthController extends Controller
     {
         $user = $request->user();
 
+        // The new token can do what the old one could, no more: a token handed
+        // out for one thing (changing a password) does not widen by refreshing.
+        $current = $user->currentAccessToken();
+        $abilities = $current instanceof PersonalAccessToken ? (array) $current->abilities : ['*'];
+
         // Delete old token
-        $request->user()->currentAccessToken()->delete();
+        $current?->delete();
 
         // Create new token
         $tokenTtl = config('openmmes.default_token_ttl_minutes', 15);
         $token = $user->createToken(
             'api-token',
-            ['*'],
+            $abilities,
             now()->addMinutes($tokenTtl)
         )->plainTextToken;
 
