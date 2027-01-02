@@ -10,7 +10,6 @@ use App\Models\MaterialLot;
 use App\Models\User;
 use App\Models\WorkOrder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
-use Spatie\Permission\Models\Role;
 use Tests\TestCase;
 
 class MaterialLotGenealogyTest extends TestCase
@@ -23,7 +22,9 @@ class MaterialLotGenealogyTest extends TestCase
     {
         parent::setUp();
 
-        Role::findOrCreate('Admin', 'web');
+        // The real role set: booking a lot checks the step's work order through
+        // the work order policy, which reads the role's permissions.
+        $this->seed(\Database\Seeders\RolesAndPermissionsSeeder::class);
         $this->user = User::factory()->create();
         $this->user->assignRole('Admin');
     }

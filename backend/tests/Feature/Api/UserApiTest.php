@@ -14,10 +14,15 @@ class UserApiTest extends TestCase
     use RefreshDatabase;
 
     protected User $admin;
+
     protected User $supervisor;
+
     protected User $operator;
+
     protected string $adminToken;
+
     protected string $supervisorToken;
+
     protected string $operatorToken;
 
     protected function setUp(): void
@@ -223,6 +228,41 @@ class UserApiTest extends TestCase
 
         $this->assertSame('Updated Name', $user->fresh()->name);
         $this->assertEqualsCanonicalizing(['Operator', 'Supervisor'], $user->fresh()->getRoleNames()->all());
+    }
+
+    public function test_an_empty_role_is_refused_and_the_account_keeps_its_role(): void
+    {
+        $user = User::factory()->create(['account_type' => 'user']);
+        $user->assignRole('Operator');
+
+        foreach ([null, ''] as $empty) {
+            $this->authAdmin()->patchJson("/api/v1/users/{$user->id}", ['role' => $empty])
+                ->assertStatus(422)->assertJsonValidationErrors('role');
+        }
+
+        $this->assertSame(['Operator'], $user->fresh()->getRoleNames()->all());
+    }
+
+    public function test_a_workstation_account_turned_into_a_person_needs_a_role(): void
+    {
+        $user = User::factory()->create(['account_type' => 'workstation']);
+        $user->assignRole('Operator');
+
+        $this->authAdmin()->patchJson("/api/v1/users/{$user->id}", ['account_type' => 'user', 'role' => null])
+            ->assertStatus(422)->assertJsonValidationErrors('role');
+
+        $this->assertSame('workstation', $user->fresh()->account_type);
+        $this->assertSame(['Operator'], $user->fresh()->getRoleNames()->all());
+    }
+
+    public function test_a_workstation_account_stays_an_operator_whatever_role_is_sent(): void
+    {
+        $user = User::factory()->create(['account_type' => 'workstation']);
+        $user->assignRole('Operator');
+
+        $this->authAdmin()->patchJson("/api/v1/users/{$user->id}", ['role' => null])->assertOk();
+
+        $this->assertSame(['Operator'], $user->fresh()->getRoleNames()->all());
     }
 
     public function test_admin_can_sync_user_lines_via_update(): void

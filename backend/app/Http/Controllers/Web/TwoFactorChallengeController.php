@@ -4,16 +4,15 @@ namespace App\Http\Controllers\Web;
 
 use App\Http\Controllers\Controller;
 use App\Models\User;
+use App\Services\Auth\TwoFactorVerifier;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
-use Illuminate\Support\Facades\Crypt;
-use Illuminate\Support\Facades\Hash;
-use Illuminate\Support\Facades\RateLimiter;
 use Inertia\Inertia;
-use PragmaRX\Google2FA\Google2FA;
 
 class TwoFactorChallengeController extends Controller
 {
+    public function __construct(private readonly TwoFactorVerifier $verifier) {}
+
     /**
      * Show the 2FA challenge form.
      */
@@ -43,16 +42,6 @@ class TwoFactorChallengeController extends Controller
             return redirect()->route('login');
         }
 
-        // Rate limit: 5 attempts per minute
-        $key = '2fa-challenge:'.$userId;
-        if (RateLimiter::tooManyAttempts($key, 5)) {
-            $seconds = RateLimiter::availableIn($key);
-
-            return back()->withErrors([
-                'code' => __('Too many attempts. Please wait :seconds seconds.', ['seconds' => $seconds]),
-            ]);
-        }
-
         $user = User::find($userId);
         if (! $user || ! $user->two_factor_enabled) {
             $request->session()->forget(['2fa_user_id', '2fa_remember']);
@@ -60,41 +49,22 @@ class TwoFactorChallengeController extends Controller
             return redirect()->route('login');
         }
 
-        // Try TOTP code
-        if ($request->filled('code')) {
-            $google2fa = new Google2FA;
-            $secret = Crypt::decryptString($user->two_factor_secret);
-            $valid = $google2fa->verifyKey($secret, $request->input('code'), 1);
-
-            if ($valid) {
-                return $this->completeLogin($request, $user, $remember);
-            }
-
-            RateLimiter::hit($key, 60);
-
-            return back()->withErrors(['code' => __('Invalid authentication code.')]);
+        if ($seconds = $this->verifier->lockedFor($user)) {
+            return back()->withErrors([
+                'code' => __('Too many attempts. Please wait :seconds seconds.', ['seconds' => $seconds]),
+            ]);
         }
 
-        // Try recovery code
+        if ($request->filled('code')) {
+            return $this->verifier->verifyCode($user, $request->input('code'))
+                ? $this->completeLogin($request, $user, $remember)
+                : back()->withErrors(['code' => __('Invalid authentication code.')]);
+        }
+
         if ($request->filled('recovery_code')) {
-            $recoveryCode = $request->input('recovery_code');
-            $storedCodes = json_decode(Crypt::decryptString($user->two_factor_recovery_codes), true);
-
-            foreach ($storedCodes as $index => $hashedCode) {
-                if (Hash::check($recoveryCode, $hashedCode)) {
-                    // Remove used code
-                    unset($storedCodes[$index]);
-                    $user->update([
-                        'two_factor_recovery_codes' => Crypt::encryptString(json_encode(array_values($storedCodes))),
-                    ]);
-
-                    return $this->completeLogin($request, $user, $remember);
-                }
-            }
-
-            RateLimiter::hit($key, 60);
-
-            return back()->withErrors(['recovery_code' => __('Invalid recovery code.')]);
+            return $this->verifier->useRecoveryCode($user, $request->input('recovery_code'))
+                ? $this->completeLogin($request, $user, $remember)
+                : back()->withErrors(['recovery_code' => __('Invalid recovery code.')]);
         }
 
         return back()->withErrors(['code' => __('Please enter an authentication code or recovery code.')]);
