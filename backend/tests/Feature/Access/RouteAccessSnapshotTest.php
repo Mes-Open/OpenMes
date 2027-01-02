@@ -165,6 +165,10 @@ class RouteAccessSnapshotTest extends TestCase
         'POST admin/import/{entity}/preview/{token}' => 'needs an upload token',
         'GET supervisor/import/{entity}/map/{token}' => 'needs an upload token',
         'POST supervisor/import/{entity}/preview/{token}' => 'needs an upload token',
+        // An unknown module is a 404. The probe does not switch a real one on:
+        // that would run its migrations and installer.
+        'POST api/v1/system/modules/{name}/enable' => 'needs an installed module',
+        'POST api/v1/system/modules/{name}/disable' => 'needs an installed module',
     ];
 
     /** @var array<string, User|null> */

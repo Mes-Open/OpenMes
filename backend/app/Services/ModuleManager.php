@@ -4,7 +4,9 @@ namespace App\Services;
 
 use App\Support\CoreVersionConstraint;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Log;
 
 class ModuleManager
@@ -160,6 +162,42 @@ class ModuleManager
     }
 
     /**
+     * Enable a module and bring up what it needs: its tables and its installer.
+     * If either fails the module is left disabled and the exception rethrown; an
+     * enabled module whose tables are missing breaks on every page it adds.
+     */
+    public function enableAndInstall(string $name): void
+    {
+        $this->enable($name);
+
+        // Point migrate at the module's own directory rather than relying on
+        // the provider having registered it. The provider does call
+        // loadMigrationsFrom, but providers are registered at boot and this
+        // process booted with the module disabled — so a plain migrate() sees
+        // only the application's own paths, the module's tables are never
+        // created, and its screens load and then die on the first query with
+        // "relation does not exist".
+        try {
+            $migrations = $this->migrationsPath($name);
+
+            if ($migrations !== null) {
+                Artisan::call('migrate', ['--force' => true, '--path' => $migrations, '--realpath' => true]);
+            }
+
+            // The application's own pending migrations too — a module may ship
+            // columns that a core migration is waiting on.
+            Artisan::call('migrate', ['--force' => true]);
+            $this->runInstaller($name, 'install');
+        } catch (\Throwable $e) {
+            $this->disable($name);
+
+            throw $e;
+        } finally {
+            $this->applyToRunningServer();
+        }
+    }
+
+    /**
      * Disable a module by name.
      */
     public function disable(string $name): void
@@ -168,6 +206,66 @@ class ModuleManager
         $this->saveEnabled($enabled);
 
         $this->unpublishAssets($name);
+    }
+
+    /**
+     * Make an enabled, disabled, installed or removed module take effect on the
+     * running server. Every path that changes the module list calls this.
+     *
+     * Routes as well as config: a module registers its own routes with
+     * loadRoutesFrom, which Laravel skips entirely while a route cache is in
+     * place — so on a production install the module's pages would 404.
+     */
+    public function applyToRunningServer(): void
+    {
+        foreach (['config:clear', 'route:clear'] as $command) {
+            try {
+                Artisan::call($command);
+            } catch (\Exception) {
+                // Non-fatal
+            }
+        }
+
+        $this->reloadWorkers();
+    }
+
+    /**
+     * Under Octane the booted application lives in memory between requests, so
+     * clearing caches is not enough — the workers still hold the routes they
+     * loaded and the providers they registered at boot. Without this, disabling
+     * a module leaves every one of its pages serving normally until somebody
+     * restarts the server by hand, which for a paid module is not an
+     * inconvenience but a hole.
+     */
+    private function reloadWorkers(): void
+    {
+        if (! class_exists(\Laravel\Octane\Octane::class)) {
+            return;
+        }
+
+        // Hooked to Octane's own end-of-request event, not app()->terminating():
+        // Octane serves each request from a sandbox container that is flushed
+        // before Laravel would reach those callbacks, so a terminating callback
+        // registered here never runs and the reload silently never happens.
+        //
+        // Waiting for the event also keeps the reload off the critical path —
+        // reloading mid-request can take down the worker still holding the
+        // response the admin is waiting for. RoadRunner reloads gracefully, so
+        // in-flight requests finish.
+        //
+        // Once: the listener stays for the life of the worker, and a worker the
+        // reload did not replace must not start another after every request.
+        $done = false;
+        Event::listen(\Laravel\Octane\Events\RequestTerminated::class, function () use (&$done) {
+            if ($done) {
+                return;
+            }
+            $done = true;
+
+            // Resolved from the container so a test can swap it; see that class
+            // for why the reload cannot be done in-process from an HTTP worker.
+            app(OctaneReloader::class)->reload();
+        });
     }
 
     /**

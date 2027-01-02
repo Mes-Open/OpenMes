@@ -15,7 +15,7 @@ use Illuminate\Support\Carbon;
 use Illuminate\Support\Str;
 
 /**
- * A machine-to-machine API key for ERP integrations. Not user-bound: the key
+ * A machine-to-machine API key with granted scopes. Not user-bound: the key
  * itself is the credential. Only the SHA-256 hash of the secret is persisted;
  * the plaintext is returned once from issue() and never stored.
  *

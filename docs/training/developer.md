@@ -81,7 +81,7 @@ After this track, the trainee can:
 
 - Sanctum session vs token usage for API clients
 - Navigate [API Documentation](../API_DOCUMENTATION.md) for common resources
-- Admin-managed API tokens (see admin track) for external systems
+- Admin-managed API keys (see admin track) for external systems
 - Optional: machine signal pipeline overview if building protocol adapters
 
 **Materials:** [API Development](../development.md#api-development), [API Documentation](../API_DOCUMENTATION.md), optional [Machine Connectivity](../machine-connectivity.md)
@@ -105,7 +105,7 @@ After this track, the trainee can:
 | [HOOKS.md](../../HOOKS.md) | Event catalogue and module examples |
 | [API Documentation](../API_DOCUMENTATION.md) | REST reference |
 | [Contributing](../CONTRIBUTING.md) | Process and PR norms |
-| [Admin Guide → Modules / API Tokens](../admin-guide.md#modules) | Runtime enablement operators of the platform use |
+| [Admin Guide → Modules / API Keys](../admin-guide.md#modules) | Runtime enablement operators of the platform use |
 | [Operator](../operator-guide.md) / [Supervisor](../supervisor-guide.md) guides | Domain language for realistic extension scenarios |
 
 ---

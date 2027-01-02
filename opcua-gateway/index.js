@@ -9,7 +9,7 @@
  *
  * Required env:
  *   OPENMES_API_URL        e.g. http://backend:8000
- *   OPENMES_API_TOKEN      machine gateway token (Settings → API Tokens)
+ *   OPENMES_API_TOKEN      machine gateway key (Settings → API Keys)
  *   OPCUA_CONNECTION_ID    machine_connection id (protocol = opcua)
  * Optional:
  *   HEARTBEAT_MS           default 10000
@@ -62,7 +62,7 @@ async function fetchConfig() {
   if (res.status === 401) {
     throw new Error(
       "config fetch failed: 401 - OPENMES_API_TOKEN is invalid or revoked. " +
-        "Create a machine gateway token in OpenMES (Settings → API Tokens)."
+        "Create a machine gateway key in OpenMES (Settings → API Keys)."
     );
   }
   if (res.status === 403) {
@@ -363,8 +363,8 @@ async function main() {
 
   if (!API_TOKEN) {
     log(
-      "fatal: OPENMES_API_TOKEN is not set. Create a machine gateway token in OpenMES " +
-        "(Settings → API Tokens) and set it in the .env file next to docker-compose.yml."
+      "fatal: OPENMES_API_TOKEN is not set. Create a machine gateway key in OpenMES " +
+        "(Settings → API Keys) and set it in the .env file next to docker-compose.yml."
     );
   }
   while (!stopping) {

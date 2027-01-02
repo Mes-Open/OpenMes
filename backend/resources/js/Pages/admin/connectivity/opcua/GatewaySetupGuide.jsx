@@ -53,18 +53,18 @@ export default function GatewaySetupGuide({ open = true }) {
                     </Link>
                 </Step>
 
-                <Step n={2} title={__('Create a gateway token')}>
-                    <p>{__('The gateway signs in to OpenMES with its own token, which can only read the connection settings and send machine data.')}</p>
+                <Step n={2} title={__('Create a gateway key')}>
+                    <p>{__('The gateway signs in to OpenMES with its own key, which can only read the connection settings and send machine data.')}</p>
                     <Link
                         href="/settings/api-tokens?scope=machine-gateway"
                         className="mt-2 inline-block text-om-accent hover:underline text-xs font-medium"
                     >
-                        {__('Create one in Settings → API Tokens')} →
+                        {__('Create one in Settings → API Keys')} →
                     </Link>
                 </Step>
 
                 <Step n={3} title={__('Start the gateway')}>
-                    <p>{__('On the server, in the folder with docker-compose.yml, run the command below with the connection number and the token.')}</p>
+                    <p>{__('On the server, in the folder with docker-compose.yml, run the command below with the connection number and the key.')}</p>
                     <div className="mt-2">
                         <CommandBlock
                             title={__('Docker (background)')}

@@ -5,7 +5,8 @@ declare(strict_types=1);
 namespace App\Enums;
 
 /**
- * What a personal access token (Settings → API Tokens) may do.
+ * What an API key that acts as a user (a personal access token, created in
+ * Settings → API Keys) may do.
  *
  * A full token carries Sanctum's `*` ability and acts as the admin who created
  * it. A machine-gateway token carries only `machine-gateway`: it can fetch a

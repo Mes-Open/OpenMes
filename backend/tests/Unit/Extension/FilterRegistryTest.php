@@ -52,6 +52,20 @@ class FilterRegistryTest extends TestCase
         $this->assertSame('hello world', $registry->filter('greeting', 'hello', ['name' => 'world']));
     }
 
+    public function test_contributions_ask_only_enabled_modules_each_with_the_same_value(): void
+    {
+        $registry = new FilterRegistry;
+        foreach (['Payroll', 'Scales', 'Old'] as $module) {
+            $registry->registeringFor($module, fn () => $registry->addFilter('list', fn ($v) => [...$v, $module]));
+        }
+
+        $this->assertSame([
+            ['module' => 'Payroll', 'value' => ['core', 'Payroll']],
+            ['module' => 'Scales', 'value' => ['core', 'Scales']],
+        ], $registry->contributions('list', ['core'], ['Payroll', 'Scales']));
+        $this->assertSame([], $registry->contributions('nothing', ['core'], ['Payroll']));
+    }
+
     public function test_a_filter_returning_null_is_ignored_rather_than_trusted(): void
     {
         // A filter that forgot to return would otherwise wipe the tab matrix and

@@ -3,6 +3,7 @@
 namespace App\Http\Middleware;
 
 use App\Models\ApiKey;
+use App\Support\ApiScopeRegistry;
 use Closure;
 use Illuminate\Http\Request;
 use Symfony\Component\HttpFoundation\Response;
@@ -10,6 +11,7 @@ use Symfony\Component\HttpFoundation\Response;
 /**
  * Authorizes an API-key request against a required scope. Runs after
  * AuthenticateApiKey, which attaches the resolved key. Usage: `scope:erp:orders:import`.
+ * A module's scope counts only while the module registers it (ApiScopeRegistry).
  */
 class EnsureApiScope
 {
@@ -21,7 +23,7 @@ class EnsureApiScope
             return response()->json(['message' => __('API key missing.')], 401);
         }
 
-        if (! $key->hasScope($scope)) {
+        if (! $key->hasScope($scope) || ! ApiScopeRegistry::exists($scope)) {
             return response()->json([
                 'message' => __('This API key is not authorized for :scope.', ['scope' => $scope]),
             ], 403);

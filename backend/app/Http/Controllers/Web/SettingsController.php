@@ -2,7 +2,7 @@
 
 namespace App\Http\Controllers\Web;
 
-use App\Enums\ApiScope;
+use App\Enums\ApiTokenScope;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\ImportSettingsRequest;
 use App\Http\Requests\UpdateProductionTargetsRequest;
@@ -13,6 +13,7 @@ use App\Services\Quality\FirstPassYieldService;
 use App\Services\Settings\ConfigurationImporter;
 use App\Services\Settings\ProductionScenarioImporter;
 use App\Services\Settings\ScenarioException;
+use App\Support\ApiScopeRegistry;
 use App\Support\InspectionPermissions;
 use App\Support\ModuleRegistry;
 use App\Support\ProductionTargetSettings;
@@ -20,6 +21,7 @@ use App\Support\ShiftWindow;
 use App\Support\TabRegistry;
 use App\Support\TimezoneRegistry;
 use App\Sync\CollectionBroadcaster;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Cache;
@@ -347,7 +349,9 @@ class SettingsController extends Controller
     }
 
     /**
-     * Show API tokens management page (admin only).
+     * Settings → API Keys (admin only): one page for keys that act as the admin
+     * who made them (personal access tokens) and for keys with selected
+     * permissions, which the page loads from /settings/api-keys.
      */
     public function showApiTokens()
     {
@@ -357,61 +361,60 @@ class SettingsController extends Controller
         // button next to each that ended on a 403 page.
         $tokens = auth()->user()->tokens()
             ->where(fn ($q) => $q->whereNull('expires_at')->orWhere('expires_at', '>', now()))
-            ->with('tokenable')
             ->orderBy('created_at', 'desc')
             ->get()
-            ->map(fn ($t) => [
-                'id' => $t->id,
-                'name' => $t->name,
-                'tokenable_name' => $t->tokenable?->name ?? 'Unknown',
-                'scope' => \App\Enums\ApiTokenScope::fromAbilities($t->abilities)->value,
-                'scope_label' => \App\Enums\ApiTokenScope::fromAbilities($t->abilities)->label(),
-                'created_at_formatted' => $t->created_at->translatedFormat('d M Y, H:i'),
-                'last_used_at_human' => $t->last_used_at?->diffForHumans(),
-            ]);
-
-        $erpEnabled = ModuleRegistry::isModuleEnabled('erp');
+            ->map(fn (PersonalAccessToken $token) => $this->presentToken($token));
 
         return Inertia::render('settings/ApiTokens', [
             'tokens' => $tokens,
-            'newToken' => session('new_token'),
-            'newTokenName' => session('new_token_name'),
-            'newTokenScope' => session('new_token_scope'),
             'appUrl' => config('app.url'),
             'scopes' => array_map(
-                fn (\App\Enums\ApiTokenScope $scope) => ['value' => $scope->value, 'label' => $scope->label(), 'description' => $scope->description()],
-                \App\Enums\ApiTokenScope::cases(),
+                fn (ApiTokenScope $scope) => ['value' => $scope->value, 'label' => $scope->label(), 'description' => $scope->description()],
+                ApiTokenScope::cases(),
             ),
-            // ERP integration keys are managed client-side against /api/v1/api-keys;
-            // the section only exists while the ERP module (and that API) is on.
-            'erpEnabled' => $erpEnabled,
-            'erpScopes' => $erpEnabled ? ApiScope::options() : [],
-            // Fields an installed module adds to the ERP key form (e.g. the
-            // plant a key is bound to) — data core renders, `{}` without one.
-            'erpKeyHooks' => $erpEnabled
-                ? app(\App\Extension\HookRegistry::class)->renderMany([\App\Http\Controllers\Api\V1\ApiKeyController::FIELDS_HOOK])
-                : [],
+            'permissions' => ApiScopeRegistry::options(),
+            // Fields an installed module adds to the form of a key with selected
+            // permissions (e.g. the plant it is bound to) — data core renders,
+            // `{}` without one.
+            'keyHooks' => app(\App\Extension\HookRegistry::class)
+                ->renderMany([\App\Http\Controllers\Api\V1\ApiKeyController::FIELDS_HOOK]),
         ]);
     }
 
-    /**
-     * Create a new API token (admin only).
-     */
-    public function createApiToken(\App\Http\Requests\CreateApiTokenRequest $request)
+    /** @return array<string, mixed> */
+    private function presentToken(PersonalAccessToken $token): array
     {
-        $name = $request->validated('name');
-        $token = $request->user()->createToken($name, $request->scope()->abilities());
+        $scope = ApiTokenScope::fromAbilities($token->abilities);
 
-        return redirect()->route('settings.api-tokens')
-            ->with('new_token', $token->plainTextToken)
-            ->with('new_token_name', $name)
-            ->with('new_token_scope', $request->scope()->value);
+        return [
+            'id' => $token->id,
+            'name' => $token->name,
+            'acts_as' => auth()->user()->name,
+            'scope' => $scope->value,
+            'scope_label' => $scope->label(),
+            'created_at' => $token->created_at?->toIso8601String(),
+            'last_used_at' => $token->last_used_at?->toIso8601String(),
+        ];
     }
 
     /**
-     * Revoke (delete) an API token (admin only).
+     * Create an API key that acts as the signed-in admin. The secret is in this
+     * response and nowhere else.
      */
-    public function revokeApiToken(Request $request, PersonalAccessToken $token)
+    public function createApiToken(\App\Http\Requests\CreateApiTokenRequest $request): JsonResponse
+    {
+        $token = $request->user()->createToken($request->validated('name'), $request->scope()->abilities());
+
+        return response()->json([
+            'data' => $this->presentToken($token->accessToken),
+            'plaintext_key' => $token->plainTextToken,
+        ], 201);
+    }
+
+    /**
+     * Delete an API key that acts as the signed-in admin.
+     */
+    public function revokeApiToken(PersonalAccessToken $token): JsonResponse
     {
         abort_if(
             $token->tokenable_id !== auth()->id() || $token->tokenable_type !== get_class(auth()->user()),
@@ -420,8 +423,7 @@ class SettingsController extends Controller
 
         $token->delete();
 
-        return redirect()->route('settings.api-tokens')
-            ->with('success', __('Token revoked successfully.'));
+        return response()->json(null, 204);
     }
 
     /**

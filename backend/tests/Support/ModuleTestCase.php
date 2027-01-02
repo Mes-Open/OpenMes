@@ -35,7 +35,9 @@ abstract class ModuleTestCase extends TestCase
     {
         parent::setUp();
 
-        $this->app->register($this->provider);
+        // As ModuleProviderGuard does, so what the module adds counts as its own.
+        app(\App\Extension\FilterRegistry::class)
+            ->registeringFor($this->module, fn () => $this->app->register($this->provider));
         app('router')->getRoutes()->refreshNameLookups();
 
         // Console commands a provider registers arrive through an Artisan

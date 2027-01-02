@@ -10,7 +10,7 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
 
 /**
- * A module can hang its own field on the ERP key form — the way a multi-plant
+ * A module can hang its own field on the API key form — the way a multi-plant
  * module binds a key to one plant — through the same three seams as the user
  * and line forms: display hook, validation filter, persist hook. Plus a filter
  * for the short labels shown on the key's row.
@@ -33,7 +33,7 @@ class ApiKeyModuleFieldsTest extends TestCase
     public function test_without_a_module_the_form_and_rows_carry_nothing_extra(): void
     {
         $response = $this->actingAs($this->admin)->get('/settings/api-tokens')->assertOk();
-        $this->assertSame([], $response->viewData('page')['props']['erpKeyHooks']);
+        $this->assertSame([], $response->viewData('page')['props']['keyHooks']);
 
         $this->actingAs($this->admin)->postJson('/settings/api-keys', [
             'name' => 'Odoo', 'scopes' => ['erp:masterdata:read'],
@@ -60,7 +60,7 @@ class ApiKeyModuleFieldsTest extends TestCase
         ]);
 
         $props = $this->actingAs($this->admin)->get('/settings/api-tokens')->assertOk()->viewData('page')['props'];
-        $this->assertSame('module_test_plant', $props['erpKeyHooks']['display.settings.api_keys.form.fields'][0]['name']);
+        $this->assertSame('module_test_plant', $props['keyHooks']['display.settings.api_keys.form.fields'][0]['name']);
 
         $this->actingAs($this->admin)->postJson('/settings/api-keys', [
             'name' => 'Odoo', 'scopes' => ['erp:masterdata:read'], 'module_test_plant' => 'south',

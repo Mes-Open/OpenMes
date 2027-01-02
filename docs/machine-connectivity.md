@@ -186,8 +186,8 @@ start by default:
 # Modbus poller for connection 1
 MODBUS_CONNECTION_ID=1 docker compose --profile connectivity up -d modbus-poller
 
-# OPC UA gateway for connection 1 (needs a machine gateway token:
-# Settings → API Tokens → Access: "Machine gateway (OPC UA)")
+# OPC UA gateway for connection 1 (needs a machine gateway key:
+# Settings → API Keys → Access: "Machine gateway (OPC UA)")
 OPCUA_CONNECTION_ID=1 OPENMES_API_TOKEN=xxx \
   docker compose --profile connectivity up -d opcua-gateway
 
@@ -212,11 +212,11 @@ message.
 
 After changing `OPENMES_API_TOKEN` in `.env`, recreate the container with
 `OPCUA_CONNECTION_ID=<id> docker compose --profile connectivity up -d opcua-gateway`;
-`docker compose restart` keeps the old token.
+`docker compose restart` keeps the old key.
 
-A machine gateway token can only call the three gateway endpoints
+A machine gateway key can only call the three gateway endpoints
 (`gateway-config`, `signals`, `heartbeat`); every other API route rejects it
-with 403. Full-access tokens keep working for the gateway.
+with 403. Full-access keys keep working for the gateway.
 
 Not using Docker? Run the equivalent `php artisan …` command under a process
 supervisor (systemd, Supervisor, etc.). The connection page shows the exact

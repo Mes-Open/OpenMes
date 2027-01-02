@@ -2,6 +2,8 @@
 
 namespace App\Extension;
 
+use Illuminate\Support\Facades\Log;
+
 /**
  * Filter hooks — let a module extend a value the application computed.
  *
@@ -11,9 +13,9 @@ namespace App\Extension;
  * the seeders and the access matrix all read. A filter keeps them constants and
  * still lets an installed module add to them, without changing their shape.
  *
- * Registered as a SCOPED binding for the same reason as HookRegistry: under
- * Octane a singleton registry would accumulate the same filter across requests
- * and apply it repeatedly.
+ * Registered as a singleton, like HookRegistry: a module adds its filters once,
+ * in its provider's boot(), which under Octane runs once per worker. A worker
+ * therefore keeps the filters of a module disabled since; see contributions().
  *
  * Usage in a module ServiceProvider::boot():
  *   app(FilterRegistry::class)->addFilter('tabs.registry', fn ($tabs) => $tabs + [
@@ -28,8 +30,14 @@ namespace App\Extension;
  */
 class FilterRegistry
 {
-    /** @var array<string, list<array{order: int, fn: callable}>> */
+    /** @var array<string, list<array{order: int, fn: callable, module: ?string}>> */
     private array $filters = [];
+
+    /** The module whose provider is running right now; owns the filters it adds. */
+    private ?string $registering = null;
+
+    /** @var array<string, true> problems already logged */
+    private array $told = [];
 
     /**
      * Transform a named value whenever the application computes it.
@@ -44,7 +52,20 @@ class FilterRegistry
      */
     public function addFilter(string $name, callable $fn, int $order = 50): void
     {
-        $this->filters[$name][] = ['order' => $order, 'fn' => $fn];
+        $this->filters[$name][] = ['order' => $order, 'fn' => $fn, 'module' => $this->registering];
+    }
+
+    /** Run a module's provider, recording the filters it adds as that module's. */
+    public function registeringFor(string $module, callable $register): void
+    {
+        $previous = $this->registering;
+        $this->registering = $module;
+
+        try {
+            $register();
+        } finally {
+            $this->registering = $previous;
+        }
     }
 
     public function has(string $name): bool
@@ -64,10 +85,7 @@ class FilterRegistry
             return $value;
         }
 
-        $filters = $this->filters[$name];
-        usort($filters, fn ($a, $b) => $a['order'] <=> $b['order']);
-
-        foreach ($filters as $filter) {
+        foreach ($this->sorted($name) as $filter) {
             $result = ($filter['fn'])($value, $context);
 
             if ($result !== null) {
@@ -76,5 +94,64 @@ class FilterRegistry
         }
 
         return $value;
+    }
+
+    /**
+     * What each module answers on its own, for a value that grants access.
+     *
+     * Unlike filter(), every callback receives the same `$value`, so a module
+     * cannot change or drop what another one contributed; the answers come with
+     * the name of the module that gave them. Only modules in `$enabledModules`
+     * are asked: a worker not reloaded yet still holds the filters of a module
+     * disabled a moment ago. A filter with no known module is not asked either,
+     * and a callback that throws costs that module alone, as in
+     * ModuleProviderGuard.
+     *
+     * @param  list<string>  $enabledModules
+     * @return list<array{module: string, value: mixed}>
+     */
+    public function contributions(string $name, mixed $value, array $enabledModules): array
+    {
+        $answers = [];
+
+        foreach ($this->has($name) ? $this->sorted($name) : [] as $filter) {
+            $module = $filter['module'];
+
+            if ($module === null) {
+                $this->once("{$name}:unowned", fn () => Log::warning('Ignored a filter that was not added in a module provider\'s register() or boot().', ['filter' => $name]));
+
+                continue;
+            }
+
+            if (! in_array($module, $enabledModules, true)) {
+                continue;
+            }
+
+            try {
+                $answers[] = ['module' => $module, 'value' => ($filter['fn'])($value, [])];
+            } catch (\Throwable $e) {
+                $this->once("{$name}:{$module}", fn () => report($e));
+            }
+        }
+
+        return $answers;
+    }
+
+    /** Once per worker: these values are computed on every request, a broken module must not flood the log. */
+    private function once(string $problem, callable $tell): void
+    {
+        if (! isset($this->told[$problem])) {
+            $this->told[$problem] = true;
+            $tell();
+        }
+    }
+
+    /** @return list<array{order: int, fn: callable, module: ?string}> */
+    private function sorted(string $name): array
+    {
+        $filters = $this->filters[$name];
+        usort($filters, fn ($a, $b) => $a['order'] <=> $b['order']);
+
+        return $filters;
     }
 }

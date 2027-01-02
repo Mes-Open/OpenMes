@@ -27,7 +27,7 @@ After this track, the trainee can:
 4. Configure product types and process templates
 5. Create and import work orders; explain the pending → accepted flow
 6. Adjust system settings that affect the floor (production period, overproduction, sequential steps)
-7. Enable or install modules and manage API tokens when integrations are needed
+7. Enable or install modules and manage API keys when integrations are needed
 8. Perform basic maintenance awareness (audit logs, updates, sample data)
 
 ---
@@ -88,10 +88,10 @@ After this track, the trainee can:
 
 - Production period, overproduction, sequential step enforcement
 - Enable/disable modules; install from ZIP when applicable
-- API tokens for integrations
+- API keys for integrations
 - Shifts, HR basics, audit logs, updates overview
 
-**Materials:** [System Settings](../admin-guide.md#system-settings), [Modules](../admin-guide.md#modules), [API Tokens](../admin-guide.md#api-tokens), [Audit Logs](../admin-guide.md#audit-logs), [Updates](../admin-guide.md#updates)
+**Materials:** [System Settings](../admin-guide.md#system-settings), [Modules](../admin-guide.md#modules), [API Keys](../admin-guide.md#api-keys), [Audit Logs](../admin-guide.md#audit-logs), [Updates](../admin-guide.md#updates)
 
 ### 7. Day-two operations (20 min)
 
@@ -138,7 +138,7 @@ Trainee: _________________  Date: _________  Trainer: _________________
 | 5 | Creates or imports work orders correctly | ☐ |
 | 6 | Explains pending → accepted → operator queue flow | ☐ |
 | 7 | Locates and adjusts key system settings | ☐ |
-| 8 | Describes module enablement and when to use API tokens | ☐ |
+| 8 | Describes module enablement and when to use API keys | ☐ |
 
 Site-specific configuration notes (URLs, naming conventions, ERP import profiles):
 

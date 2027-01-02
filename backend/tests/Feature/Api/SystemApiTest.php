@@ -8,6 +8,7 @@ use App\Models\MachineConnection;
 use App\Models\MaintenanceEvent;
 use App\Models\User;
 use App\Models\WorkOrder;
+use App\Services\ModuleManager;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Tests\TestCase;
@@ -144,6 +145,46 @@ class SystemApiTest extends TestCase
     public function test_supervisor_cannot_manage_modules(): void
     {
         $this->authSupervisor()->getJson('/api/v1/system/modules')->assertStatus(403);
+        $this->authSupervisor()->postJson('/api/v1/system/modules/ExampleHooks/enable')->assertStatus(403);
+        $this->authSupervisor()->postJson('/api/v1/system/modules/ExampleHooks/disable')->assertStatus(403);
+    }
+
+    /** The real manager with single methods replaced; partialMock() would skip its constructor. */
+    private function partialModuleManager(): \Mockery\MockInterface
+    {
+        $manager = \Mockery::mock(ModuleManager::class, [])->makePartial();
+        $this->instance(ModuleManager::class, $manager);
+
+        return $manager;
+    }
+
+    public function test_an_unknown_module_cannot_be_enabled_or_disabled(): void
+    {
+        $this->authAdmin()->postJson('/api/v1/system/modules/NoSuchModule/enable')->assertNotFound();
+        $this->authAdmin()->postJson('/api/v1/system/modules/NoSuchModule/disable')->assertNotFound();
+
+        $this->assertSame([], app(ModuleManager::class)->enabledNames());
+    }
+
+    public function test_a_module_for_a_newer_core_is_refused(): void
+    {
+        $this->partialModuleManager()->shouldReceive('coreSatisfies')->andReturnFalse();
+
+        $this->authAdmin()->postJson('/api/v1/system/modules/ExampleHooks/enable')->assertUnprocessable();
+
+        $this->assertSame([], app(ModuleManager::class)->enabledNames());
+    }
+
+    public function test_enabling_a_module_runs_its_installer_and_leaves_it_disabled_when_that_fails(): void
+    {
+        $this->partialModuleManager()->shouldReceive('runInstaller')->once()
+            ->with('ExampleHooks', 'install')->andThrow(new \RuntimeException('no table'));
+
+        $this->authAdmin()->postJson('/api/v1/system/modules/ExampleHooks/enable')
+            ->assertUnprocessable()
+            ->assertJsonPath('message', 'Module "ExampleHooks" could not be installed: no table');
+
+        $this->assertSame([], app(ModuleManager::class)->enabledNames());
     }
 
     // ── Schedule ──────────────────────────────────────────────────────────

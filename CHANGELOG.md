@@ -9,6 +9,18 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Added
 
+- **One page for API keys, each with its own permissions.** *Settings → API Tokens* is now
+  *Settings → API Keys*: tokens and ERP keys are created with one form and shown in one list.
+  - *Selected permissions* is the default; *Read-only*, *Full API access* and *Machine gateway*
+    are the other choices, and full access has to be picked on purpose.
+  - Keys no longer depend on the ERP integration module; switching it off only stops its own
+    permissions.
+  - Existing tokens and keys keep working (#345).
+- **Modules can add their own API key permissions.** A module with REST endpoints of its own can
+  register scopes for them, and an admin grants them like the core ones, so a terminal or a payroll
+  system gets a key for exactly what it needs. Core scopes cannot be changed by a module. When the
+  module is disabled its scopes stop working, and the key's row says so.
+  `GET /api/v1/api-keys/scopes` lists every scope that can be granted (#345).
 - **Machine data in Traceability.** Tracing a work order or a batch now shows what the machines
   recorded while it was made, using the production context stored on every machine event.
   - **Devices:** every connection and workstation that reported, its link status now, first and
@@ -20,6 +32,15 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Fixed
 
+- **Switching a module on or off over the API now works like on the Modules page.**
+  - The running server is reloaded, so the module's pages and endpoints appear or stop at once
+    instead of after a restart.
+  - Enabling creates the module's tables and runs its installer first. If that fails, the module
+    stays disabled and the answer is `422` with the reason.
+  - A module that needs a newer OpenMES is refused with `422`, an unknown one with `404` (#345).
+- **API keys show when they expire**, and an expired key no longer looks like a working one (#345).
+- **Creating an API key over the API is checked more strictly.** An integration of another tenant
+  can no longer be linked, and `scopes` and `ip_allowlist` must be plain lists (#345).
 - **Interactive 3D viewers for engineering documents now open.** Uploading the HTML viewer
   exported from a CAD tool used to show an empty frame.
   - A single-file export, which carries its viewer and model inside the HTML, runs again.

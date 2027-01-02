@@ -5,10 +5,11 @@ namespace App\Http\Controllers\Api\V1;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Api\V1\ApiKeyRequest;
 use App\Models\ApiKey;
+use App\Support\ApiScopeRegistry;
 use Illuminate\Http\JsonResponse;
 
 /**
- * Admin management of ERP integration API keys. The plaintext secret is
+ * Admin management of API keys with granted scopes. The plaintext secret is
  * returned exactly once, in the store() response; thereafter only the prefix
  * is ever exposed. Admin-only via the route's role:Admin middleware.
  */
@@ -26,13 +27,16 @@ class ApiKeyController extends Controller
         return array_filter($data, fn ($key) => ! str_starts_with((string) $key, 'module_'), ARRAY_FILTER_USE_KEY);
     }
 
-    private function present(ApiKey $key): array
+    /** @param  list<string>|null  $available  ApiScopeRegistry::values(), when the caller already has it */
+    private function present(ApiKey $key, ?array $available = null): array
     {
         return [
             'id' => $key->id,
             'name' => $key->name,
             'key_prefix' => $key->key_prefix,
             'scopes' => $key->scopes,
+            // Held but granting nothing: no enabled module provides them (#345).
+            'inactive_scopes' => array_values(array_diff($key->scopes ?? [], $available ?? ApiScopeRegistry::values())),
             'ip_allowlist' => $key->ip_allowlist,
             'is_active' => $key->is_active,
             'integration_config_id' => $key->integration_config_id,
@@ -48,10 +52,17 @@ class ApiKeyController extends Controller
 
     public function index(): JsonResponse
     {
+        $available = ApiScopeRegistry::values();
         $keys = ApiKey::orderByDesc('created_at')->get()
-            ->map(fn (ApiKey $k) => $this->present($k));
+            ->map(fn (ApiKey $k) => $this->present($k, $available));
 
         return response()->json(['data' => $keys]);
+    }
+
+    /** The scopes a key can be granted: core's and the enabled modules' (#345). */
+    public function scopes(): JsonResponse
+    {
+        return response()->json(['data' => ApiScopeRegistry::options()]);
     }
 
     public function store(ApiKeyRequest $request): JsonResponse

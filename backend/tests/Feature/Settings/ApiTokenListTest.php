@@ -11,7 +11,7 @@ use Spatie\Permission\Models\Role;
 use Tests\TestCase;
 
 /**
- * Settings → API Tokens lists the tokens the signed-in admin can revoke.
+ * Settings → API Keys lists the tokens the signed-in admin can revoke.
  *
  * It used to list every user's tokens — including the 15-minute tokens the
  * mobile app gets at sign-in, expired ones too — each with a Revoke button
@@ -72,9 +72,12 @@ class ApiTokenListTest extends TestCase
         $this->assertNotEmpty($listed);
         foreach ($listed as $id) {
             $this->actingAs($admin)
-                ->delete('/settings/api-tokens/'.$id)
-                ->assertRedirect('/settings/api-tokens');
+                ->deleteJson('/settings/api-tokens/'.$id)
+                ->assertNoContent();
         }
+
+        $foreign = $otherAdmin->tokens()->sole();
+        $this->deleteJson('/settings/api-tokens/'.$foreign->id)->assertForbidden();
 
         $this->assertSame(0, $admin->tokens()->count());
         $this->assertSame(1, $otherAdmin->tokens()->count());

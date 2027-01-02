@@ -2,10 +2,10 @@
 
 namespace App\Http\Controllers\Api\V1\Erp;
 
-use App\Enums\ApiScope;
 use App\Http\Controllers\Controller;
 use App\Models\ApiKey;
 use App\Models\Tenant;
+use App\Support\ApiScopeRegistry;
 use App\Support\ModuleRegistry;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -26,14 +26,21 @@ class KeyIntrospectionController extends Controller
         /** @var ApiKey $key */
         $key = $request->attributes->get('api_key');
 
-        $scopes = array_values(array_intersect(ApiScope::values(), $key->scopes ?? []));
+        $available = collect(ApiScopeRegistry::options());
+        $scopes = $available->pluck('value')->intersect($key->scopes ?? [])->values();
+        // Another module's scopes are only for modules this key already works
+        // with: which modules are installed is not every integration's business.
+        $modules = $available->whereIn('value', $scopes)->pluck('module')->filter();
+        $missing = $available
+            ->filter(fn (array $scope) => $scope['source'] === 'core' || $modules->contains($scope['module']))
+            ->pluck('value')->diff($scopes)->values();
         $tenant = $key->tenant_id !== null ? Tenant::find($key->tenant_id, ['id', 'name']) : null;
 
         return response()->json([
             'data' => [
                 'name' => $key->name,
                 'scopes' => $scopes,
-                'missing_scopes' => array_values(array_diff(ApiScope::values(), $scopes)),
+                'missing_scopes' => $missing,
                 'tenant' => $tenant ? ['id' => $tenant->id, 'name' => $tenant->name] : null,
                 'expires_at' => $key->expires_at?->toIso8601String(),
                 'modules' => [
