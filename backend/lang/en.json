@@ -8347,5 +8347,6 @@
     "Devices": "Devices",
     "Measured values": "Measured values",
     "Alarms": "Alarms",
-    "State changes": "State changes"
+    "State changes": "State changes",
+    "This action is unauthorized.": "This action is unauthorized."
 }

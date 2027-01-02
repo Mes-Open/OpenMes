@@ -8347,5 +8347,6 @@
     "Devices": "Urządzenia",
     "Measured values": "Mierzone wartości",
     "Alarms": "Alarmy",
-    "State changes": "Zmiany stanu"
+    "State changes": "Zmiany stanu",
+    "This action is unauthorized.": "Nie masz uprawnień do wykonania tej czynności."
 }

@@ -7699,8 +7699,8 @@
             "guest": "deny",
             "Admin": "allow",
             "Supervisor": "allow",
-            "Operator": "allow",
-            "no-role": "allow"
+            "Operator": "deny",
+            "no-role": "deny"
         },
         "POST api/v1/material-lots/{materialLot}/reclassify-status": {
             "payload": true,
@@ -7925,7 +7925,7 @@
             "Admin": "allow",
             "Supervisor": "allow",
             "Operator": "allow",
-            "no-role": "allow"
+            "no-role": "deny"
         },
         "POST api/v1/serial-units/{serialUnit}/block": {
             "payload": true,
@@ -7933,7 +7933,7 @@
             "Admin": "allow",
             "Supervisor": "allow",
             "Operator": "allow",
-            "no-role": "allow"
+            "no-role": "deny"
         },
         "POST api/v1/serial-units/{serialUnit}/components": {
             "payload": true,
@@ -7941,14 +7941,14 @@
             "Admin": "allow",
             "Supervisor": "allow",
             "Operator": "allow",
-            "no-role": "allow"
+            "no-role": "deny"
         },
         "POST api/v1/serial-units/{serialUnit}/steps": {
             "guest": "deny",
             "Admin": "allow",
             "Supervisor": "allow",
             "Operator": "allow",
-            "no-role": "allow"
+            "no-role": "deny"
         },
         "POST api/v1/serial-units/{serialUnit}/unblock": {
             "payload": true,

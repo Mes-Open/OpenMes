@@ -22,7 +22,7 @@ import { useTranslation } from 'react-i18next';
 
 import { colors, fonts, radius } from '@openmes/ui';
 
-import { health, login, me } from '@/api/auth';
+import { health, login, me, needsSecondFactor } from '@/api/auth';
 import { Button } from '@/components/ui/Button';
 import { Field } from '@/components/ui/Field';
 import { BrandLogo } from '@/components/ui/Brand';
@@ -55,6 +55,10 @@ export function LoginScreen() {
   const [server, setServer] = useState(serverUrl);
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
+  // Asked for once the server says the account signs in with a second step.
+  const [askCode, setAskCode] = useState(false);
+  const [useRecovery, setUseRecovery] = useState(false);
+  const [code, setCode] = useState('');
   const [adding, setAdding] = useState(false);
   const [newUrl, setNewUrl] = useState('');
   const [newLabel, setNewLabel] = useState('');
@@ -65,7 +69,16 @@ export function LoginScreen() {
       const url = server.trim().replace(/\/+$/, '');
       await health(url);
       setServerUrl(url);
-      const result = await login(username.trim(), password, url);
+      const secondFactor = askCode && code.trim()
+        ? (useRecovery ? { recovery_code: code.trim() } : { code: code.trim() })
+        : undefined;
+      let result;
+      try {
+        result = await login(username.trim(), password, url, secondFactor);
+      } catch (error) {
+        if (needsSecondFactor(error)) setAskCode(true);
+        throw error;
+      }
       setSession({ token: result.token, user: result.user });
       try {
         const fullUser = await me();
@@ -77,7 +90,7 @@ export function LoginScreen() {
   });
 
   const onSubmit = () => {
-    if (!username || !password || !server) return;
+    if (!username || !password || !server || (askCode && !code.trim())) return;
     mutation.mutate();
   };
 
@@ -160,6 +173,28 @@ export function LoginScreen() {
               placeholder="••••••••"
             />
 
+            {askCode ? (
+              <>
+                <Field
+                  label={useRecovery ? t('Recovery code') : t('Two-Factor Authentication')}
+                  hint={useRecovery ? t('Enter one of your recovery codes.') : t('Enter the 6-digit code from your authenticator app.')}
+                  value={code}
+                  onChangeText={setCode}
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  keyboardType={useRecovery ? 'default' : 'number-pad'}
+                  textContentType="oneTimeCode"
+                  autoComplete="one-time-code"
+                  mono
+                />
+                <Pressable onPress={() => { setUseRecovery(!useRecovery); setCode(''); }} hitSlop={8}>
+                  <Text style={styles.switchText}>
+                    {useRecovery ? t('Use an authenticator code instead') : t('Use a recovery code instead')}
+                  </Text>
+                </Pressable>
+              </>
+            ) : null}
+
             {mutation.isError ? (
               <View style={styles.errorBox}>
                 <FontAwesome name="exclamation-triangle" size={13} color={colors.blocked} />
@@ -172,7 +207,7 @@ export function LoginScreen() {
               variant="accent"
               onPress={onSubmit}
               loading={mutation.isPending}
-              disabled={!username || !password || !server}
+              disabled={!username || !password || !server || (askCode && !code.trim())}
             />
           </View>
 
@@ -293,6 +328,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: `${colors.blocked}40`,
   },
+  switchText: { color: colors.muted, fontSize: 12.5, fontFamily: fonts.sans.native.semibold, marginTop: -4, marginBottom: 4 },
   errorText: { fontSize: 12.5, fontFamily: fonts.mono.native.medium, letterSpacing: 0.3, color: colors.blocked, flex: 1 },
   langRow: { flexDirection: 'row', justifyContent: 'center', gap: 8 },
   langChip: {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { scopeDowntime, scopeFlow, scopeThroughput, scopeWip, scopeYield, yieldPct } from './productionFlow';
+import { scopeDowntime, scopeFlow, scopeThroughput, scopeWip, scopeYield, yieldPct } from './productionFlowScope';
 
 describe('yieldPct', () => {
     it('is (produced − scrap) ÷ produced, in %', () => {

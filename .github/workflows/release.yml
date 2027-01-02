@@ -46,7 +46,7 @@ jobs:
           echo "Releasing $VERSION"
 
       - name: Setup PHP
-        uses: shivammathur/setup-php@f3e473d116dcccaddc5834248c87452386958240 # v2
+        uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a # 2.41.0
         with:
           php-version: '8.3'
           extensions: pdo, pgsql, mbstring, zip, gd, bcmath
@@ -272,7 +272,7 @@ jobs:
           node-version: '20'
 
       - name: Setup PHP (to build the backend that gets bundled)
-        uses: shivammathur/setup-php@f3e473d116dcccaddc5834248c87452386958240 # v2
+        uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a # 2.41.0
         with:
           php-version: '8.3'
           extensions: pdo, pgsql, mbstring, zip, gd, bcmath
@@ -323,9 +323,11 @@ jobs:
               ;;
             Windows)
               curl -fL --retry 3 -o /tmp/php.zip "https://windows.php.net/downloads/releases/latest/php-8.3-nts-Win32-vs16-x64-latest.zip"
-              unzip -q /tmp/php.zip -d "$RES/php"
+              # The Windows runner image no longer ships `unzip`; Python's zipfile
+              # module is on every runner and reads both the zip and the jar.
+              python -c 'import sys, zipfile; zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])' /tmp/php.zip "$RES/php"
               curl -fL --retry 3 -o /tmp/pg.jar "https://repo1.maven.org/maven2/io/zonky/test/postgres/embedded-postgres-binaries-windows-amd64/16.4.0/embedded-postgres-binaries-windows-amd64-16.4.0.jar"
-              unzip -o -q /tmp/pg.jar postgres-windows-x86_64.txz -d /tmp
+              python -c 'import sys, zipfile; zipfile.ZipFile(sys.argv[1]).extract(sys.argv[2], sys.argv[3])' /tmp/pg.jar postgres-windows-x86_64.txz /tmp
               mkdir -p "$RES/pgsql"
               tar xf /tmp/postgres-windows-x86_64.txz -C "$RES/pgsql"
               ;;
