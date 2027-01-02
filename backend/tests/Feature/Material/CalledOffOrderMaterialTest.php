@@ -323,8 +323,8 @@ class CalledOffOrderMaterialTest extends TestCase
     public function test_each_lot_keeps_its_share_of_what_was_used_and_stays_traceable(): void
     {
         $this->setting('lot_tracking_enabled', true);
-        $this->lot('A', 1, '2027-01-01');
-        $this->lot('B', 9, '2027-06-01');
+        $this->lot('A', 1, '2099-01-01');
+        $this->lot('B', 9, '2099-06-01');
         $this->allocate();
         $this->assertSame(['A' => 1.0, 'B' => 3.0], $this->picks());
         $this->allocations->recordConsumption($this->allocation(), 2);
@@ -349,8 +349,8 @@ class CalledOffOrderMaterialTest extends TestCase
     public function test_reopening_prefers_the_lots_the_operator_chose_and_tops_up_from_others(): void
     {
         $this->setting('lot_tracking_enabled', true);
-        $this->lot('A', 5, '2027-01-01');
-        $chosen = $this->lot('B', 5, '2027-06-01');
+        $this->lot('A', 5, '2099-01-01');
+        $chosen = $this->lot('B', 5, '2099-06-01');
         $this->allocate([$this->steel->id => [['material_lot_id' => $chosen->id, 'picked_qty' => 4]]]);
 
         $this->send('cancel');
@@ -381,7 +381,7 @@ class CalledOffOrderMaterialTest extends TestCase
     public function test_genealogy_people_recorded_stays_when_the_order_is_reopened(): void
     {
         $this->setting('lot_tracking_enabled', true);
-        $lot = $this->lot('A', 10, '2027-01-01');
+        $lot = $this->lot('A', 10, '2099-01-01');
         $this->allocations->recordConsumption($this->allocate(), 2);
         $own = BatchStepLotConsumption::create([
             'batch_step_id' => $this->step->id, 'material_lot_id' => $lot->id,
@@ -454,8 +454,8 @@ class CalledOffOrderMaterialTest extends TestCase
     {
         $this->setting('lot_tracking_enabled', true);
         $this->setting('block_negative_stock', true);
-        $first = $this->lot('A', 4, '2027-01-01');
-        $second = $this->lot('B', 4, '2027-06-01');
+        $first = $this->lot('A', 4, '2099-01-01');
+        $second = $this->lot('B', 4, '2099-06-01');
         $this->storeWithLot('WH1', $first);
         $this->storeWithLot('WH2', $second);
         $this->allocations->recordConsumption($this->allocate(), 2);
@@ -485,7 +485,7 @@ class CalledOffOrderMaterialTest extends TestCase
     {
         $this->setting('lot_tracking_enabled', true);
         $this->setting('block_negative_stock', true);
-        $lot = $this->lot('A', 4, '2027-01-01');
+        $lot = $this->lot('A', 4, '2099-01-01');
         $old = $this->storeWithLot('WH1', $lot);
         $this->allocations->recordConsumption($this->allocate(), 1);
         $this->send('cancel');
@@ -529,7 +529,7 @@ class CalledOffOrderMaterialTest extends TestCase
     {
         $this->setting('lot_tracking_enabled', true);
         $this->setting('block_negative_stock', true);
-        $lot = $this->lot('A', 4, '2027-01-01');
+        $lot = $this->lot('A', 4, '2099-01-01');
         $first = $this->storeWithLot('WH1', $lot);
         $this->allocations->recordConsumption($this->allocate(), 1);
         $this->send('cancel');
@@ -558,8 +558,8 @@ class CalledOffOrderMaterialTest extends TestCase
     public function test_calling_off_books_every_location_before_it_moves_any_material(): void
     {
         $this->setting('lot_tracking_enabled', true);
-        $this->storeWithLot('WH1', $this->lot('A', 4, '2027-01-01'));
-        $this->storeWithLot('WH2', $this->lot('B', 4, '2027-06-01'));
+        $this->storeWithLot('WH1', $this->lot('A', 4, '2099-01-01'));
+        $this->storeWithLot('WH2', $this->lot('B', 4, '2099-06-01'));
         $this->allocate();
         $second = $this->secondBatch();
         // Each batch has made two pieces, which nobody booked.
@@ -585,8 +585,8 @@ class CalledOffOrderMaterialTest extends TestCase
     public function test_no_empty_pick_is_left_for_a_lot_that_gets_none_of_the_usage_beyond_the_picks(): void
     {
         $this->setting('lot_tracking_enabled', true);
-        $first = $this->lot('A', 2, '2027-01-01');
-        $second = $this->lot('B', 2, '2027-06-01');
+        $first = $this->lot('A', 2, '2099-01-01');
+        $second = $this->lot('B', 2, '2099-06-01');
         $this->storeWithLot('WH1', $first);
         $this->storeWithLot('WH2', $second);
         $this->allocations->recordConsumption($this->allocate(), 4); // 2 at each
@@ -634,8 +634,8 @@ class CalledOffOrderMaterialTest extends TestCase
     public function test_what_an_order_has_taken_from_each_lot_follows_what_each_was_charged(): void
     {
         $this->setting('lot_tracking_enabled', true);
-        $first = $this->lot('A', 2, '2027-01-01');
-        $second = $this->lot('B', 2, '2027-06-01');
+        $first = $this->lot('A', 2, '2099-01-01');
+        $second = $this->lot('B', 2, '2099-06-01');
         $allocation = $this->allocate();
         // Used 4: 3 booked off A, which has 1 left picked, and 1 off B, none left picked.
         $allocation->update(['consumed_qty' => 4, 'consumption_recorded' => true]);
@@ -666,7 +666,7 @@ class CalledOffOrderMaterialTest extends TestCase
     {
         $migration = require database_path('migrations/2026_12_01_100000_allow_several_picks_of_a_lot_per_allocation.php');
         $this->setting('lot_tracking_enabled', true);
-        $lot = $this->lot('A', 4, '2027-01-01');
+        $lot = $this->lot('A', 4, '2099-01-01');
         $pick = AllocationLotPick::where('material_allocation_id', $this->allocate()->id)->sole();
         $pick->update(['picked_qty' => 1, 'location_deducted_qty' => 1]);
         AllocationLotPick::create([...$pick->only('material_allocation_id', 'material_lot_id', 'picking_strategy'), 'picked_qty' => 3]);
@@ -683,7 +683,7 @@ class CalledOffOrderMaterialTest extends TestCase
     {
         $migration = require database_path('migrations/2026_12_01_100000_allow_several_picks_of_a_lot_per_allocation.php');
         $this->setting('lot_tracking_enabled', true);
-        $lot = $this->lot('A', 4, '2027-01-01');
+        $lot = $this->lot('A', 4, '2099-01-01');
         $old = $this->storeWithLot('WH1', $lot);
         $new = $this->storeWithLot('WH2', $lot);
         $pick = AllocationLotPick::where('material_allocation_id', $this->allocate()->id)->sole();
@@ -713,8 +713,8 @@ class CalledOffOrderMaterialTest extends TestCase
     public function test_returning_part_of_an_allocation_keeps_the_lots_that_were_used(): void
     {
         $this->setting('lot_tracking_enabled', true);
-        $first = $this->lot('A', 2, '2027-01-01');
-        $second = $this->lot('B', 2, '2027-06-01');
+        $first = $this->lot('A', 2, '2099-01-01');
+        $second = $this->lot('B', 2, '2099-06-01');
         $this->storeWithLot('WH1', $first);
         $this->storeWithLot('WH2', $second);
         $this->allocations->recordConsumption($this->allocate(), 2); // 1 from each
@@ -734,7 +734,7 @@ class CalledOffOrderMaterialTest extends TestCase
         $bom = $this->order->process_snapshot['bom'];
         $this->order->update(['process_snapshot' => ['bom' => [['quantity_per_unit' => 0.8334] + $bom[0]]]]);
         $this->batch = $this->batch->fresh();
-        $lots = [$this->lot('A', 1.6668, '2027-01-01'), $this->lot('B', 1.6668, '2027-06-01')];
+        $lots = [$this->lot('A', 1.6668, '2099-01-01'), $this->lot('B', 1.6668, '2099-06-01')];
         foreach ($lots as $i => $lot) {
             $this->storeWithLot('WH'.$i, $lot);
         }
@@ -766,8 +766,8 @@ class CalledOffOrderMaterialTest extends TestCase
         $bom = $this->order->process_snapshot['bom'];
         $this->order->update(['process_snapshot' => ['bom' => [['quantity_per_unit' => 0.2501] + $bom[0]]]]);
         $this->batch = $this->batch->fresh();
-        $this->storeWithLot('WH1', $this->lot('A', 1, '2027-01-01'));
-        $this->storeWithLot('WH2', $this->lot('B', 0.0004, '2027-06-01'));
+        $this->storeWithLot('WH1', $this->lot('A', 1, '2099-01-01'));
+        $this->storeWithLot('WH2', $this->lot('B', 0.0004, '2099-06-01'));
         $this->allocations->recordConsumption($this->allocate(), 0.9996);
 
         $this->send('cancel');
@@ -779,8 +779,8 @@ class CalledOffOrderMaterialTest extends TestCase
     public function test_a_lot_whose_charge_could_not_be_corrected_goes_back_too(): void
     {
         $this->setting('lot_tracking_enabled', true);
-        $this->storeWithLot('WH1', $this->lot('A', 2, '2027-01-01'));
-        $this->storeWithLot('WH2', $this->lot('B', 2, '2027-06-01'));
+        $this->storeWithLot('WH1', $this->lot('A', 2, '2099-01-01'));
+        $this->storeWithLot('WH2', $this->lot('B', 2, '2099-06-01'));
         $allocation = $this->allocate();
         $this->allocations->recordConsumption($allocation, 2);
         // All of it off the first lot.
@@ -807,8 +807,8 @@ class CalledOffOrderMaterialTest extends TestCase
     {
         $migration = require database_path('migrations/2026_11_30_110000_add_location_deducted_qty_to_allocation_lot_picks.php');
         $this->setting('lot_tracking_enabled', true);
-        $this->storeWithLot('WH1', $this->lot('A', 1, '2027-01-01'));
-        $this->storeWithLot('WH2', $this->lot('B', 9, '2027-06-01'));
+        $this->storeWithLot('WH1', $this->lot('A', 1, '2099-01-01'));
+        $this->storeWithLot('WH2', $this->lot('B', 9, '2099-06-01'));
         $this->allocations->recordConsumption($this->allocate(), 2);
         $booked = fn () => AllocationLotPick::orderBy('id')->pluck('location_deducted_qty')->map(fn ($qty) => (float) $qty)->all();
         $this->assertSame([0.5, 1.5], $booked());
@@ -1248,7 +1248,7 @@ class CalledOffOrderMaterialTest extends TestCase
     public function test_a_charge_that_could_not_be_corrected_is_not_traced(): void
     {
         $this->setting('lot_tracking_enabled', true);
-        $this->storeWithLot('WH1', $this->lot('A', 4, '2027-01-01'));
+        $this->storeWithLot('WH1', $this->lot('A', 4, '2099-01-01'));
         $this->allocations->recordConsumption($this->allocate(), 4);
         ModuleRegistry::save([]);
         $this->allocations->recordConsumption($this->allocation(), 2);
@@ -1295,7 +1295,7 @@ class CalledOffOrderMaterialTest extends TestCase
     private function lotReturnedInFullAndUsed(): MaterialLot
     {
         $this->setting('lot_tracking_enabled', true);
-        $lot = $this->lot('A', 4, '2027-01-01');
+        $lot = $this->lot('A', 4, '2099-01-01');
         $store = $this->storeWithLot('WH1', $lot);
         $this->allocate();
         $this->step->update(['passed_qty' => 2]);
@@ -1495,8 +1495,8 @@ class CalledOffOrderMaterialTest extends TestCase
     public function test_cancelling_a_batch_without_a_record_counts_the_pieces_dealt_with(): void
     {
         $this->setting('lot_tracking_enabled', true);
-        $this->lot('A', 1, '2027-01-01');
-        $this->lot('B', 9, '2027-06-01');
+        $this->lot('A', 1, '2099-01-01');
+        $this->lot('B', 9, '2099-06-01');
         $this->allocate();
         $this->step->update(['passed_qty' => 1, 'scrap_qty' => 1]);
 

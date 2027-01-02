@@ -7,6 +7,7 @@ import { removedNote } from '../../../lib/batchRemoval';
 import { woStatusBadge, woStatusLabel } from '../work-orders/fields';
 import { materialLotStatusBadge } from '../material-lots/fields';
 import { serialStatusBadge, serialStatusLabel } from '../../../lib/serialStatus';
+import { StatusDot, statusLabel } from '../connectivity/ui';
 
 /**
  * The trace result views, one per kind of thing the console resolves. They
@@ -319,7 +320,7 @@ function RecallImpact({ recall }) {
 
 /* ── results ─────────────────────────────────────────────────────────── */
 
-export function BatchResult({ data }) {
+export function BatchResult({ data, machineData = null }) {
     const b = data.batch;
     const lots = data.distinct_input_lots ?? [];
     return (
@@ -342,6 +343,7 @@ export function BatchResult({ data }) {
                         </div>
                     )}
                 </Card>
+                {machineData && <MachineData data={machineData} scope="batch" />}
             </div>
         </>
     );
@@ -553,7 +555,7 @@ export function PalletResult({ data }) {
 }
 
 /** One work order (by its number) or every order under a customer order. */
-export function OrderResult({ data }) {
+export function OrderResult({ data, machineData = null }) {
     const wos = data.work_orders ?? [];
     const single = Boolean(data.order_no);
     return (
@@ -607,8 +609,123 @@ export function OrderResult({ data }) {
                         </div>
                     </Card>
                 ))}
+                {machineData && <MachineData data={machineData} scope="order" />}
             </div>
         </>
+    );
+}
+
+/* ── Machine data ────────────────────────────────────────────────────── */
+
+const num = (n) => (n == null ? '—' : formatNumber(Number(n), { maximumFractionDigits: 2 }));
+
+/** A connection with its live link status, and the workstation it reports for. */
+function Device({ row }) {
+    const c = row.connection;
+    return (
+        <div className="flex flex-col gap-0.5">
+            {c ? (
+                <span className="flex items-center gap-2" title={statusLabel(c.status)}>
+                    <StatusDot color={c.status_color} size="w-2 h-2" />
+                    <span className="font-medium text-om-ink">{c.name}</span>
+                    <span className="font-mono text-[10px] tracking-[0.08em] text-om-faint uppercase">{c.protocol}</span>
+                </span>
+            ) : <span className="text-om-muted">{__('Unknown connection')}</span>}
+            {row.workstation && <span className="text-[12px] text-om-muted">{row.workstation}</span>}
+        </div>
+    );
+}
+
+function SubTitle({ children, note }) {
+    return (
+        <div className="mt-5 mb-1 flex items-baseline justify-between gap-3 border-t border-om-line2 pt-4 first:mt-0 first:border-0 first:pt-0">
+            <h3 className="font-mono text-[10px] tracking-[0.1em] text-om-faint uppercase">{children}</h3>
+            {note && <span className="text-[11px] text-om-faint">{note}</span>}
+        </div>
+    );
+}
+
+const deviceColumns = () => [
+    { id: 'device', accessorFn: (r) => r.connection?.name ?? '', header: __('Device'), cell: ({ row }) => <Device row={row.original} /> },
+    { id: 'events', accessorKey: 'events', header: __('Signals'), cell: ({ row }) => <span className="font-mono">{num(row.original.events)}</span> },
+    { id: 'good', accessorKey: 'good', header: __('Good'), cell: ({ row }) => <span className="font-mono">{num(row.original.good)}</span> },
+    { id: 'reject', accessorKey: 'reject', header: __('Rejected'), cell: ({ row }) => <span className="font-mono">{num(row.original.reject)}</span> },
+    { id: 'window', accessorFn: (r) => r.first_at ?? '', header: __('First → last signal'), cell: ({ row }) => <span className="font-mono text-[12px] text-om-muted">{row.original.first_at} → {row.original.last_at}</span> },
+    { id: 'gap', accessorKey: 'longest_gap_seconds', header: __('Longest silence'), cell: ({ row }) => <span className="font-mono">{span(row.original.longest_gap_seconds)}</span> },
+];
+
+const telemetryColumns = () => [
+    { id: 'tag', accessorKey: 'tag', header: __('Value'), cell: ({ row }) => <span className="font-mono font-medium">{row.original.tag}</span> },
+    { id: 'device', accessorFn: (r) => r.connection?.name ?? '', header: __('Device'), cell: ({ row }) => <Device row={row.original} /> },
+    { id: 'samples', accessorKey: 'samples', header: __('Samples'), cell: ({ row }) => <span className="font-mono">{num(row.original.samples)}</span> },
+    { id: 'min', accessorKey: 'min', header: __('Min'), cell: ({ row }) => <span className="font-mono">{num(row.original.min)}</span> },
+    { id: 'max', accessorKey: 'max', header: __('Max'), cell: ({ row }) => <span className="font-mono">{num(row.original.max)}</span> },
+    { id: 'avg', accessorKey: 'avg', header: __('Average'), cell: ({ row }) => <span className="font-mono">{num(row.original.avg)}</span> },
+    { id: 'last', accessorFn: (r) => String(r.last ?? ''), header: __('Last reading'), cell: ({ row }) => <span className="font-mono" title={row.original.last_at}>{dash(row.original.last == null ? null : String(row.original.last))}</span> },
+];
+
+const alarmColumns = () => [
+    { id: 'at', accessorKey: 'at', header: __('Time'), cell: ({ row }) => <span className="font-mono text-[12px]">{row.original.at}</span> },
+    { id: 'device', accessorFn: (r) => r.connection?.name ?? '', header: __('Device'), cell: ({ row }) => <Device row={row.original} /> },
+    { id: 'tag', accessorFn: (r) => r.tag ?? '', header: __('Alarm'), cell: ({ row }) => <span className="font-mono">{dash(row.original.tag)}</span> },
+    { id: 'value', accessorFn: (r) => String(r.value ?? ''), header: __('Value'), cell: ({ row }) => <span className="font-mono">{dash(row.original.value == null ? null : String(row.original.value))}</span> },
+    { id: 'step', accessorFn: (r) => r.step ?? '', header: __('Step'), cell: ({ row }) => <span className="text-om-muted">{dash(row.original.step)}</span> },
+];
+
+const stateColumns = () => [
+    { id: 'at', accessorKey: 'at', header: __('Time'), cell: ({ row }) => <span className="font-mono text-[12px]">{row.original.at}</span> },
+    { id: 'device', accessorFn: (r) => r.connection?.name ?? '', header: __('Device'), cell: ({ row }) => <Device row={row.original} /> },
+    { id: 'change', accessorFn: (r) => r.to ?? '', header: __('State'), cell: ({ row }) => <span className="font-mono">{dash(row.original.from)} → {dash(row.original.to)}</span> },
+    { id: 'step', accessorFn: (r) => r.step ?? '', header: __('Step'), cell: ({ row }) => <span className="text-om-muted">{dash(row.original.step)}</span> },
+];
+
+function MiniTable({ rows, columns }) {
+    const cols = useMemo(columns, [columns]);
+    return <DataTable data={rows} columns={cols} searchable={false} columnToggle={false} paginated={false} />;
+}
+
+/**
+ * What the machines recorded while the order or batch was being made: the
+ * connections that reported (with their link status now), the measured values
+ * summarised, and the alarms and state changes with the step they hit.
+ * Readings are tied to the step running on their workstation when taken, so
+ * nothing here is matched by time after the fact.
+ */
+function MachineData({ data, scope }) {
+    const devices = data.devices ?? [];
+    const latest = (total, shown) => (total > shown ? __('latest :shown of :total', { shown, total }) : null);
+    return (
+        <Card title={__('Machine data')} action={<span className="font-mono text-[11px] text-om-muted">{num(data.events_total)} {__('signals')}</span>}>
+            {devices.length === 0 ? (
+                <Empty>{scope === 'batch'
+                    ? __('No machine data was recorded for this batch. Readings are tied to a batch when a connected machine reports while one of its steps is running on that workstation.')
+                    : __('No machine data was recorded for this order. Readings are tied to an order when a connected machine reports while one of its steps is running on that workstation.')}</Empty>
+            ) : (
+                <>
+                    {data.truncated && <p className="mb-3 text-[12px] text-om-downtime">{__('There is more machine data than one trace reads; the summary covers the first :count signals.', { count: num(data.events_total) })}</p>}
+                    <SubTitle>{__('Devices')}</SubTitle>
+                    <MiniTable rows={devices} columns={deviceColumns} />
+                    {data.telemetry?.length > 0 && (
+                        <>
+                            <SubTitle>{__('Measured values')}</SubTitle>
+                            <MiniTable rows={data.telemetry} columns={telemetryColumns} />
+                        </>
+                    )}
+                    {data.alarms?.length > 0 && (
+                        <>
+                            <SubTitle note={latest(data.alarms_total, data.alarms.length)}>{__('Alarms')} ({num(data.alarms_total)})</SubTitle>
+                            <MiniTable rows={data.alarms} columns={alarmColumns} />
+                        </>
+                    )}
+                    {data.states?.length > 0 && (
+                        <>
+                            <SubTitle note={latest(data.states_total, data.states.length)}>{__('State changes')} ({num(data.states_total)})</SubTitle>
+                            <MiniTable rows={data.states} columns={stateColumns} />
+                        </>
+                    )}
+                </>
+            )}
+        </Card>
     );
 }
 
