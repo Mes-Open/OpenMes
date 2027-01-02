@@ -60,7 +60,7 @@ class BatchLeftoverLotsTest extends TestCase
     /** Both lots, each in a warehouse of its own when these are kept. */
     private function allocate(bool $warehouses = false): MaterialAllocation
     {
-        foreach (['A' => [1, '2027-01-01'], 'B' => [9, '2027-06-01']] as $number => [$quantity, $expires]) {
+        foreach (['A' => [1, '2099-01-01'], 'B' => [9, '2099-06-01']] as $number => [$quantity, $expires]) {
             $lot = MaterialLot::factory()->create([
                 'material_id' => $this->steel->id, 'lot_number' => $number, 'status' => MaterialLot::STATUS_RELEASED,
                 'quantity_received' => $quantity, 'quantity_available' => $quantity, 'expiry_date' => $expires,
